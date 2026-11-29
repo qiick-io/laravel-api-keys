@@ -31,11 +31,33 @@ class ApiKeyExpiringNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject('API key expiring soon')
-            ->line('An API key is approaching its expiry.')
-            ->line('Name: '.$this->record->keyPrefix())
+            ->line('An API key is approaching its expiry.');
+        $description = $this->record->description();
+
+        // The prefix tells keys apart, but people recognise the description they gave the key.
+        if ($description !== null && $description !== '') {
+            $mail->line('Name: '.self::literalMarkdown($description));
+        }
+
+        return $mail
+            ->line('Prefix: '.$this->record->keyPrefix())
             ->line('Expires at: '.$this->expiresAt->format(\DateTimeInterface::ATOM));
+    }
+
+    /**
+     * Mail lines are rendered as Markdown, and anyone who can name a key
+     * writes this text: every Markdown character is escaped and line breaks
+     * become spaces, so a description can neither add a link nor a heading.
+     * Blade escapes the HTML.
+     */
+    private static function literalMarkdown(string $text): string
+    {
+        // preg_replace() returns null only on a PCRE error, which these fixed patterns never raise.
+        $singleLine = preg_replace('/\s+/u', ' ', $text) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
+
+        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
     }
 
     /**

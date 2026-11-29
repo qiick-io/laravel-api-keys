@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Qiick\ApiKeys\Events\ApiKeyAuthenticatedEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyTokenUsedEvent;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
+use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 
 use function Qiick\ApiKeys\Testing\assertInsufficientScope;
@@ -47,4 +48,18 @@ it('ApiKeyAuthenticatedEvent carries ids without a plaintext token field', funct
     expect($event->apiKeyId)->toBe('00000000-0000-7000-8000-000000000042')
         ->and(json_encode($event))->not->toContain('plainText')
         ->and(json_encode($event))->not->toContain('secret');
+});
+
+it('never takes the fake attempt limiter below zero, and leaves a missing counter missing', function (): void {
+    $limiter = new FakeAttemptLimiter;
+
+    $limiter->decrement('never-hit');
+    $limiter->hit('hit-once');
+    $limiter->decrement('hit-once');
+    $limiter->decrement('hit-once');
+
+    expect($limiter->hitsFor('never-hit'))->toBe(0)
+        ->and($limiter->remaining('never-hit', 1))->toBe(1)
+        ->and($limiter->hitsFor('hit-once'))->toBe(0)
+        ->and($limiter->hit('hit-once'))->toBe(1);
 });

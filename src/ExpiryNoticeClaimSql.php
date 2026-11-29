@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys;
 
 /**
- * @api Portable SQL for the expiry-notice claim lease (products / engine smoke).
+ * @api Portable SQL for the expiry-notice claim lease, for the product's repository.
  *
  * Claim sets `expiry_notice_claimed_at` and `expiry_notice_claim_token` only
  * when the key is still active, the notice is unsent, the row still has the
@@ -26,51 +26,6 @@ namespace Qiick\ApiKeys;
  */
 final class ExpiryNoticeClaimSql
 {
-    /**
-     * Minimal `api_keys` slice used by the four-engine CAS smoke.
-     */
-    public static function createTableSqlite(): string
-    {
-        return <<<'SQL'
-            CREATE TABLE api_keys (
-                uuid TEXT PRIMARY KEY NOT NULL,
-                expires_at TEXT NULL,
-                revoked_at TEXT NULL,
-                expiry_notified_at TEXT NULL,
-                expiry_notice_claimed_at TEXT NULL,
-                expiry_notice_claim_token TEXT NULL
-            )
-            SQL;
-    }
-
-    public static function createTableMysql(): string
-    {
-        return <<<'SQL'
-            CREATE TABLE api_keys (
-                uuid CHAR(36) PRIMARY KEY NOT NULL,
-                expires_at DATETIME NULL,
-                revoked_at DATETIME NULL,
-                expiry_notified_at DATETIME NULL,
-                expiry_notice_claimed_at DATETIME NULL,
-                expiry_notice_claim_token VARCHAR(64) NULL
-            )
-            SQL;
-    }
-
-    public static function createTablePgsql(): string
-    {
-        return <<<'SQL'
-            CREATE TABLE api_keys (
-                uuid UUID PRIMARY KEY NOT NULL,
-                expires_at TIMESTAMPTZ NULL,
-                revoked_at TIMESTAMPTZ NULL,
-                expiry_notified_at TIMESTAMPTZ NULL,
-                expiry_notice_claimed_at TIMESTAMPTZ NULL,
-                expiry_notice_claim_token VARCHAR(64) NULL
-            )
-            SQL;
-    }
-
     /**
      * The `expires_at` bounds the claim statements match, for the expiry the
      * command selected: from the start of its second to one second later. This

@@ -1,0 +1,238 @@
+<?php
+
+declare(strict_types=1);
+
+use Qiick\ApiKeys\ApiKeyAuthenticator;
+use Qiick\ApiKeys\AuthorizationDecision;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
+use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
+use Qiick\ApiKeys\FailedAttemptLimiter;
+use Qiick\ApiKeys\KeyContext;
+use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
+use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
+use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
+use Qiick\ApiKeys\Testing\FakeKeyAuthorizer;
+use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
+use Qiick\ApiKeys\TokenCodec;
+
+mutates(ApiKeysServiceProvider::class);
+
+function bootApiKeysProvider(): void
+{
+    app()->getProvider(ApiKeysServiceProvider::class)->boot();
+}
+
+it('fails boot, naming the key and its variable, when a number read from the environment is not a whole number', function (string $key, string $envName, mixed $configured, int $minimum): void {
+    config([$key => $configured]);
+
+    expect(bootApiKeysProvider(...))
+        ->toThrow(InvalidArgumentException::class, "{$key} ({$envName}) must be a whole number >= {$minimum}.");
+})->with([
+    'token version typo' => ['api-keys.token_version', 'API_KEYS_TOKEN_VERSION', 'two', 1],
+    'token version zero' => ['api-keys.token_version', 'API_KEYS_TOKEN_VERSION', '0', 1],
+    'grace typo' => ['api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 'sixty', 0],
+    'grace ceiling negative' => ['api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', '-1', 0],
+    'usage throttle typo' => ['api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 'sixty', 0],
+    'default rate limit typo' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 'sixty', 0],
+    'default rate limit padded' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', ' 60', 0],
+    'notice window typo' => ['api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 'seven', 0],
+]);
+
+it('fails boot when the usage switch is not true or false', function (mixed $configured): void {
+    config(['api-keys.usage_bypass_throttle_on_ip_change' => $configured]);
+
+    expect(bootApiKeysProvider(...))
+        ->toThrow(InvalidArgumentException::class, 'api-keys.usage_bypass_throttle_on_ip_change (API_KEYS_USAGE_BYPASS_ON_IP_CHANGE) must be true or false.');
+})->with(['word' => ['off'], 'other digit' => ['2'], 'empty' => [''], 'null' => [null]]);
+
+it('stores the checked numbers and switch back as int and bool', function (): void {
+    config([
+        'api-keys.token_version' => '1',
+        'api-keys.rotation_grace_hours' => '0',
+        'api-keys.rotation_max_grace_hours' => '48',
+        'api-keys.usage_throttle_seconds' => '30',
+        'api-keys.default_rate_limit_per_minute' => '0',
+        'api-keys.expiry.notice_days' => '3',
+        'api-keys.usage_bypass_throttle_on_ip_change' => '0',
+    ]);
+
+    bootApiKeysProvider();
+
+    expect(config('api-keys.token_version'))->toBe(1)
+        ->and(config('api-keys.rotation_grace_hours'))->toBe(0)
+        ->and(config('api-keys.rotation_max_grace_hours'))->toBe(48)
+        ->and(config('api-keys.usage_throttle_seconds'))->toBe(30)
+        ->and(config('api-keys.default_rate_limit_per_minute'))->toBe(0)
+        ->and(config('api-keys.expiry.notice_days'))->toBe(3)
+        ->and(config('api-keys.usage_bypass_throttle_on_ip_change'))->toBeFalse();
+});
+
+it('reads a switch set to 1 as true', function (): void {
+    config(['api-keys.usage_bypass_throttle_on_ip_change' => '1']);
+
+    bootApiKeysProvider();
+
+    expect(config('api-keys.usage_bypass_throttle_on_ip_change'))->toBeTrue();
+});
+
+/**
+ * Binds the product seams the authenticator needs and returns a token for the one stored key.
+ */
+function bindAuthenticatorSeams(FakeApiKeyRepository $repository, ?DateTimeImmutable $lastUsedAt = null): string
+{
+    config(['api-keys.product_prefix' => 'tst', 'api-keys.environment' => 'test', 'api-keys.failed_attempts_per_minute' => 0, 'cache.default' => 'array']);
+    app()->forgetInstance('cache.store');
+    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->forgetInstance(FailedAttemptLimiter::class);
+    app()->forgetInstance(TokenCodec::class);
+
+    $issued = app(TokenCodec::class)->issue();
+    $repository->setRecords([new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        tokenVersion: $issued->tokenVersion,
+        lastUsedAt: $lastUsedAt,
+        lastUsedIp: $lastUsedAt === null ? null : '203.0.113.10',
+    )]);
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(KeyAuthorizerContract::class, new FakeKeyAuthorizer);
+    app()->instance(ScopeVocabularyContract::class, new ArrayScopeVocabulary(['items:read']));
+
+    return $issued->plainText;
+}
+
+it('binds the authenticator with the default rate limit from config', function (): void {
+    $token = bindAuthenticatorSeams(new FakeApiKeyRepository);
+    config(['api-keys.default_rate_limit_per_minute' => 1]);
+
+    $authenticator = app(ApiKeyAuthenticator::class);
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+        ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
+});
+
+it('binds the authenticator with the usage throttle and IP switch from config', function (bool $isBypassedOnIpChange, int $expectedUsages): void {
+    $repository = new FakeApiKeyRepository;
+    // Used a moment ago from another address: only the IP switch can make this use count.
+    $token = bindAuthenticatorSeams($repository, lastUsedAt: new DateTimeImmutable);
+    config([
+        'api-keys.default_rate_limit_per_minute' => 0,
+        'api-keys.usage_throttle_seconds' => 3600,
+        'api-keys.usage_bypass_throttle_on_ip_change' => $isBypassedOnIpChange,
+    ]);
+
+    app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.20'));
+
+    expect($repository->recordedUsages)->toHaveCount($expectedUsages);
+})->with(['bypass on' => [true, 1], 'bypass off' => [false, 0]]);
+
+it('fails boot on a number past PHP_INT_MAX and on a token version the codec cannot issue', function (string $key, mixed $configured, string $message): void {
+    config([$key => $configured]);
+
+    expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'overflowing throttle' => ['api-keys.usage_throttle_seconds', '99999999999999999999', 'api-keys.usage_throttle_seconds (API_KEYS_USAGE_THROTTLE_SECONDS) must be a whole number >= 0.'],
+    'token version three' => ['api-keys.token_version', '3', 'api-keys.token_version must be 1 or 2.'],
+]);
+
+it('reads the raw variable too, so a config published with casts cannot turn a typo into 0', function (string $envName, string $key, mixed $castValue, string $message): void {
+    $_ENV[$envName] = $_SERVER[$envName] = 'sixty';
+    config([$key => $castValue]);
+
+    try {
+        expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, $message);
+    } finally {
+        unset($_ENV[$envName], $_SERVER[$envName]);
+    }
+})->with([
+    'number' => ['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 'api-keys.default_rate_limit_per_minute', 0, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number >= 0.'],
+    'switch' => ['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', 'api-keys.usage_bypass_throttle_on_ip_change', true, 'api-keys.usage_bypass_throttle_on_ip_change (API_KEYS_USAGE_BYPASS_ON_IP_CHANGE) must be true or false.'],
+]);
+
+it('accepts the variable spellings env() itself reads as booleans', function (string $raw): void {
+    $_ENV['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'] = $_SERVER['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'] = $raw;
+    config(['api-keys.usage_bypass_throttle_on_ip_change' => true]);
+
+    try {
+        bootApiKeysProvider();
+
+        expect(config('api-keys.usage_bypass_throttle_on_ip_change'))->toBeTrue();
+    } finally {
+        unset($_ENV['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'], $_SERVER['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE']);
+    }
+})->with(['true', 'TRUE', '(true)', '1']);
+
+it('autowires the authenticator, so contextual bindings and makeWith overrides apply', function (): void {
+    $token = bindAuthenticatorSeams(new FakeApiKeyRepository);
+    config(['api-keys.default_rate_limit_per_minute' => 0]);
+    app()->when(ApiKeyAuthenticator::class)->needs(KeyAuthorizerContract::class)
+        ->give(fn () => new FakeKeyAuthorizer(actor: new AuthorizationDecision(false, 'Refused by the contextual authorizer.')));
+
+    expect(fn () => app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.10')))
+        ->toThrow(ApiKeyRejectionException::class, 'Refused by the contextual authorizer.');
+
+    app()->when(ApiKeyAuthenticator::class)->needs(KeyAuthorizerContract::class)->give(fn () => new FakeKeyAuthorizer);
+    $authenticator = app()->makeWith(ApiKeyAuthenticator::class, ['defaultRateLimitPerMinute' => 1]);
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+        ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
+});
+
+it('drops refusal overrides when Laravel resets the scope, and falls back to config', function (): void {
+    config(['api-keys.resource_metadata_url' => 'https://api.example.com/.well-known/oauth-protected-resource']);
+    ApiKeyRejectionException::setResourceMetadataUrl('https://other.example.com/.well-known/oauth-protected-resource');
+    ApiKeyRejectionException::setTranslator(static fn (string $key, array $replace): string => 'translated');
+
+    // What the queue worker and Octane do between jobs and requests.
+    app()->forgetScopedInstances();
+
+    $response = ApiKeyRejectionException::invalidToken()->render();
+
+    expect($response->headers->get('WWW-Authenticate'))
+        ->toBe('Bearer error="invalid_token", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"')
+        ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
+});
+
+it('reads the variable as written, so false or null cast to 0 by an old published config fails too', function (string $raw): void {
+    $_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $raw;
+    config(['api-keys.default_rate_limit_per_minute' => 0]);
+
+    try {
+        expect(bootApiKeysProvider(...))
+            ->toThrow(InvalidArgumentException::class, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number >= 0.');
+    } finally {
+        unset($_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'], $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE']);
+    }
+})->with(['false', 'null', '(null)', 'empty', '']);
+
+it('keeps a limit the product gave the authenticator before the package registered', function (): void {
+    $token = bindAuthenticatorSeams(new FakeApiKeyRepository);
+    config(['api-keys.default_rate_limit_per_minute' => 60]);
+
+    // A fresh application with the product's contextual value in place before the provider registers.
+    app()->when(ApiKeyAuthenticator::class)->needs('$defaultRateLimitPerMinute')->give(1);
+    app()->register(ApiKeysServiceProvider::class, force: true);
+
+    $authenticator = app(ApiKeyAuthenticator::class);
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+        ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
+});
+
+it('clears a configured resource metadata URL and a bound translator when set to null', function (): void {
+    config(['api-keys.resource_metadata_url' => 'https://api.example.com/.well-known/oauth-protected-resource']);
+    app()->scoped(ApiKeyRejectionException::TRANSLATOR_BINDING, fn () => static fn (string $key, array $replace): string => 'translated');
+
+    ApiKeyRejectionException::setResourceMetadataUrl(null);
+    ApiKeyRejectionException::setTranslator(null);
+    $response = ApiKeyRejectionException::invalidToken()->render();
+
+    expect($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
+        ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
+});

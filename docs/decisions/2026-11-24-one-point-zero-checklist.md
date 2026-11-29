@@ -1,6 +1,6 @@
 # 2026-11-24: 1.0 checklist decisions
 
-Team Leader bot, 2026-11-24, under Luca's rule "standard and safe". Taken from the
+Team Leader bot, 2026-11-24, under the maintainer's rule "standard and safe". Taken from the
 comparison of this package with the qiick packages 1.0 checklist and the standards
 review of the package.
 

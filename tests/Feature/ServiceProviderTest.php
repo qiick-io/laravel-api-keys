@@ -2,24 +2,29 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
+use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
+use Qiick\ApiKeys\Testing\FakeLegacyFormatWarningGate;
 use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
 
 mutates(ApiKeysServiceProvider::class);
+mutates(CheckApiKeysCommand::class);
 
 it('merges the package defaults into the api-keys config', function (): void {
     expect(config('api-keys'))->toMatchArray([
@@ -460,4 +465,167 @@ it('fails at boot on a resource metadata URL that is not absolute https', functi
 
     expect(fn () => app()->getProvider(ApiKeysServiceProvider::class)->boot())
         ->toThrow(InvalidArgumentException::class, 'The resource metadata URL must be an absolute https URL.');
+});
+
+it('fails api-keys:check when legacy warnings are on and the default store cannot hold their claims', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+    app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
+    app()->forgetInstance(TokenCodec::class);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The none cache store cannot hold the legacy-format warning claims')
+        ->assertFailed();
+});
+
+it('does not judge the warning store while no legacy matcher is configured', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('legacy-format warning')
+        ->assertSuccessful();
+});
+
+/**
+ * Turns legacy warnings on with the package's warning gate on `$store`, and keeps the attempt counters on array.
+ */
+function legacyWarningsOnStore(string $store): void
+{
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'cache.default' => $store,
+    ]);
+    app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
+    app()->forgetInstance(TokenCodec::class);
+}
+
+it('names the warning store, and warns about the array store outside tests', function (string $environment, bool $isWarned): void {
+    legacyWarningsOnStore('array');
+    app()->detectEnvironment(fn () => $environment);
+
+    $command = $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Legacy-format warning gate: claims on the array cache store.');
+    $isWarned
+        ? $command->expectsOutputToContain('forgets the sent legacy-format warnings between runs')
+        : $command->doesntExpectOutputToContain('forgets the sent legacy-format warnings between runs');
+    $command->assertSuccessful();
+})->with(['production' => ['production', true], 'testing' => ['testing', false]]);
+
+it('fails api-keys:check when the warning store has no locks', function (): void {
+    Cache::extend('lockless', fn () => Cache::repository(new class implements Store
+    {
+        public function get($key): mixed
+        {
+            return null;
+        }
+
+        public function many(array $keys): array
+        {
+            return [];
+        }
+
+        public function put($key, $value, $seconds): bool
+        {
+            return true;
+        }
+
+        public function putMany(array $values, $seconds): bool
+        {
+            return true;
+        }
+
+        public function increment($key, $value = 1): int|bool
+        {
+            return 1;
+        }
+
+        public function decrement($key, $value = 1): int|bool
+        {
+            return 0;
+        }
+
+        public function forever($key, $value): bool
+        {
+            return true;
+        }
+
+        public function forget($key): bool
+        {
+            return true;
+        }
+
+        public function flush(): bool
+        {
+            return true;
+        }
+
+        public function getPrefix(): string
+        {
+            return '';
+        }
+
+        // Laravel 13 adds touch() to the contract; Laravel 12 ignores the extra method.
+        public function touch($key, $seconds): bool
+        {
+            return true;
+        }
+    }));
+    config(['cache.stores.lockless' => ['driver' => 'lockless']]);
+    legacyWarningsOnStore('lockless');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The lockless cache store cannot hold the legacy-format warning claims')
+        ->assertFailed();
+});
+
+it('leaves a warning gate the product bound to the product', function (): void {
+    legacyWarningsOnStore('none');
+    config(['cache.stores.none' => ['driver' => 'null']]);
+    app()->instance(LegacyFormatWarningGateContract::class, new FakeLegacyFormatWarningGate);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('legacy-format warning')
+        ->assertSuccessful();
+});
+
+it('judges the warning store whenever the command would send warnings, matchers or not', function (mixed $warnDaysBefore, bool $isJudged): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'api-keys.legacy.warn_days_before' => $warnDaysBefore,
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $command = $this->artisan('api-keys:check');
+    $isJudged ? $command->assertFailed() : $command->assertSuccessful();
+})->with(['window open' => [90, true], 'window empty' => [0, false]]);
+
+it('warns about the array store only for the array store', function (): void {
+    legacyWarningsOnStore('file');
+    config(['api-keys.cache_store' => 'file']);
+    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->detectEnvironment(fn () => 'production');
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('The array cache store')
+        ->expectsOutputToContain('Legacy-format warning gate: claims on the file cache store.')
+        ->assertSuccessful();
 });

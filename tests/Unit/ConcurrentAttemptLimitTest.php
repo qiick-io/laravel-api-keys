@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ApiKeyAuthenticator;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\IpAllowlist;
 use Qiick\ApiKeys\KeyContext;
+use Qiick\ApiKeys\RateLimitDecision;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -179,4 +181,62 @@ it('answers a correct key rate_limited when racing guesses fill its IP bucket wh
 
     expect($guessOutcome)->toBe('invalid_token')
         ->and($keyOutcome)->toBe('too_many_requests');
+});
+
+it('takes back the windows already counted when the store fails on a later one', function (): void {
+    $codec = concurrentCodec();
+    $issued = $codec->issue();
+    $record = new InMemoryApiKeyRecord(
+        id: '42',
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:read'],
+        rateLimitPerMinute: 5,
+        rateLimitPerDay: 5,
+    );
+    $counter = new FakeAttemptLimiter;
+    // Counts the minute window, then fails on the day window, like a store that drops mid-request.
+    $failingOnDayWindow = new class($counter) implements AttemptLimiterContract
+    {
+        public function __construct(private FakeAttemptLimiter $counter) {}
+
+        public function hit(string $key, int $decaySeconds = 60): int
+        {
+            if (str_ends_with($key, RateLimitDecision::DAY_BUCKET_SUFFIX)) {
+                throw new RuntimeException('store down');
+            }
+
+            return $this->counter->hit($key, $decaySeconds);
+        }
+
+        public function decrement(string $key): void
+        {
+            $this->counter->decrement($key);
+        }
+
+        public function availableIn(string $key): int
+        {
+            return $this->counter->availableIn($key);
+        }
+
+        public function remaining(string $key, int $maxAttempts): int
+        {
+            return $this->counter->remaining($key, $maxAttempts);
+        }
+    };
+    $authenticator = new ApiKeyAuthenticator(
+        codec: $codec,
+        repository: new FakeApiKeyRepository([$record]),
+        authorizer: new FakeKeyAuthorizer,
+        vocabulary: new ArrayScopeVocabulary(['items:read']),
+        ipAllowlist: new IpAllowlist,
+        usageRecorder: new UsageRecorder,
+        clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
+        attemptLimiter: $failingOnDayWindow,
+        exceptionReporter: static function (Throwable $exception): void {},
+    );
+
+    expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10'))))
+        ->toBe('service_unavailable')
+        ->and($counter->hitsFor(RateLimitDecision::API_KEY_BUCKET_PREFIX.'42'))->toBe(0);
 });

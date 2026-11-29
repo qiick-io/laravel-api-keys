@@ -39,7 +39,12 @@ final class FakeAttemptLimiter implements AttemptLimiterContract
 
     public function decrement(string $key, int $decaySeconds = RateLimitDecision::MINUTE_WINDOW_SECONDS): void
     {
-        $this->hits[$key] = ($this->hits[$key] ?? 0) - 1;
+        // As the contract says: a missing counter stays missing, and none goes below zero.
+        if (! isset($this->hits[$key])) {
+            return;
+        }
+
+        $this->hits[$key] = max(0, $this->hits[$key] - 1);
         $this->lastDecaySeconds[$key] = $decaySeconds;
     }
 

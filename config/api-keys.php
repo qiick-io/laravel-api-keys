@@ -25,30 +25,45 @@ return [
     'environment' => env('API_KEYS_ENVIRONMENT'),
 
     /*
+     * None of the numbers and switches below is cast: anything but digits
+     * (or true / false for a switch) fails at boot with the key's name, so a
+     * typo cannot silently become 0 and switch a control off. Boot stores
+     * the checked values back as int / bool.
+     */
+
+    /*
      * Default issuance token version: 2 (checksum). Version 1 stays accepted.
      */
-    'token_version' => (int) env('API_KEYS_TOKEN_VERSION', 2),
+    'token_version' => env('API_KEYS_TOKEN_VERSION', 2),
 
     /*
-     * Hours the previous secret stays valid after rotation. Invalid, negative,
-     * or above rotation_max_grace_hours → 0 (no grace).
+     * Hours the previous secret stays valid after rotation. Above
+     * rotation_max_grace_hours → 0 (no grace).
      */
-    'rotation_grace_hours' => (int) env('API_KEYS_ROTATION_GRACE_HOURS', 24),
+    'rotation_grace_hours' => env('API_KEYS_ROTATION_GRACE_HOURS', 24),
 
     /*
-     * Ceiling for rotation_grace_hours (default one week). Larger values are
-     * treated as invalid → 0 by RotationService::normalizeGraceHours.
+     * Ceiling for rotation_grace_hours (default one week). Larger grace values
+     * become 0 in RotationService::normalizeGraceHours.
      */
-    'rotation_max_grace_hours' => (int) env('API_KEYS_ROTATION_MAX_GRACE_HOURS', 168),
-
-    'usage_throttle_seconds' => (int) env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
-
-    'usage_bypass_throttle_on_ip_change' => (bool) env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
+    'rotation_max_grace_hours' => env('API_KEYS_ROTATION_MAX_GRACE_HOURS', 168),
 
     /*
-     * Default per-key rate limit (attempts per minute). 0 disables.
+     * Seconds between two writes of last_used_* for one key, used by the
+     * ApiKeyAuthenticator the package binds.
      */
-    'default_rate_limit_per_minute' => (int) env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
+    'usage_throttle_seconds' => env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
+
+    /*
+     * Write last_used_* at once when the client IP changes, throttle or not.
+     */
+    'usage_bypass_throttle_on_ip_change' => env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
+
+    /*
+     * Default per-key rate limit (attempts per minute) for a key whose row and
+     * authorizer set none. 0 disables.
+     */
+    'default_rate_limit_per_minute' => env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
 
     /*
      * Pre-auth per-IP limit for unknown/invalid tokens. 0 disables.
@@ -87,7 +102,7 @@ return [
         /*
          * Notify when expires_at is within this many days and expiry_notified_at is null.
          */
-        'notice_days' => (int) env('API_KEYS_EXPIRY_NOTICE_DAYS', 7),
+        'notice_days' => env('API_KEYS_EXPIRY_NOTICE_DAYS', 7),
 
         /*
          * Claim lease for api-keys:notify-expiring (app/worker clock, not DB

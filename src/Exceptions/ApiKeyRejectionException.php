@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Exceptions;
 
+use Illuminate\Container\Container;
 use Illuminate\Http\JsonResponse;
 use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
 use Qiick\ApiKeys\Scope;
@@ -19,25 +20,34 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 final class ApiKeyRejectionException extends HttpException
 {
     /**
-     * Optional message translator. Receives a stable message key and replace map;
-     * must return the translated string (error codes stay English machine values).
+     * Container key of the optional message translator. It receives a stable
+     * message key and replace map and returns the translated string (error
+     * codes stay English machine values).
      *
-     * @var (callable(string, array<string, string>): string)|null
+     * The settings live in the application container, not in static
+     * properties: a static would outlive the application in an Octane worker
+     * or a queue worker and leak into the next one (F4).
      */
-    private static $translator = null;
+    public const string TRANSLATOR_BINDING = 'api-keys.rejection.translator';
 
     /**
-     * RFC 9728 protected-resource metadata URL for Bearer challenges, so OAuth
-     * and MCP clients can discover how to get a token. Null leaves it out.
+     * Container key of the RFC 9728 protected-resource metadata URL for Bearer
+     * challenges, so OAuth and MCP clients can discover how to get a token.
+     * Unbound or null leaves it out.
      */
-    private static ?string $resourceMetadataUrl = null;
+    public const string RESOURCE_METADATA_URL_BINDING = 'api-keys.rejection.resource-metadata-url';
 
     /**
+     * Sets the translator for the current request or job; it is dropped when
+     * Laravel resets the scope. An app-wide translator is a scoped binding of
+     * {@see TRANSLATOR_BINDING} in the product's own provider.
+     *
      * @param  (callable(string, array<string, string>): string)|null  $translator
      */
     public static function setTranslator(?callable $translator): void
     {
-        self::$translator = $translator;
+        // false, not null: a null instance would fall back to the binding instead of clearing it.
+        Container::getInstance()->instance(self::TRANSLATOR_BINDING, $translator ?? false);
     }
 
     /**
@@ -54,10 +64,24 @@ final class ApiKeyRejectionException extends HttpException
     }
 
     /**
+     * Overrides the URL for the current request or job: the provider binds the
+     * key as scoped, so the override is dropped when Laravel resets the scope
+     * (the next Octane request, the next queued job) and the configured URL
+     * applies again.
+     *
      * @throws \InvalidArgumentException when the URL is not an absolute https URL that
      *                                   is safe inside a quoted header parameter
      */
     public static function setResourceMetadataUrl(?string $url): void
+    {
+        Container::getInstance()->instance(self::RESOURCE_METADATA_URL_BINDING, self::checkedResourceMetadataUrl($url) ?? false);
+    }
+
+    /**
+     * @throws \InvalidArgumentException when the URL is not an absolute https URL that
+     *                                   is safe inside a quoted header parameter
+     */
+    public static function checkedResourceMetadataUrl(?string $url): ?string
     {
         $isSafe = $url === null || (
             str_starts_with($url, 'https://')
@@ -69,7 +93,17 @@ final class ApiKeyRejectionException extends HttpException
             throw new \InvalidArgumentException('The resource metadata URL must be an absolute https URL.');
         }
 
-        self::$resourceMetadataUrl = $url;
+        return $url;
+    }
+
+    /**
+     * What the current application bound under `$binding`, or null.
+     */
+    private static function boundSetting(string $binding): mixed
+    {
+        $container = Container::getInstance();
+
+        return $container->bound($binding) ? $container->make($binding) : null;
     }
 
     public static function invalidToken(?string $message = null): self
@@ -153,7 +187,7 @@ final class ApiKeyRejectionException extends HttpException
 
     public static function requestNotAllowed(): self
     {
-        // No WWW-Authenticate: same shape as ip_not_allowed (Luca, 2026-11-22).
+        // No WWW-Authenticate: same shape as ip_not_allowed (the maintainer, 2026-11-22).
         return new self(
             403,
             self::translate(
@@ -270,8 +304,11 @@ final class ApiKeyRejectionException extends HttpException
             $challenge .= ', scope="'.$scope.'"';
         }
 
-        if (self::$resourceMetadataUrl !== null) {
-            $challenge .= ', resource_metadata="'.self::$resourceMetadataUrl.'"';
+        $resourceMetadataUrl = self::boundSetting(self::RESOURCE_METADATA_URL_BINDING);
+
+        // Only setResourceMetadataUrl() writes the binding, after checking the URL.
+        if (is_string($resourceMetadataUrl)) {
+            $challenge .= ', resource_metadata="'.$resourceMetadataUrl.'"';
         }
 
         return $challenge;
@@ -284,8 +321,11 @@ final class ApiKeyRejectionException extends HttpException
     {
         $message = $fallback;
 
-        if (self::$translator !== null) {
-            $message = (self::$translator)($key, $replace);
+        $translator = self::boundSetting(self::TRANSLATOR_BINDING);
+
+        if (is_callable($translator)) {
+            $translated = $translator($key, $replace);
+            $message = is_string($translated) ? $translated : $fallback;
         }
 
         foreach ($replace as $search => $value) {

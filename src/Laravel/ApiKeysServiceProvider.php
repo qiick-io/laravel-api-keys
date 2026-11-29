@@ -6,9 +6,12 @@ namespace Qiick\ApiKeys\Laravel;
 
 use Illuminate\Cache\CacheManager;
 use Illuminate\Config\Repository as ConfigRepository;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Env;
 use Illuminate\Support\ServiceProvider;
+use Qiick\ApiKeys\ApiKeyAuthenticator;
 use Qiick\ApiKeys\AppEnvironmentResolver;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
@@ -77,6 +80,21 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->registerEnvironmentResolver();
         $this->registerTokenCodec();
         $this->registerRotation();
+        $this->registerAuthenticator();
+        $this->registerRejectionSettings();
+    }
+
+    /**
+     * Scoped, so an override set during one request or job is gone in the
+     * next (F4): the URL falls back to config, the translator to none.
+     */
+    private function registerRejectionSettings(): void
+    {
+        $this->app->scoped(
+            ApiKeyRejectionException::RESOURCE_METADATA_URL_BINDING,
+            fn (): ?string => ApiKeyRejectionException::checkedResourceMetadataUrl($this->resourceMetadataUrl()),
+        );
+        $this->app->scoped(ApiKeyRejectionException::TRANSLATOR_BINDING, static fn (): ?callable => null);
     }
 
     /**
@@ -198,6 +216,35 @@ final class ApiKeysServiceProvider extends ServiceProvider
         );
     }
 
+    /**
+     * The authenticator's usage and rate-limit settings from config. Only the
+     * scalars are given: the container still autowires the rest, so a
+     * product's own binding, its contextual bindings (`when()->needs()`) and
+     * `makeWith()` overrides all keep working, and an unbound
+     * UsageSideEffectContract falls back to none.
+     */
+    private function registerAuthenticator(): void
+    {
+        $settings = [
+            '$usageThrottleSeconds' => fn (): int => $this->wholeNumberSetting('api-keys.usage_throttle_seconds', 0),
+            '$bypassThrottleOnIpChange' => fn (): bool => $this->booleanSetting('api-keys.usage_bypass_throttle_on_ip_change'),
+            '$defaultRateLimitPerMinute' => fn (): int => $this->wholeNumberSetting('api-keys.default_rate_limit_per_minute', 0),
+        ];
+
+        // A product that gave one of these before this provider registered keeps its value.
+        // Laravel offers no getter for contextual bindings; the property is the container's own.
+        $contextual = (new \ReflectionProperty(Container::class, 'contextual'))->getValue($this->app);
+        $givenByTheProduct = is_array($contextual) && is_array($contextual[ApiKeyAuthenticator::class] ?? null)
+            ? $contextual[ApiKeyAuthenticator::class]
+            : [];
+
+        foreach ($settings as $parameter => $setting) {
+            if (! array_key_exists($parameter, $givenByTheProduct)) {
+                $this->app->when(ApiKeyAuthenticator::class)->needs($parameter)->give($setting);
+            }
+        }
+    }
+
     public function boot(): void
     {
         $this->validateConfiguration();
@@ -231,9 +278,17 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->assertWholeNumberAtLeast('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 0);
         $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
         $this->assertWholeNumberAtLeast('api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 0);
+        $this->storeWholeNumber('api-keys.token_version', 'API_KEYS_TOKEN_VERSION', 1);
+        $this->assertIssuableTokenVersion();
+        $this->storeWholeNumber('api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 0);
+        $this->storeWholeNumber('api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 0);
+        $this->storeWholeNumber('api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 0);
+        $this->storeWholeNumber('api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 0);
+        $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0);
+        $this->storeBoolean('api-keys.usage_bypass_throttle_on_ip_change', 'API_KEYS_USAGE_BYPASS_ON_IP_CHANGE');
         $this->attemptCacheStoreName();
-        // Validates the URL and hands it to the refusals in one step.
-        ApiKeyRejectionException::setResourceMetadataUrl($this->resourceMetadataUrl());
+        // Boot fails on a URL the refusals could not put in a header.
+        ApiKeyRejectionException::checkedResourceMetadataUrl($this->resourceMetadataUrl());
     }
 
     /**
@@ -375,6 +430,86 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
+     * The config file reads these from the environment without a cast, so a
+     * typo such as `sixty` fails here, named, instead of becoming 0. The
+     * checked value is stored back as an int: products read
+     * `rotation_grace_hours` and the others as the documented integers.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function storeWholeNumber(string $key, string $envName, int $minimum): void
+    {
+        $this->assertRawVariable($envName, fn (string $raw): bool => $this->wholeNumber($raw) !== null, "{$key} ({$envName}) must be a whole number >= {$minimum}.");
+        $this->assertWholeNumberAtLeast($key, $envName, $minimum);
+        $this->config($this->app)->set($key, $this->wholeNumberSetting($key, $minimum));
+    }
+
+    /**
+     * The codec checks the version again when it is built; boot refuses it first.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertIssuableTokenVersion(): void
+    {
+        if (! in_array($this->config($this->app)->get('api-keys.token_version'), TokenCodec::ISSUABLE_TOKEN_VERSIONS, true)) {
+            throw new \InvalidArgumentException('api-keys.token_version must be 1 or 2. Check API_KEYS_TOKEN_VERSION.');
+        }
+    }
+
+    /**
+     * A config published before 0.4 casts these variables, `(int) 'sixty'`
+     * and `(int) 'false'` being 0: the value is valid by then, so the
+     * variable itself is read too, as written (`env()` would already have
+     * turned `false` / `null` into PHP values). Skipped when the environment
+     * is not loaded (`config:cache`), where the cached value is all there is.
+     *
+     * @param  callable(string): bool  $isValid
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertRawVariable(string $envName, callable $isValid, string $message): void
+    {
+        $raw = Env::getRepository()->get($envName);
+
+        if (is_string($raw) && ! $isValid($raw)) {
+            throw new \InvalidArgumentException($message);
+        }
+    }
+
+    /**
+     * Like {@see storeWholeNumber()} for a switch: `(bool) 'off'` would be true.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function storeBoolean(string $key, string $envName): void
+    {
+        $this->assertRawVariable($envName, static fn (string $raw): bool => in_array(strtolower($raw), ['true', 'false', '(true)', '(false)', '1', '0'], true), "{$key} ({$envName}) must be true or false.");
+
+        try {
+            $this->config($this->app)->set($key, $this->booleanSetting($key));
+        } catch (\InvalidArgumentException) {
+            throw new \InvalidArgumentException("{$key} ({$envName}) must be true or false.");
+        }
+    }
+
+    /**
+     * A switch boot already validated: a boolean, or the `1` / `0` an
+     * environment variable gives.
+     *
+     * @throws \InvalidArgumentException when it is anything else
+     */
+    public function booleanSetting(string $key): bool
+    {
+        $value = $this->config($this->app)->get($key);
+
+        return match ($value) {
+            true, 1, '1' => true,
+            false, 0, '0' => false,
+            default => throw new \InvalidArgumentException("{$key} must be true or false."),
+        };
+    }
+
+    /**
      * Digits only: filter_var() would also accept " 30" and "+30".
      */
     private function wholeNumber(mixed $configured): ?int
@@ -383,7 +518,12 @@ final class ApiKeysServiceProvider extends ServiceProvider
             return $configured;
         }
 
-        return is_string($configured) && preg_match('/^(0|[1-9][0-9]*)$/D', $configured) === 1 ? (int) $configured : null;
+        if (! is_string($configured) || preg_match('/^(0|[1-9][0-9]*)$/D', $configured) !== 1) {
+            return null;
+        }
+
+        // Past PHP_INT_MAX the cast would quietly clamp: refused like any other typo.
+        return (string) (int) $configured === $configured ? (int) $configured : null;
     }
 
     /**

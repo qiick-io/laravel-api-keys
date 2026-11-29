@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\Tests\Support\ExpiryNoticeClaimSchema;
 
 /**
  * Engine-level proof that ExpiryNoticeClaimSql::claim() is affected-row CAS.
@@ -33,7 +34,7 @@ function expiryNoticeClaimPdo(): array
             new PDO('sqlite::memory:', options: [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             ]),
-            ExpiryNoticeClaimSql::createTableSqlite(),
+            ExpiryNoticeClaimSchema::createTableSqlite(),
         ],
         'mysql' => [
             new PDO(
@@ -44,7 +45,7 @@ function expiryNoticeClaimPdo(): array
                     : 'password',
                 [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
             ),
-            ExpiryNoticeClaimSql::createTableMysql(),
+            ExpiryNoticeClaimSchema::createTableMysql(),
         ],
         'mariadb' => [
             new PDO(
@@ -55,7 +56,7 @@ function expiryNoticeClaimPdo(): array
                     : 'password',
                 [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
             ),
-            ExpiryNoticeClaimSql::createTableMysql(),
+            ExpiryNoticeClaimSchema::createTableMysql(),
         ],
         'pgsql' => [
             new PDO(
@@ -66,7 +67,7 @@ function expiryNoticeClaimPdo(): array
                     : 'password',
                 [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
             ),
-            ExpiryNoticeClaimSql::createTablePgsql(),
+            ExpiryNoticeClaimSchema::createTablePgsql(),
         ],
         default => throw new InvalidArgumentException('Unknown API_KEYS_CLAIM_ENGINE: '.$engine),
     };

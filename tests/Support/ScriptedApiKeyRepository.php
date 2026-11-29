@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Tests\Support;
 
 use DateTimeImmutable;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 
 /**
  * Test double for api-keys:notify-expiring: returns fixed lists, including rows a
  * real query would never return (a null expiry), refuses the claims it is told
  * to, and records every claim, release and mark.
  */
-final class ScriptedApiKeyRepository implements ApiKeyRepository
+final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
 {
     /** @var list<string> */
     public array $claimedPublicIds = [];
@@ -37,8 +37,8 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
     public ?DateTimeImmutable $expiringUntil = null;
 
     /**
-     * @param  list<ApiKeyRecord>  $expiring
-     * @param  list<ApiKeyRecord>  $activeLegacy
+     * @param  list<ApiKeyRecordContract>  $expiring
+     * @param  list<ApiKeyRecordContract>  $activeLegacy
      * @param  list<string>  $lostClaimPublicIds  claims another worker already holds
      * @param  list<string>  $lostMarkPublicIds  claims another run took, or whose expiry changed, before the mark
      */
@@ -54,7 +54,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
         return [];
     }
 
-    public function findByPublicId(string $publicId): ?ApiKeyRecord
+    public function findByPublicId(string $publicId): ?ApiKeyRecordContract
     {
         return null;
     }
@@ -66,7 +66,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
         return $this->expiring;
     }
 
-    public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+    public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
     {
         $this->claimTokenCalls[] = 'mark:'.$record->publicId().':'.$claimToken;
 
@@ -79,7 +79,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
         return true;
     }
 
-    public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+    public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
     {
         $this->claimLeaseSeconds[] = $leaseSeconds;
         $this->claimTokenCalls[] = 'claim:'.$record->publicId().':'.$claimToken;
@@ -93,7 +93,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
         return true;
     }
 
-    public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void
+    public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void
     {
         $this->claimTokenCalls[] = 'release:'.$record->publicId().':'.$claimToken;
         $this->releasedPublicIds[] = $record->publicId();
@@ -104,5 +104,5 @@ final class ScriptedApiKeyRepository implements ApiKeyRepository
         return $this->activeLegacy;
     }
 
-    public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
+    public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
 }

@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\Contracts\EnvironmentResolver;
+use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
 
 mutates(ApiKeysServiceProvider::class);
 
@@ -17,24 +17,24 @@ function freshBinding(string $abstract): mixed
     return app($abstract);
 }
 
-it('picks the token environment from config, else from the app environment', function (mixed $configured, string $appEnvironment, TokenEnvironment $expected): void {
+it('picks the token environment from config, else from the app environment', function (mixed $configured, string $appEnvironment, TokenEnvironmentEnum $expected): void {
     config(['api-keys.environment' => $configured]);
     app()->detectEnvironment(fn () => $appEnvironment);
 
-    expect(freshBinding(EnvironmentResolver::class)->environment())->toBe($expected);
+    expect(freshBinding(EnvironmentResolverContract::class)->environment())->toBe($expected);
 })->with([
-    'configured live' => ['live', 'local', TokenEnvironment::Live],
-    'configured test' => ['test', 'production', TokenEnvironment::Test],
-    'unset, production' => [null, 'production', TokenEnvironment::Live],
-    'empty, production' => ['', 'production', TokenEnvironment::Live],
-    'unset, local' => [null, 'local', TokenEnvironment::Test],
-    'not a string, local' => [1, 'local', TokenEnvironment::Test],
+    'configured live' => ['live', 'local', TokenEnvironmentEnum::Live],
+    'configured test' => ['test', 'production', TokenEnvironmentEnum::Test],
+    'unset, production' => [null, 'production', TokenEnvironmentEnum::Live],
+    'empty, production' => ['', 'production', TokenEnvironmentEnum::Live],
+    'unset, local' => [null, 'local', TokenEnvironmentEnum::Test],
+    'not a string, local' => [1, 'local', TokenEnvironmentEnum::Test],
 ]);
 
 it('refuses a token environment other than live or test', function (): void {
     config(['api-keys.environment' => 'staging']);
 
-    expect(fn () => freshBinding(EnvironmentResolver::class))
+    expect(fn () => freshBinding(EnvironmentResolverContract::class))
         ->toThrow(InvalidArgumentException::class, 'api-keys.environment must be "live" or "test" when set.');
 });
 

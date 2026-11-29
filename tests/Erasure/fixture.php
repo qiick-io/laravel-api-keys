@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Erasure\ApiKeysEraser;
 use Qiick\ApiKeys\Tests\Support\ErasureTestCase;
 use Qiick\Standards\Erasure\Support\ErasureFixture;
@@ -103,12 +103,12 @@ return new class implements ErasureFixture
             'updated_at' => now(),
         ]);
 
-        $limiter = app(AttemptLimiter::class);
+        $limiter = app(AttemptLimiterContract::class);
         foreach ($this->attemptKeys($person) as $key) {
             $limiter->hit($key, 3600);
         }
 
-        $gate = app(LegacyFormatWarningGate::class);
+        $gate = app(LegacyFormatWarningGateContract::class);
         $marker = $this->warningKey($person);
         $lease = $gate->claim($marker, 900);
         $gate->markSent($marker, $lease ?? throw new LogicException('Expected a fresh warning lease.'));

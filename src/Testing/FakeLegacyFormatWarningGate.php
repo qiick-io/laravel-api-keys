@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 
 /**
- * @api In-memory {@see LegacyFormatWarningGate} for tests.
+ * @api In-memory {@see LegacyFormatWarningGateContract} for tests.
  *
  * Leases never expire on their own here; a test that needs a dead worker's
  * lease to lapse uses the cache-backed gate with time travel instead.
  */
-final class FakeLegacyFormatWarningGate implements LegacyFormatWarningGate
+final class FakeLegacyFormatWarningGate implements LegacyFormatWarningGateContract
 {
     use EnsuresTestingEnvironmentTrait;
 

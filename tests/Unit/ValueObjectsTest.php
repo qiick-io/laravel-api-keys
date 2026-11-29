@@ -3,13 +3,13 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ConfigLifetimePolicy;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\GeneratedToken;
 use Qiick\ApiKeys\ParsedToken;
 use Qiick\ApiKeys\RandomBytesSource;
 use Qiick\ApiKeys\RateLimitDecision;
 use Qiick\ApiKeys\Rotation;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
 
 mutates(GeneratedToken::class);
 mutates(ParsedToken::class);
@@ -23,7 +23,7 @@ it('issues the default token version unless told otherwise', function (): void {
 });
 
 it('shows a parsed token without its secret', function (): void {
-    $parsed = new ParsedToken('tst', TokenEnvironment::Live, 'ABCDEFGH', 'the-secret', 'tst_live_ABCDEFGH');
+    $parsed = new ParsedToken('tst', TokenEnvironmentEnum::Live, 'ABCDEFGH', 'the-secret', 'tst_live_ABCDEFGH');
 
     expect($parsed->__debugInfo())->toBe([
         'productPrefix' => 'tst',

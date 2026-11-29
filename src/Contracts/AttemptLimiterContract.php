@@ -20,7 +20,7 @@ use Qiick\ApiKeys\CacheAttemptLimiter;
  * `api-keys.cache_store`, with the window-start race accepted in
  * docs/security.md. Tests use the in-memory fake.
  */
-interface AttemptLimiter
+interface AttemptLimiterContract
 {
     /**
      * Atomically adds one attempt to `$key` and returns the bucket's count

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
 
 /** @internal Production CSPRNG: random_bytes. */
-final class RandomBytesSource implements RandomSource
+final class RandomBytesSource implements RandomSourceContract
 {
     public function bytes(int $length): string
     {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 
 /**
  * @api Pre-auth brake for unknown/invalid tokens (design A15).
@@ -28,7 +28,7 @@ final class FailedAttemptLimiter
      * @throws \InvalidArgumentException when the /48 limit is below one (leave it null to turn the tier off)
      */
     public function __construct(
-        private AttemptLimiter $limiter,
+        private AttemptLimiterContract $limiter,
         private int $maxPerMinute = 20,
         private IpAllowlist $ipAllowlist = new IpAllowlist,
         private ?int $maxPerMinutePerIpv6Slash48 = null,

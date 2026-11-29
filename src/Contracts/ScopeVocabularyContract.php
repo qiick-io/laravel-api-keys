@@ -7,7 +7,7 @@ namespace Qiick\ApiKeys\Contracts;
 /**
  * @api Product-owned list of exact scope strings the key may hold.
  */
-interface ScopeVocabulary
+interface ScopeVocabularyContract
 {
     /**
      * @return list<string>

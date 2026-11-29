@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\ScopeVocabulary;
+use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 
 /**
  * @api Fail-closed set of granted scopes.
@@ -25,7 +25,7 @@ final readonly class ScopeSet
      */
     public function __construct(public array $scopes) {}
 
-    public static function parseStored(mixed $stored, ScopeVocabulary $vocabulary): self
+    public static function parseStored(mixed $stored, ScopeVocabularyContract $vocabulary): self
     {
         return self::parseStoredExpanded($stored, $vocabulary)->collapsed();
     }
@@ -33,7 +33,7 @@ final readonly class ScopeSet
     /**
      * Same fail-closed validation as {@see parseStored}, without highest-per-resource.
      */
-    public static function parseStoredExpanded(mixed $stored, ScopeVocabulary $vocabulary): self
+    public static function parseStoredExpanded(mixed $stored, ScopeVocabularyContract $vocabulary): self
     {
         if (! is_array($stored) || $stored === [] || ! array_is_list($stored)) {
             return new self([]);
@@ -96,7 +96,7 @@ final readonly class ScopeSet
     }
 
     /**
-     * Values offered to {@see Contracts\KeyAuthorizer::scopesCreatorMayGrant}:
+     * Values offered to {@see Contracts\KeyAuthorizerContract::scopesCreatorMayGrant}:
      * every stored atom plus an implied `:read` when `:write` is present.
      *
      * @return list<string>

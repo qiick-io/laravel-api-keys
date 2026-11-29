@@ -6,10 +6,10 @@ namespace Qiick\ApiKeys;
 
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\Repository;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 
 /**
- * @api {@see AttemptLimiter} on Laravel's own {@see RateLimiter}, over whichever
+ * @api {@see AttemptLimiterContract} on Laravel's own {@see RateLimiter}, over whichever
  * cache store the product picks (`api-keys.cache_store`, default store when null).
  *
  * The authenticator counts first and compares the returned count with the
@@ -28,7 +28,7 @@ use Qiick\ApiKeys\Contracts\AttemptLimiter;
  * admits fewer than twice its limit. For a brake on high-entropy keys that is
  * a bounded number of extra guesses, never an unbounded one.
  */
-final class CacheAttemptLimiter implements AttemptLimiter
+final class CacheAttemptLimiter implements AttemptLimiterContract
 {
     private RateLimiter $rateLimiter;
 

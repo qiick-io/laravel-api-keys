@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+
 /**
  * @api Canonical token parts after a successful parse (never logged as a whole).
  */
@@ -11,7 +13,7 @@ final readonly class ParsedToken implements \JsonSerializable
 {
     public function __construct(
         public string $productPrefix,
-        public TokenEnvironment $environment,
+        public TokenEnvironmentEnum $environment,
         public string $publicId,
         public string $secret,
         public string $keyPrefix,

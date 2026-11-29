@@ -6,10 +6,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
-use Qiick\ApiKeys\Contracts\EnvironmentResolver;
-use Qiick\ApiKeys\Contracts\LifetimePolicy;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\RotationService;
@@ -202,15 +202,15 @@ it('enforces api-keys.max_lifetime_days on rotation without a product binding', 
         scopes: ['items:read'],
     ))->withExpiresAt($now->modify('+365 days'));
 
-    expect(app(LifetimePolicy::class))->toBeInstanceOf(ConfigLifetimePolicy::class)
+    expect(app(LifetimePolicyContract::class))->toBeInstanceOf(ConfigLifetimePolicy::class)
         ->and(fn () => app(RotationService::class)->rotate($record, $codec, new FixedClock($now), 0))
         ->toThrow(InvalidArgumentException::class, 'lifetime policy');
 });
 
-it('keeps a product LifetimePolicy binding over the config default', function (): void {
+it('keeps a product LifetimePolicyContract binding over the config default', function (): void {
     config(['api-keys.max_lifetime_days' => '30']);
     $productPolicy = new ConfigLifetimePolicy(null);
-    app()->instance(LifetimePolicy::class, $productPolicy);
+    app()->instance(LifetimePolicyContract::class, $productPolicy);
     app()->forgetInstance(RotationService::class);
 
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
@@ -224,7 +224,7 @@ it('keeps a product LifetimePolicy binding over the config default', function ()
 
     $rotation = app(RotationService::class)->rotate($record, $codec, new FixedClock($now), 0);
 
-    expect(app(LifetimePolicy::class))->toBe($productPolicy)
+    expect(app(LifetimePolicyContract::class))->toBe($productPolicy)
         ->and($rotation->lastRotatedAt)->toEqual($now);
 });
 
@@ -251,7 +251,7 @@ it('boots with max_lifetime_days unset and allows any expiry', function (mixed $
 
     app()->getProvider(ApiKeysServiceProvider::class)->boot();
 
-    expect(app(LifetimePolicy::class)->allowsExpiry(null, new DateTimeImmutable))->toBeTrue();
+    expect(app(LifetimePolicyContract::class)->allowsExpiry(null, new DateTimeImmutable))->toBeTrue();
 })->with(['null' => [null], 'empty' => ['']]);
 
 it('fails boot when a brake or lease setting is not a whole number', function (string $key, mixed $configured): void {
@@ -293,22 +293,22 @@ function useDefaultCacheStore(string $store): void
 {
     config(['cache.default' => $store]);
     app()->forgetInstance('cache.store');
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
 }
 
 it('counts attempts with Laravel\'s RateLimiter on the default cache store, or on api-keys.cache_store', function (): void {
     useDefaultCacheStore('array');
-    $limiter = app(AttemptLimiter::class);
+    $limiter = app(AttemptLimiterContract::class);
     $limiter->hit('bucket');
 
     expect($limiter)->toBeInstanceOf(CacheAttemptLimiter::class)
         ->and(Cache::store('array')->get('bucket'))->toBe(1);
 
     config(['api-keys.cache_store' => 'file', 'cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
     Cache::store('file')->flush();
-    app(AttemptLimiter::class)->hit('bucket');
-    app(AttemptLimiter::class)->hit('bucket');
+    app(AttemptLimiterContract::class)->hit('bucket');
+    app(AttemptLimiterContract::class)->hit('bucket');
 
     expect(Cache::store('file')->get('bucket'))->toBe(2)
         ->and(Cache::store('array')->get('bucket'))->toBe(1);
@@ -322,13 +322,13 @@ it('fails at boot on an api-keys.cache_store that is not a store name', function
 
     useDefaultCacheStore('array');
 
-    expect(fn () => app(AttemptLimiter::class))
+    expect(fn () => app(AttemptLimiterContract::class))
         ->toThrow(InvalidArgumentException::class, 'api-keys.cache_store must be a cache store name, or null for the default store.');
 })->with(['', 0, false]);
 
 it('fails api-keys:check on the null cache store, which would switch the limits off', function (): void {
     config(['cache.stores.none' => ['driver' => 'null'], 'api-keys.cache_store' => 'none']);
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The null cache store keeps no attempt counters')
@@ -372,7 +372,7 @@ it('raises no store warning on an atomic store', function (): void {
 });
 
 it('names an attempt limiter the application bound in api-keys:check', function (): void {
-    app()->instance(AttemptLimiter::class, new FakeAttemptLimiter);
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('Attempt limiter: '.FakeAttemptLimiter::class.' (bound by the application).')
@@ -409,7 +409,7 @@ it('reports an unusable codec setting from api-keys:check', function (string $ke
     useDefaultCacheStore('array');
     config([$key => $value]);
     app()->forgetInstance(TokenCodec::class);
-    app()->forgetInstance(EnvironmentResolver::class);
+    app()->forgetInstance(EnvironmentResolverContract::class);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain($message)
@@ -423,7 +423,7 @@ it('reports an unusable codec setting from api-keys:check', function (string $ke
 it('builds the failed-attempt brake from api-keys.failed_attempts_per_minute', function (mixed $configured, int $blockedAfter): void {
     config(['api-keys.failed_attempts_per_minute' => $configured, 'cache.default' => 'array']);
     app()->forgetInstance('cache.store');
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
     app()->forgetInstance(FailedAttemptLimiter::class);
 
     $brake = app(FailedAttemptLimiter::class);
@@ -448,10 +448,10 @@ it('publishes api-keys.resource_metadata_url in the challenges at boot', functio
     try {
         app()->getProvider(ApiKeysServiceProvider::class)->boot();
 
-        expect(ApiKeyRejection::invalidToken()->render()->headers->get('WWW-Authenticate'))
+        expect(ApiKeyRejectionException::invalidToken()->render()->headers->get('WWW-Authenticate'))
             ->toBe('Bearer error="invalid_token", resource_metadata="'.$url.'"');
     } finally {
-        ApiKeyRejection::setResourceMetadataUrl(null);
+        ApiKeyRejectionException::setResourceMetadataUrl(null);
     }
 });
 

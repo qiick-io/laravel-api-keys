@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Testing;
 
 use Qiick\ApiKeys\AuthorizationDecision;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\KeyAuthorizer;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
 use Qiick\ApiKeys\KeyContext;
 use Qiick\ApiKeys\RateLimitDecision;
 use Qiick\ApiKeys\ResourceRestrictions;
@@ -14,12 +14,12 @@ use Qiick\ApiKeys\Scope;
 use Qiick\ApiKeys\ScopeSet;
 
 /**
- * @api Configurable {@see KeyAuthorizer} for tests.
+ * @api Configurable {@see KeyAuthorizerContract} for tests.
  *
  * Fail-closed for ownerless and creator-less keys unless the test sets an
  * explicit ceiling (C1: the product decides; the fake stays safe by default).
  */
-final class FakeKeyAuthorizer implements KeyAuthorizer
+final class FakeKeyAuthorizer implements KeyAuthorizerContract
 {
     use EnsuresTestingEnvironmentTrait;
 
@@ -40,13 +40,13 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
         self::ensureTestingEnvironment();
     }
 
-    public function authorizeActor(ApiKeyRecord $record, KeyContext $context): AuthorizationDecision
+    public function authorizeActor(ApiKeyRecordContract $record, KeyContext $context): AuthorizationDecision
     {
         return $this->actor;
     }
 
     public function authorizeScopes(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ScopeSet $granted,
         ?Scope $required,
         KeyContext $context,
@@ -54,7 +54,7 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
         return $this->scopes;
     }
 
-    public function scopesCreatorMayGrant(ApiKeyRecord $record, array $knownScopes, KeyContext $context): array
+    public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array
     {
         $ceilingId = $record->ownerIdentifier() ?? $record->createdByIdentifier();
 
@@ -73,13 +73,13 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
         return $knownScopes;
     }
 
-    public function rateLimit(ApiKeyRecord $record, KeyContext $context): array
+    public function rateLimit(ApiKeyRecordContract $record, KeyContext $context): array
     {
         return $this->rateLimits;
     }
 
     public function authorizeResources(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ResourceRestrictions $resources,
         KeyContext $context,
     ): AuthorizationDecision {

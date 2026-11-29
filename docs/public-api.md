@@ -12,26 +12,26 @@ Public means the class name, its public methods and constructor, and for enums
 the case names and backing values (backing values are wire or storage values).
 Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 `RandomBytesSource`, `PublicSuffixList` and `EnsuresTestingEnvironmentTrait`.
-`UsageRecorder` and `TokenMatch` stay public because public signatures use them
+`UsageRecorder` and `TokenMatchEnum` stay public because public signatures use them
 (`ApiKeyAuthenticator::__construct()` and `TokenCodec::match()`).
 
 ### `Qiick\ApiKeys`
 
 - `ApiKeyAuthenticator` (class)
-- `Audit` (class)
+- `ApiKeyAuditProperties` (class)
 - `AuthenticationResult` (class)
 - `AuthorizationDecision` (class)
 - `CacheAttemptLimiter` (class)
 - `CacheLegacyFormatWarningGate` (class)
 - `ConfigLifetimePolicy` (class)
-- `CredentialKind` (enum)
+- `CredentialKindEnum` (enum)
 - `ExpiryNoticeClaimSql` (class)
-- `ExpiryRecipient` (enum)
+- `ExpiryRecipientEnum` (enum)
 - `FailedAttemptLimiter` (class)
 - `GeneratedToken` (class)
 - `IpAllowlist` (class)
 - `KeyContext` (class)
-- `KeyRejectionCode` (enum)
+- `KeyRejectionCodeEnum` (enum)
 - `KeyRestrictions` (class)
 - `LegacyTokenMatcher` (interface)
 - `LifetimeAssertion` (class)
@@ -40,38 +40,38 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `RequestRestrictions` (class)
 - `ResourceRestriction` (class)
 - `ResourceRestrictions` (class)
-- `RevocationReason` (enum)
+- `ApiKeyRevocationReasonEnum` (enum)
 - `Rotation` (class)
 - `RotationService` (class)
 - `Scope` (class)
 - `ScopeSet` (class)
 - `SystemClock` (class)
 - `TokenCodec` (class)
-- `TokenEnvironment` (enum)
-- `TokenMatch` (enum)
+- `TokenEnvironmentEnum` (enum)
+- `TokenMatchEnum` (enum)
 - `UsageRecorder` (class)
 
 ### `Qiick\ApiKeys\Console\Commands`
 
-- `CheckApiKeysConfigurationCommand` (class)
+- `CheckApiKeysCommand` (class)
 - `NotifyExpiringApiKeysCommand` (class)
 
 ### `Qiick\ApiKeys\Contracts`
 
 - `ApiKeyErasureRepositoryContract` (interface)
-- `ApiKeyRecord` (interface)
-- `ApiKeyRepository` (interface)
-- `AttemptLimiter` (interface)
-- `Clock` (interface)
-- `CompromisedKeyRevoker` (interface)
-- `EnvironmentResolver` (interface)
-- `ExpiryRecipientResolver` (interface)
-- `KeyAuthorizer` (interface)
-- `LegacyFormatWarningGate` (interface)
-- `LifetimePolicy` (interface)
-- `RandomSource` (interface)
-- `ScopeVocabulary` (interface)
-- `UsageSideEffect` (interface)
+- `ApiKeyRecordContract` (interface)
+- `ApiKeyRepositoryContract` (interface)
+- `AttemptLimiterContract` (interface)
+- `ClockContract` (interface)
+- `CompromisedKeyRevokerContract` (interface)
+- `EnvironmentResolverContract` (interface)
+- `ExpiryRecipientResolverContract` (interface)
+- `KeyAuthorizerContract` (interface)
+- `LegacyFormatWarningGateContract` (interface)
+- `LifetimePolicyContract` (interface)
+- `RandomSourceContract` (interface)
+- `ScopeVocabularyContract` (interface)
+- `UsageSideEffectContract` (interface)
 
 ### `Qiick\ApiKeys\Erasure`
 
@@ -85,12 +85,12 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `ApiKeyExpiryNoticeSentEvent` (class)
 - `ApiKeyExposedEvent` (class)
 - `ApiKeyLegacyFormatWarningSentEvent` (class)
-- `LegacyTokenUsedEvent` (class)
+- `ApiKeyLegacyTokenUsedEvent` (class)
 - `SubjectErasedEvent` (class)
 
 ### `Qiick\ApiKeys\Exceptions`
 
-- `ApiKeyRejection` (class)
+- `ApiKeyRejectionException` (class)
 
 ### `Qiick\ApiKeys\Http`
 
@@ -156,7 +156,7 @@ documents each one.
 
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
-`AttemptLimiter` (Laravel's `RateLimiter`, see `docs/security.md`).
+`AttemptLimiterContract` (Laravel's `RateLimiter`, see `docs/security.md`).
 
 ## Environment variables
 
@@ -204,18 +204,18 @@ Products may define these keys; each refusal falls back to an English message:
 
 - Token shape `{product}_{live|test}_{id}{secret}[checksum]` and the scanner
   regex in the README; `token_version` 0 (legacy), 1, 2.
-- Refusal `error` codes: `KeyRejectionCode` backing values; RFC 6750
+- Refusal `error` codes: `KeyRejectionCodeEnum` backing values; RFC 6750
   `WWW-Authenticate` on `invalid_token` and `insufficient_scope`; `Retry-After`
   and `X-RateLimit-*` on `too_many_requests` (`X-RateLimit-Reset` in seconds
   until the reset, not an epoch timestamp); `503 service_unavailable` when the
   attempt store is down.
-- `ApiKeyRejection::missingToken()` returns `401` with the `invalid_token` JSON
+- `ApiKeyRejectionException::missingToken()` returns `401` with the `invalid_token` JSON
   body and `WWW-Authenticate: Bearer realm="api-keys"`, plus `resource_metadata`
   when configured.
-- Stored values: `CredentialKind`, `RevocationReason`, `TokenEnvironment` and
-  `ExpiryRecipient` backing values; the `restrictions` JSON shape version 1
+- Stored values: `CredentialKindEnum`, `ApiKeyRevocationReasonEnum`, `TokenEnvironmentEnum` and
+  `ExpiryRecipientEnum` backing values; the `restrictions` JSON shape version 1
   (`KeyRestrictions::VERSION`).
-- Activity property `api_key_id` (`Audit::withApiKeyId`).
+- Activity property `api_key_id` (`ApiKeyAuditProperties::withApiKeyId`).
 
 ## Events
 
@@ -223,4 +223,4 @@ Products may define these keys; each refusal falls back to an English message:
 - `ApiKeyExpiryNoticeSentEvent`
 - `ApiKeyExposedEvent`
 - `ApiKeyLegacyFormatWarningSentEvent`
-- `LegacyTokenUsedEvent`
+- `ApiKeyLegacyTokenUsedEvent`

@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Qiick\ApiKeys;
+namespace Qiick\ApiKeys\Enums;
 
 /**
- * @api Fleet RFC 6750 / rate-limit error codes for {@see Exceptions\ApiKeyRejection}.
+ * @api Fleet RFC 6750 / rate-limit error codes for {@see Exceptions\ApiKeyRejectionException}.
  */
-enum KeyRejectionCode: string
+enum KeyRejectionCodeEnum: string
 {
     case InvalidToken = 'invalid_token';
     case InsufficientScope = 'insufficient_scope';

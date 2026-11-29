@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys;
 
 /**
- * @api Allow/deny from {@see Contracts\KeyAuthorizer}.
+ * @api Allow/deny from {@see Contracts\KeyAuthorizerContract}.
  */
 final readonly class AuthorizationDecision
 {

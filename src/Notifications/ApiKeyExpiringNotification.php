@@ -6,7 +6,7 @@ namespace Qiick\ApiKeys\Notifications;
 
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 
 /**
  * @api Default mail + database notice that an API key will expire soon.
@@ -17,7 +17,7 @@ use Qiick\ApiKeys\Contracts\ApiKeyRecord;
 class ApiKeyExpiringNotification extends Notification
 {
     public function __construct(
-        public ApiKeyRecord $record,
+        public ApiKeyRecordContract $record,
         public \DateTimeImmutable $expiresAt,
     ) {}
 

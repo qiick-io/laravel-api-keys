@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ApiKeyAuthenticator;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\IpAllowlist;
 use Qiick\ApiKeys\KeyContext;
@@ -18,7 +19,6 @@ use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\InterleavingAttemptLimiter;
 use Qiick\ApiKeys\Tests\Support\ReentrantApiKeyRepository;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
 use Qiick\ApiKeys\UsageRecorder;
 
 mutates(ApiKeyAuthenticator::class);
@@ -34,7 +34,7 @@ function concurrentOutcome(Closure $authenticate): string
         $authenticate();
 
         return 'authenticated';
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         return $rejection->errorCode();
     }
 }
@@ -43,7 +43,7 @@ function concurrentCodec(): TokenCodec
 {
     return new TokenCodec(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('concurrency-seed-for-deterministic-tests!'),
     );
 }

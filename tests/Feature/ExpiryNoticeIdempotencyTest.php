@@ -6,11 +6,11 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
@@ -54,10 +54,10 @@ function bindExpiryNoticeCommand(InMemoryApiKeyRecord $record, DateTimeImmutable
     $resolver = new FakeExpiryRecipientResolver([$notifiable]);
 
     app()->instance(FakeApiKeyRepository::class, $repository);
-    app()->instance(ApiKeyRepository::class, $repository);
-    app()->instance(ExpiryRecipientResolver::class, $resolver);
-    app()->instance(LegacyFormatWarningGate::class, new FakeLegacyFormatWarningGate);
-    app()->instance(Clock::class, new FixedClock($now));
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
+    app()->instance(LegacyFormatWarningGateContract::class, new FakeLegacyFormatWarningGate);
+    app()->instance(ClockContract::class, new FixedClock($now));
 
     config([
         'api-keys.expiry.notice_days' => 7,
@@ -248,10 +248,10 @@ it('B1: crash after claim is reclaimable once the lease expires', function (): v
 
     // After the lease: reclaim and send.
     $afterLease = $claimAt->modify('+61 seconds');
-    app()->instance(Clock::class, new FixedClock($afterLease));
+    app()->instance(ClockContract::class, new FixedClock($afterLease));
     $repository = $repository->withNow($afterLease);
     app()->instance(FakeApiKeyRepository::class, $repository);
-    app()->instance(ApiKeyRepository::class, $repository);
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
 
     Notification::fake();
     Event::fake([ApiKeyExpiryNoticeSentEvent::class]);
@@ -351,11 +351,11 @@ it('binds the claim and the mark to the expiry that was selected', function (): 
     expect($fresh->claimExpiryNotice($selected, $now, 900, 'token-b'))->toBeFalse();
 });
 
-it('claims with a token from the RandomSource', function (): void {
+it('claims with a token from the RandomSourceContract', function (): void {
     Notification::fake();
     $now = new DateTimeImmutable('2026-01-10T12:00:00+00:00');
     [$repository] = bindExpiryNoticeCommand(expiringRecord('a4'), $now);
-    app()->instance(RandomSource::class, new FixedRandomSource('claim-token-seed-0123456789abcdef'));
+    app()->instance(RandomSourceContract::class, new FixedRandomSource('claim-token-seed-0123456789abcdef'));
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
 

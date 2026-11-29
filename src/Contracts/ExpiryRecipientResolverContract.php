@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\ExpiryRecipient;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 
 /**
  * @api Resolves who receives an expiry notice for a key.
@@ -12,11 +12,11 @@ use Qiick\ApiKeys\ExpiryRecipient;
  * Roles come from config (`owner`, `issuer`, `organisation`); the product maps
  * them to notifiable entities.
  */
-interface ExpiryRecipientResolver
+interface ExpiryRecipientResolverContract
 {
     /**
-     * @param  list<ExpiryRecipient>  $roles
+     * @param  list<ExpiryRecipientEnum>  $roles
      * @return iterable<object>
      */
-    public function recipientsFor(ApiKeyRecord $record, array $roles): iterable;
+    public function recipientsFor(ApiKeyRecordContract $record, array $roles): iterable;
 }

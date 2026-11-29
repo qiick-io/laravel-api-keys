@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\ApiKeys;
+namespace Qiick\ApiKeys\Enums;
 
 /**
  * @api Why a key (or grant row) was revoked.
@@ -10,7 +10,7 @@ namespace Qiick\ApiKeys;
  * Superset of `qiick/laravel-mcp-oauth` reasons so one row can carry either
  * package's value. Products must not invent reasons without a package release.
  */
-enum RevocationReason: string
+enum ApiKeyRevocationReasonEnum: string
 {
     case User = 'user';
     case Admin = 'admin';

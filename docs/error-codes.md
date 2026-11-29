@@ -1,6 +1,6 @@
 # API key error codes
 
-The `error` property of `ApiKeyRejection` responses uses the
+The `error` property of `ApiKeyRejectionException` responses uses the
 [fleet registry](https://github.com/qiick-io/app-ui/blob/v0.15.0/standards/error-codes.json).
 
 | Code | HTTP status | Meaning |

@@ -13,7 +13,7 @@ use Qiick\ApiKeys\AuthenticationResult;
  * {@see AuthenticationResult::$legacyMatcherClass} is non-null —
  * never on format/hash miss.
  */
-final class LegacyTokenUsedEvent
+final class ApiKeyLegacyTokenUsedEvent
 {
     /**
      * @param  class-string  $matcherClass

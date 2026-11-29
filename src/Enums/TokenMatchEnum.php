@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Qiick\ApiKeys;
+namespace Qiick\ApiKeys\Enums;
 
 /**
  * @api Result of comparing a presented token to stored hashes (current / grace previous).
  */
-enum TokenMatch: string
+enum TokenMatchEnum: string
 {
     case None = 'none';
     case Current = 'current';

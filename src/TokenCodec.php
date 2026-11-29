@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\EnvironmentResolver;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
 
 /**
  * @api Issues, parses and verifies API key secrets on plain values.
  *
- * Environment precedence for issue(): explicit argument > EnvironmentResolver > error.
+ * Environment precedence for issue(): explicit argument > EnvironmentResolverContract > error.
  * Product prefix is constructor-injected (configurable 3-letter).
  *
  * Token shapes:
@@ -55,8 +57,8 @@ final class TokenCodec
      */
     public function __construct(
         private string $productPrefix,
-        private EnvironmentResolver $environment,
-        private RandomSource $random,
+        private EnvironmentResolverContract $environment,
+        private RandomSourceContract $random,
         array $legacyMatchers = [],
         private mixed $onDummyMatch = null,
         private ?\DateTimeImmutable $legacyAcceptUntil = null,
@@ -73,7 +75,7 @@ final class TokenCodec
         $this->legacyMatchers = $legacyMatchers;
     }
 
-    public function issue(?TokenEnvironment $override = null, ?int $tokenVersion = null): GeneratedToken
+    public function issue(?TokenEnvironmentEnum $override = null, ?int $tokenVersion = null): GeneratedToken
     {
         $environment = $override ?? $this->environment->environment();
         $publicId = $this->randomAlphabet(self::ID_LENGTH);
@@ -166,7 +168,7 @@ final class TokenCodec
     /**
      * First legacy matcher still accepting that recognises the token (A13).
      * Returns null for canonical tokens — products dispatch
-     * {@see Events\LegacyTokenUsedEvent} only after successful authentication when
+     * {@see Events\ApiKeyLegacyTokenUsedEvent} only after successful authentication when
      * {@see AuthenticationResult::$legacyMatcherClass} is non-null.
      */
     public function legacyMatcherFor(
@@ -242,13 +244,13 @@ final class TokenCodec
         }
 
         // Pattern guarantees `{product}_{live|test}_{id}` — three underscore-separated parts,
-        // with the environment segment always a TokenEnvironment value.
+        // with the environment segment always a TokenEnvironmentEnum value.
         $keyPrefix = $matches['prefix'];
         [$productPrefix, $environmentValue, $publicId] = explode('_', $keyPrefix);
 
         return new ParsedToken(
             productPrefix: $productPrefix,
-            environment: TokenEnvironment::from($environmentValue),
+            environment: TokenEnvironmentEnum::from($environmentValue),
             publicId: $publicId,
             secret: $matches['secret'],
             keyPrefix: $keyPrefix,
@@ -261,10 +263,10 @@ final class TokenCodec
     }
 
     /**
-     * Always runs hash_equals against a dummy digest when TokenMatch::None
+     * Always runs hash_equals against a dummy digest when TokenMatchEnum::None
      * so "no candidate" and "hash miss" spend comparable compare work.
      *
-     * Unknown `$hashAlgorithm` fails closed (TokenMatch::None) after a dummy compare.
+     * Unknown `$hashAlgorithm` fails closed (TokenMatchEnum::None) after a dummy compare.
      */
     public function match(
         #[\SensitiveParameter] string $presentedToken,
@@ -273,18 +275,18 @@ final class TokenCodec
         ?\DateTimeImmutable $previousKeyValidUntil,
         \DateTimeImmutable $now,
         string $hashAlgorithm = self::KNOWN_HASH_ALGORITHM,
-    ): TokenMatch {
+    ): TokenMatchEnum {
         if ($hashAlgorithm !== self::KNOWN_HASH_ALGORITHM) {
             // Timing-only (equivalent mutant): the compare evens out response time, no result depends on it.
             $this->spendCompare($this->hash($presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
 
-            return TokenMatch::None;
+            return TokenMatchEnum::None;
         }
 
         $presentedHash = $this->hash($presentedToken);
 
         if (hash_equals($keyHash, $presentedHash)) {
-            return TokenMatch::Current;
+            return TokenMatchEnum::Current;
         }
 
         if (
@@ -293,13 +295,13 @@ final class TokenCodec
             && $now < $previousKeyValidUntil
             && hash_equals($previousKeyHash, $presentedHash)
         ) {
-            return TokenMatch::Previous;
+            return TokenMatchEnum::Previous;
         }
 
         // Timing-only (equivalent mutant): evens out the miss path against a previous-hash hit.
         $this->spendCompare($presentedHash); // @pest-mutate-ignore: RemoveMethodCall
 
-        return TokenMatch::None;
+        return TokenMatchEnum::None;
     }
 
     /**

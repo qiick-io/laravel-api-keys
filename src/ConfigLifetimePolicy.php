@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\LifetimePolicy;
+use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 
 /**
  * @api Max-lifetime check from `api-keys.max_lifetime_days`.
@@ -13,7 +13,7 @@ use Qiick\ApiKeys\Contracts\LifetimePolicy;
  * only when the policy is disabled; when configured, keys must expire within
  * the window.
  */
-final class ConfigLifetimePolicy implements LifetimePolicy
+final class ConfigLifetimePolicy implements LifetimePolicyContract
 {
     public function __construct(
         private ?int $maxLifetimeDays,

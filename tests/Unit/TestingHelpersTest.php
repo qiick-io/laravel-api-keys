@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\Events\ApiKeyAuthenticatedEvent;
-use Qiick\ApiKeys\Events\LegacyTokenUsedEvent;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Events\ApiKeyLegacyTokenUsedEvent;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 
 use function Qiick\ApiKeys\Testing\assertInsufficientScope;
@@ -23,15 +23,15 @@ it('assertTokenAbsentFrom rejects haystacks that still contain the token', funct
 });
 
 it('assert helpers pin the RFC 6750 rejection shapes', function (): void {
-    assertInvalidToken(ApiKeyRejection::invalidToken());
-    assertInsufficientScope(ApiKeyRejection::insufficientScope('items:read'));
-    assertInsufficientScope(ApiKeyRejection::noUsableScopes());
-    assertIpNotAllowed(ApiKeyRejection::ipNotAllowed());
+    assertInvalidToken(ApiKeyRejectionException::invalidToken());
+    assertInsufficientScope(ApiKeyRejectionException::insufficientScope('items:read'));
+    assertInsufficientScope(ApiKeyRejectionException::noUsableScopes());
+    assertIpNotAllowed(ApiKeyRejectionException::ipNotAllowed());
 });
 
 it('assertLegacyTokenUsed checks the event payload', function (): void {
     $until = new DateTimeImmutable('2027-01-01T00:00:00Z');
-    $event = new LegacyTokenUsedEvent('ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
+    $event = new ApiKeyLegacyTokenUsedEvent('ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
 
     assertLegacyTokenUsed($event, 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
 });

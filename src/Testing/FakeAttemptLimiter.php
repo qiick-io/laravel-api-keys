@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 
 /**
  * @api In-memory attempt brake for authenticator tests.
  */
-final class FakeAttemptLimiter implements AttemptLimiter
+final class FakeAttemptLimiter implements AttemptLimiterContract
 {
     use EnsuresTestingEnvironmentTrait;
 

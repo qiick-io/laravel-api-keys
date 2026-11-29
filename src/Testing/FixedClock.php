@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\Clock;
+use Qiick\ApiKeys\Contracts\ClockContract;
 
 /** @api Test clock that returns a fixed instant. */
-final class FixedClock implements Clock
+final class FixedClock implements ClockContract
 {
     use EnsuresTestingEnvironmentTrait;
 

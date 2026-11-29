@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
  * UUID** (never the internal bigint). See knowledge decision 2026-11-20
  * core hardening.
  */
-final class Audit
+final class ApiKeyAuditProperties
 {
     private const string NIL_UUID = '00000000-0000-0000-0000-000000000000';
 

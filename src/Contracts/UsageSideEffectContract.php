@@ -7,10 +7,10 @@ namespace Qiick\ApiKeys\Contracts;
 /**
  * @api Optional hook after a quiet usage write (e.g. first-use side effects).
  */
-interface UsageSideEffect
+interface UsageSideEffectContract
 {
     public function afterRecorded(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ?string $ip,
         ?string $userAgent,
         bool $wasFirstUse,

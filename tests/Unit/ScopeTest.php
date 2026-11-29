@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\Contracts\ScopeVocabulary;
+use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 use Qiick\ApiKeys\Scope;
 use Qiick\ApiKeys\ScopeSet;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
@@ -59,7 +59,7 @@ it('fail-closes parseStored on empty, non-list, unknown, whitespace, case and du
 
 it('fail-closes when a malformed element is still claimed by the vocabulary', function (): void {
     // Ensures the tryFromString null branch returns empty even if contains() is true.
-    $acceptAll = new class implements ScopeVocabulary
+    $acceptAll = new class implements ScopeVocabularyContract
     {
         public function all(): array
         {

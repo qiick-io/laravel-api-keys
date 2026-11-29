@@ -20,7 +20,7 @@ return [
     'product_prefix' => env('API_KEYS_PRODUCT_PREFIX'),
 
     /*
-     * Force live/test for issuance. Null → EnvironmentResolver (app environment).
+     * Force live/test for issuance. Null → EnvironmentResolverContract (app environment).
      */
     'environment' => env('API_KEYS_ENVIRONMENT'),
 
@@ -76,7 +76,7 @@ return [
 
     /*
      * Optional organisation max lifetime in days, enforced on rotation by the
-     * default ConfigLifetimePolicy (a product binding of LifetimePolicy
+     * default ConfigLifetimePolicy (a product binding of LifetimePolicyContract
      * replaces it). Unset disables it; any other value must be a whole number
      * >= 1, or the app fails at boot. Not cast here, so a typo cannot
      * silently become another number.
@@ -102,7 +102,7 @@ return [
         'claim_lease_seconds' => env('API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 900),
 
         /*
-         * Roles resolved by ExpiryRecipientResolver: owner, issuer, organisation.
+         * Roles resolved by ExpiryRecipientResolverContract: owner, issuer, organisation.
          *
          * @var list<string>
          */

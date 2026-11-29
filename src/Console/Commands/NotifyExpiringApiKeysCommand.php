@@ -7,14 +7,14 @@ namespace Qiick\ApiKeys\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Notification;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
-use Qiick\ApiKeys\ExpiryRecipient;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\LegacyCutoff;
 
@@ -32,7 +32,7 @@ use Qiick\ApiKeys\LegacyCutoff;
  *
  * N2: when `now` is within `api-keys.legacy.warn_days_before` of
  * `accept_until`, warns owners of active `token_version` 0 rows once per
- * key/cut-off via {@see LegacyFormatWarningGate}, with the same protocol and
+ * key/cut-off via {@see LegacyFormatWarningGateContract}, with the same protocol and
  * the same lease: resolve recipients, claim, send, then mark sent or release.
  */
 final class NotifyExpiringApiKeysCommand extends Command
@@ -42,12 +42,12 @@ final class NotifyExpiringApiKeysCommand extends Command
     protected $description = 'Notify recipients about API keys nearing expiry and legacy-format EOL';
 
     public function handle(
-        ApiKeyRepository $repository,
-        ExpiryRecipientResolver $recipientResolver,
-        Clock $clock,
+        ApiKeyRepositoryContract $repository,
+        ExpiryRecipientResolverContract $recipientResolver,
+        ClockContract $clock,
         Dispatcher $events,
-        LegacyFormatWarningGate $legacyWarningGate,
-        RandomSource $random,
+        LegacyFormatWarningGateContract $legacyWarningGate,
+        RandomSourceContract $random,
     ): int {
         $configuredNoticeDays = config('api-keys.expiry.notice_days');
         $noticeDays = filter_var(
@@ -156,12 +156,12 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
-     * @param  list<ExpiryRecipient>  $roles
+     * @param  list<ExpiryRecipientEnum>  $roles
      */
     private function sendLegacyFormatWarnings(
-        ApiKeyRepository $repository,
-        ExpiryRecipientResolver $recipientResolver,
-        LegacyFormatWarningGate $legacyWarningGate,
+        ApiKeyRepositoryContract $repository,
+        ExpiryRecipientResolverContract $recipientResolver,
+        LegacyFormatWarningGateContract $legacyWarningGate,
         Dispatcher $events,
         array $roles,
         \DateTimeImmutable $now,
@@ -227,14 +227,14 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
-     * @return list<ExpiryRecipient>
+     * @return list<ExpiryRecipientEnum>
      */
     private function recipientRoles(): array
     {
         // The merged package config always holds the key; a scalar falls back to the documented default.
         $configured = config('api-keys.expiry.recipients');
         if (! is_array($configured)) {
-            return [ExpiryRecipient::Owner, ExpiryRecipient::Issuer];
+            return [ExpiryRecipientEnum::Owner, ExpiryRecipientEnum::Issuer];
         }
 
         $roles = [];
@@ -244,7 +244,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 continue;
             }
 
-            $role = ExpiryRecipient::tryFrom($value);
+            $role = ExpiryRecipientEnum::tryFrom($value);
             if ($role !== null) {
                 $roles[] = $role;
             }

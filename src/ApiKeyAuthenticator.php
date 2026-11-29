@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\KeyAuthorizer;
-use Qiick\ApiKeys\Contracts\ScopeVocabulary;
-use Qiick\ApiKeys\Contracts\UsageSideEffect;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
+use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
+use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
+use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
 /**
  * @api Verifies a presented API key in the fixed evaluation order.
@@ -32,15 +35,15 @@ final class ApiKeyAuthenticator
      */
     public function __construct(
         private TokenCodec $codec,
-        private ApiKeyRepository $repository,
-        private KeyAuthorizer $authorizer,
-        private ScopeVocabulary $vocabulary,
+        private ApiKeyRepositoryContract $repository,
+        private KeyAuthorizerContract $authorizer,
+        private ScopeVocabularyContract $vocabulary,
         private IpAllowlist $ipAllowlist,
         private UsageRecorder $usageRecorder,
-        private Clock $clock,
-        private AttemptLimiter $attemptLimiter,
+        private ClockContract $clock,
+        private AttemptLimiterContract $attemptLimiter,
         private ?FailedAttemptLimiter $failedAttemptLimiter = null,
-        private ?UsageSideEffect $usageSideEffect = null,
+        private ?UsageSideEffectContract $usageSideEffect = null,
         private int $usageThrottleSeconds = 60,
         private bool $bypassThrottleOnIpChange = true,
         private int $defaultRateLimitPerMinute = 60,
@@ -55,7 +58,7 @@ final class ApiKeyAuthenticator
      * {@see verify()}). Racing guesses therefore reveal at most
      * `maxPerMinute` outcomes per window.
      *
-     * @throws ApiKeyRejection
+     * @throws ApiKeyRejectionException
      */
     public function authenticate(
         #[\SensitiveParameter] string $presentedToken,
@@ -72,8 +75,8 @@ final class ApiKeyAuthenticator
 
         try {
             return $this->verify($presentedToken, $context, $requiredScope);
-        } catch (ApiKeyRejection $rejection) {
-            $isFailedGuess = $rejection->errorCode() === KeyRejectionCode::InvalidToken->value;
+        } catch (ApiKeyRejectionException $rejection) {
+            $isFailedGuess = $rejection->errorCode() === KeyRejectionCodeEnum::InvalidToken->value;
 
             if ($isFailedGuess && $brake !== null && ! $this->onAttemptStore(fn (): bool => $brake->countFailure($clientIp))) {
                 throw $this->failedAttemptsExceeded($brake, $clientIp);
@@ -87,7 +90,7 @@ final class ApiKeyAuthenticator
      * The evaluation order itself. The brake counts `invalid_token` refusals,
      * including an empty token passed by the HTTP adapter.
      *
-     * @throws ApiKeyRejection
+     * @throws ApiKeyRejectionException
      */
     private function verify(
         #[\SensitiveParameter] string $presentedToken,
@@ -95,7 +98,7 @@ final class ApiKeyAuthenticator
         ?Scope $requiredScope,
     ): AuthenticationResult {
         if ($presentedToken === '') {
-            throw ApiKeyRejection::missingToken();
+            throw ApiKeyRejectionException::missingToken();
         }
 
         $clientIp = $context->ip;
@@ -104,7 +107,7 @@ final class ApiKeyAuthenticator
         // Pass $now so legacy matchers respect accept_until (A13).
         $keyPrefix = $this->codec->prefixOf($presentedToken, $now);
         if ($keyPrefix === null) {
-            throw ApiKeyRejection::invalidToken();
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         // Repository failures are infrastructure errors, not failed guesses: authenticate() releases the brake slot.
@@ -115,11 +118,11 @@ final class ApiKeyAuthenticator
 
         if ($candidates === []) {
             $this->codec->performDummyMatch($presentedToken);
-            throw ApiKeyRejection::invalidToken();
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         $matched = null;
-        $matchKind = TokenMatch::None;
+        $matchKind = TokenMatchEnum::None;
 
         foreach ($candidates as $candidate) {
             $kind = $this->codec->match(
@@ -131,7 +134,7 @@ final class ApiKeyAuthenticator
                 $candidate->hashAlgorithm(),
             );
 
-            if ($kind !== TokenMatch::None) {
+            if ($kind !== TokenMatchEnum::None) {
                 $matched = $candidate;
                 $matchKind = $kind;
                 break;
@@ -139,32 +142,32 @@ final class ApiKeyAuthenticator
         }
 
         if ($matched === null) {
-            throw ApiKeyRejection::invalidToken();
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         // O2: oauth_grant rows have no usable bearer secret.
-        if ($matched->credentialKind() === CredentialKind::OauthGrant) {
-            throw ApiKeyRejection::invalidToken();
+        if ($matched->credentialKind() === CredentialKindEnum::OauthGrant) {
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         if ($matched->revokedAt() !== null) {
-            throw ApiKeyRejection::invalidToken('The API key has been revoked.');
+            throw ApiKeyRejectionException::invalidToken('The API key has been revoked.');
         }
 
         if ($matched->expiresAt() !== null && $now >= $matched->expiresAt()) {
-            throw ApiKeyRejection::invalidToken('The API key has expired.');
+            throw ApiKeyRejectionException::invalidToken('The API key has expired.');
         }
 
         // Token versions this package can verify: 0 legacy, 1 canonical, 2 canonical with checksum.
         if (! in_array($matched->tokenVersion(), [0, 1, 2], true)) {
-            throw ApiKeyRejection::invalidToken();
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         // Unknown hash_algorithm is refused inside TokenCodec::match (single place).
 
         $actor = $this->authorizer->authorizeActor($matched, $context);
         if (! $actor->allowed) {
-            throw ApiKeyRejection::invalidToken(
+            throw ApiKeyRejectionException::invalidToken(
                 $actor->denialMessage ?? 'The API key is not valid.',
             );
         }
@@ -176,38 +179,38 @@ final class ApiKeyAuthenticator
             throw $this->failedAttemptsExceeded($brake, $clientIp);
         }
 
-        $ipAllowlist = $this->decodedStoredJson($matched, 'ip_allowlist', $matched->rawIpAllowlist(), ApiKeyRejection::ipNotAllowed(...), isList: true);
+        $ipAllowlist = $this->decodedStoredJson($matched, 'ip_allowlist', $matched->rawIpAllowlist(), ApiKeyRejectionException::ipNotAllowed(...), isList: true);
 
         if (! $this->ipAllowlist->allows($clientIp, $ipAllowlist)) {
-            throw ApiKeyRejection::ipNotAllowed();
+            throw ApiKeyRejectionException::ipNotAllowed();
         }
 
         $restrictions = KeyRestrictions::parse(
-            $this->decodedStoredJson($matched, 'restrictions', $matched->rawRestrictions(), ApiKeyRejection::requestNotAllowed(...), isList: false),
+            $this->decodedStoredJson($matched, 'restrictions', $matched->rawRestrictions(), ApiKeyRejectionException::requestNotAllowed(...), isList: false),
         );
         if ($restrictions->isDenied) {
-            throw ApiKeyRejection::requestNotAllowed();
+            throw ApiKeyRejectionException::requestNotAllowed();
         }
 
         if (! (new RequestRestrictionsEvaluator)->allows($restrictions->request, $context)) {
-            throw ApiKeyRejection::requestNotAllowed();
+            throw ApiKeyRejectionException::requestNotAllowed();
         }
 
         $expanded = ScopeSet::parseStoredExpanded(
-            $this->decodedStoredJson($matched, 'scopes', $matched->rawScopes(), fn (): ApiKeyRejection => ApiKeyRejection::noUsableScopes($requiredScope?->value()), isList: true),
+            $this->decodedStoredJson($matched, 'scopes', $matched->rawScopes(), fn (): ApiKeyRejectionException => ApiKeyRejectionException::noUsableScopes($requiredScope?->value()), isList: true),
             $this->vocabulary,
         );
         if ($expanded->isEmpty()) {
-            throw ApiKeyRejection::noUsableScopes($requiredScope?->value());
+            throw ApiKeyRejectionException::noUsableScopes($requiredScope?->value());
         }
 
         $granted = $this->narrowToOwnerCeiling($matched, $expanded, $context);
         if ($granted->isEmpty()) {
-            throw ApiKeyRejection::noUsableScopes($requiredScope?->value());
+            throw ApiKeyRejectionException::noUsableScopes($requiredScope?->value());
         }
 
         if ($requiredScope !== null && ! $granted->allows($requiredScope)) {
-            throw ApiKeyRejection::insufficientScope($requiredScope->value());
+            throw ApiKeyRejectionException::insufficientScope($requiredScope->value());
         }
 
         $scopeDecision = $this->authorizer->authorizeScopes(
@@ -218,10 +221,10 @@ final class ApiKeyAuthenticator
         );
         if (! $scopeDecision->allowed) {
             if ($requiredScope !== null) {
-                throw ApiKeyRejection::insufficientScope($requiredScope->value());
+                throw ApiKeyRejectionException::insufficientScope($requiredScope->value());
             }
 
-            throw ApiKeyRejection::noUsableScopes();
+            throw ApiKeyRejectionException::noUsableScopes();
         }
 
         if (! $restrictions->resources->isEmpty()) {
@@ -231,7 +234,7 @@ final class ApiKeyAuthenticator
                 $context,
             );
             if (! $resourceDecision->allowed) {
-                throw ApiKeyRejection::requestNotAllowed();
+                throw ApiKeyRejectionException::requestNotAllowed();
             }
         }
 
@@ -254,7 +257,7 @@ final class ApiKeyAuthenticator
         return new AuthenticationResult(
             $matched,
             $granted,
-            $matchKind === TokenMatch::Previous,
+            $matchKind === TokenMatchEnum::Previous,
             $legacyMatcher === null ? null : $legacyMatcher::class,
         );
     }
@@ -269,7 +272,7 @@ final class ApiKeyAuthenticator
      * @param  callable(): TResult  $call
      * @return TResult
      *
-     * @throws ApiKeyRejection
+     * @throws ApiKeyRejectionException
      */
     private function onAttemptStore(callable $call): mixed
     {
@@ -278,13 +281,13 @@ final class ApiKeyAuthenticator
         } catch (\Throwable $exception) {
             $this->reportException($exception);
 
-            throw ApiKeyRejection::serviceUnavailable();
+            throw ApiKeyRejectionException::serviceUnavailable();
         }
     }
 
-    private function failedAttemptsExceeded(FailedAttemptLimiter $failedAttemptLimiter, ?string $clientIp): ApiKeyRejection
+    private function failedAttemptsExceeded(FailedAttemptLimiter $failedAttemptLimiter, ?string $clientIp): ApiKeyRejectionException
     {
-        return ApiKeyRejection::rateLimited(
+        return ApiKeyRejectionException::rateLimited(
             $this->onAttemptStore(fn (): int => $failedAttemptLimiter->availableIn($clientIp)),
             $failedAttemptLimiter->maxPerMinute(),
             remaining: 0,
@@ -296,7 +299,7 @@ final class ApiKeyAuthenticator
      * Narrow against the expanded offer (writes imply reads) before collapsing.
      */
     private function narrowToOwnerCeiling(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ScopeSet $expanded,
         KeyContext $context,
     ): ScopeSet {
@@ -310,7 +313,7 @@ final class ApiKeyAuthenticator
     }
 
     private function recordUsageQuietly(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ?string $ip,
         ?string $userAgent,
         \DateTimeImmutable $usedAt,
@@ -325,7 +328,7 @@ final class ApiKeyAuthenticator
     }
 
     /**
-     * Products pass the JSON columns as stored ({@see ApiKeyRecord::rawIpAllowlist()}
+     * Products pass the JSON columns as stored ({@see ApiKeyRecordContract::rawIpAllowlist()}
      * and its siblings). Laravel's `array` cast would read JSON that does not
      * decode as null, which means "no restriction" for the allowlist and the
      * restrictions. A string is decoded here instead; one that does not decode
@@ -339,11 +342,11 @@ final class ApiKeyAuthenticator
      * object decode: `restrictions` is an object, and
      * {@see KeyRestrictions::parse()} checks its shape at every depth.
      *
-     * @param  callable(): ApiKeyRejection  $denial
+     * @param  callable(): ApiKeyRejectionException  $denial
      *
-     * @throws ApiKeyRejection when the stored string is not valid JSON, or not a list where one is required
+     * @throws ApiKeyRejectionException when the stored string is not valid JSON, or not a list where one is required
      */
-    private function decodedStoredJson(ApiKeyRecord $record, string $column, mixed $stored, callable $denial, bool $isList): mixed
+    private function decodedStoredJson(ApiKeyRecordContract $record, string $column, mixed $stored, callable $denial, bool $isList): mixed
     {
         if (! is_string($stored)) {
             return $stored;
@@ -399,9 +402,9 @@ final class ApiKeyAuthenticator
     }
 
     /**
-     * @throws ApiKeyRejection
+     * @throws ApiKeyRejectionException
      */
-    private function enforceRateLimits(ApiKeyRecord $record, KeyContext $context): void
+    private function enforceRateLimits(ApiKeyRecordContract $record, KeyContext $context): void
     {
         $decisions = $this->authorizer->rateLimit($record, $context);
 
@@ -428,7 +431,7 @@ final class ApiKeyAuthenticator
 
                 $retryAfter = $this->onAttemptStore(fn (): int => $this->attemptLimiter->availableIn($decision->bucketKey));
 
-                throw ApiKeyRejection::rateLimited(
+                throw ApiKeyRejectionException::rateLimited(
                     $retryAfter,
                     $decision->maxAttempts,
                     remaining: 0,
@@ -443,7 +446,7 @@ final class ApiKeyAuthenticator
      *
      * @return list<RateLimitDecision>
      */
-    private function defaultRateLimits(ApiKeyRecord $record): array
+    private function defaultRateLimits(ApiKeyRecordContract $record): array
     {
         $bucket = RateLimitDecision::API_KEY_BUCKET_PREFIX.$record->id();
         $decisions = [new RateLimitDecision(

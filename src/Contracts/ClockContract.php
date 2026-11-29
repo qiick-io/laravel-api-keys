@@ -7,7 +7,7 @@ namespace Qiick\ApiKeys\Contracts;
 /**
  * @api Injectable clock for deterministic tests.
  */
-interface Clock
+interface ClockContract
 {
     public function now(): \DateTimeImmutable;
 }

@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\CredentialKind;
-use Qiick\ApiKeys\RevocationReason;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
 
 /**
- * @api Mutable in-memory {@see ApiKeyRecord} for unit tests.
+ * @api Mutable in-memory {@see ApiKeyRecordContract} for unit tests.
  */
-final class InMemoryApiKeyRecord implements ApiKeyRecord
+final class InMemoryApiKeyRecord implements ApiKeyRecordContract
 {
     use EnsuresTestingEnvironmentTrait;
 
@@ -31,7 +31,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
         private ?string $previousKeyPrefix = null,
         private ?string $previousKeyHash = null,
         private ?\DateTimeImmutable $previousKeyValidUntil = null,
-        private CredentialKind $credentialKind = CredentialKind::ApiKey,
+        private CredentialKindEnum $credentialKind = CredentialKindEnum::ApiKey,
         private ?string $oauthClientId = null,
         private ?string $description = null,
         private array $metadata = [],
@@ -46,7 +46,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
         private ?\DateTimeImmutable $expiryNoticeClaimedAt = null,
         private ?\DateTimeImmutable $revokedAt = null,
         private string|int|null $revokedByIdentifier = null,
-        private ?RevocationReason $revokedReason = null,
+        private ?ApiKeyRevocationReasonEnum $revokedReason = null,
         private ?string $revocationNote = null,
         private ?\DateTimeImmutable $exposedAt = null,
         private ?string $exposureSource = null,
@@ -108,7 +108,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
         return $this->previousKeyValidUntil;
     }
 
-    public function credentialKind(): CredentialKind
+    public function credentialKind(): CredentialKindEnum
     {
         return $this->credentialKind;
     }
@@ -183,7 +183,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
         return $this->revokedByIdentifier;
     }
 
-    public function revokedReason(): ?RevocationReason
+    public function revokedReason(): ?ApiKeyRevocationReasonEnum
     {
         return $this->revokedReason;
     }
@@ -293,7 +293,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
         return $clone;
     }
 
-    public function withCredentialKind(CredentialKind $credentialKind): self
+    public function withCredentialKind(CredentialKindEnum $credentialKind): self
     {
         $clone = clone $this;
         $clone->credentialKind = $credentialKind;
@@ -339,7 +339,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecord
     public function withRevocation(
         ?\DateTimeImmutable $revokedAt,
         string|int|null $revokedByIdentifier,
-        ?RevocationReason $revokedReason,
+        ?ApiKeyRevocationReasonEnum $revokedReason,
         ?string $revocationNote = null,
     ): self {
         $clone = clone $this;

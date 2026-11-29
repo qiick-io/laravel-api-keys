@@ -24,10 +24,10 @@ final readonly class RateLimitDecision
     public const int MINUTE_WINDOW_SECONDS = 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /** The rolling daily window: 24 hours. */
-    public const int DAY_WINDOW_SECONDS = 24 * 60 * 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const int DAY_WINDOW_SECONDS = 86_400; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /** The rolling monthly window: 30 days. */
-    public const int MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const int MONTH_WINDOW_SECONDS = 2_592_000; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /**
      * @throws \InvalidArgumentException when the window is shorter than one second

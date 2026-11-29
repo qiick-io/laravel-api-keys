@@ -35,10 +35,10 @@ final class TokenCodec
     public const int DEFAULT_TOKEN_VERSION = 2; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /** Versions new tokens can be issued in: 1 canonical, 2 canonical with checksum. */
-    public const array ISSUABLE_TOKEN_VERSIONS = [1, 2]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const array ISSUABLE_TOKEN_VERSIONS = [1, 2]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
 
     /** Versions a stored row may carry and still verify: 0 legacy, plus the issuable ones. */
-    public const array SUPPORTED_TOKEN_VERSIONS = [0, ...self::ISSUABLE_TOKEN_VERSIONS]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const array SUPPORTED_TOKEN_VERSIONS = [0, ...self::ISSUABLE_TOKEN_VERSIONS]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
 
     private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 

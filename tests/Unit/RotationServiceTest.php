@@ -230,7 +230,7 @@ it('F10: rotates an Externa ek_ row with previous_key_prefix grace across format
     expect($codec->isValidKeyPrefix('ek_ABCDEFGHI', $now))->toBeTrue()
         ->and($matcher->prefixOf('ek_ABCDEFGHI'))->toBe('ek_ABCDEFGHI');
 
-    // F10 / Luca 2026-11-22: graceHours > 0 keeps the old hash and previous_key_prefix.
+    // The maintainer, 2026-11-22: graceHours > 0 keeps the old hash and previous_key_prefix.
     $rotation = (new RotationService)->rotate($legacy, $codec, $clock, 24);
 
     expect($rotation->previousKeyHash)->toBe($legacy->keyHash())

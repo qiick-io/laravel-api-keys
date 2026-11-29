@@ -21,5 +21,5 @@ are treated as critical.
 ## Trusted release path
 
 Tagged releases are cut from `main` with GitHub attestations / build provenance
-where available. Packagist publish happens only after Luca’s explicit go. Never
+where available. Packagist publish happens only after the maintainer’s explicit go. Never
 trust an untagged `develop` commit as a production dependency.

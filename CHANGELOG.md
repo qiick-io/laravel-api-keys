@@ -346,7 +346,7 @@ Public Suffix List: first snapshot (2026-11-24).
 
 ## [0.2.0] - 2026-11-22
 
-Pre-1.0 completeness for the standards review (Luca §7): contracts, schema,
+Pre-1.0 completeness for the standards review (the maintainer, §7): contracts, schema,
 token v2, restrictions, quotas, expiry notices, and claim lease. **0.x may
 still break;** read UPGRADING.md before adopting.
 

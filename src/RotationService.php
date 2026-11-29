@@ -20,7 +20,7 @@ use Qiick\ApiKeys\Enums\CredentialKindEnum;
  * against the codec’s canonical shape (or an accepting legacy matcher at `$now`).
  * A legacy prefix is migrated to a **fresh canonical** token (`issue()`). With
  * `$graceHours` > 0 the old prefix is kept as `previous_key_prefix` so the legacy
- * plaintext keeps working through the normal grace window (F10 / Luca 2026-11-22).
+ * plaintext keeps working through the normal grace window (the maintainer, 2026-11-22).
  *
  * **Product obligation:** call `rotate` inside a DB transaction with
  * `lockForUpdate` on the key row, then write every returned field **unconditionally**

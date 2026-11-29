@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Container\Container;
 use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
@@ -241,3 +242,22 @@ it('refuses a scope that could break out of the WWW-Authenticate header', functi
     'empty' => [''],
     'not a scope atom' => ['Items:Read'],
 ]);
+
+it('keeps the challenge settings in the application, so a new application starts without them', function (): void {
+    $application = Container::getInstance();
+    ApiKeyRejectionException::setResourceMetadataUrl('https://api.example.com/.well-known/oauth-protected-resource');
+    ApiKeyRejectionException::setTranslator(static fn (string $key, array $replace): string => 'translated');
+
+    // The next Octane request or queue job runs in another container.
+    Container::setInstance(new Container);
+
+    try {
+        $response = ApiKeyRejectionException::invalidToken()->render();
+
+        expect($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
+            ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
+    } finally {
+        Container::setInstance($application);
+        ApiKeyRejectionException::setTranslator(null);
+    }
+});

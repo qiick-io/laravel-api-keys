@@ -27,17 +27,25 @@ were added; see UPGRADING.md.
   across Octane requests or queue workers (F4) (#121).
 - When the attempt store fails while counting the second or third rate window,
   the windows already counted take the request back (#121).
+- A config published with the old casts no longer hides a typo: boot also
+  reads the variable itself. Numbers past PHP_INT_MAX and a `token_version`
+  other than 1 or 2 fail at boot (#121).
+- The refusal overrides (`setTranslator()`, `setResourceMetadataUrl()`) are
+  scoped: Laravel drops them between requests and queued jobs (#121).
+- The expiry mail escapes the key description, so it cannot add links or
+  headings (#121).
 - `api-keys:notify-expiring` no longer prints a failed send's exception
   message, which can carry recipient addresses: it prints
   `notification_failed (<exception class>)` and the key's public id (#121).
 
 ### Fixed
 
-- The package binds `ApiKeyAuthenticator` (a product binding wins), so
+- The package configures `ApiKeyAuthenticator` through contextual bindings
+  (a product binding, contextual bindings and `makeWith()` win), so
   `usage_throttle_seconds`, `usage_bypass_throttle_on_ip_change` and
   `default_rate_limit_per_minute` take effect; before, nothing read them (#121).
-- `api-keys:check` fails while legacy matchers are configured and the default
-  cache store cannot hold the legacy-format warning claims (null store, or no
+- `api-keys:check` fails whenever the command would send legacy-format
+  warnings and the default cache store cannot hold the legacy-format warning claims (null store, or no
   locks), and warns on the array store (#121).
 - `FakeAttemptLimiter::decrement()` never goes below zero and leaves a missing
   counter missing, as the contract says (#121).

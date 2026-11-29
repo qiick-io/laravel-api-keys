@@ -600,3 +600,18 @@ it('leaves a warning gate the product bound to the product', function (): void {
         ->doesntExpectOutputToContain('legacy-format warning')
         ->assertSuccessful();
 });
+
+it('judges the warning store whenever the command would send warnings, matchers or not', function (mixed $warnDaysBefore, bool $isJudged): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'api-keys.legacy.warn_days_before' => $warnDaysBefore,
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $command = $this->artisan('api-keys:check');
+    $isJudged ? $command->assertFailed() : $command->assertSuccessful();
+})->with(['window open' => [90, true], 'window empty' => [0, false]]);

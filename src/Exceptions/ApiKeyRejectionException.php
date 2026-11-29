@@ -38,6 +38,10 @@ final class ApiKeyRejectionException extends HttpException
     public const string RESOURCE_METADATA_URL_BINDING = 'api-keys.rejection.resource-metadata-url';
 
     /**
+     * Sets the translator for the current request or job; it is dropped when
+     * Laravel resets the scope. An app-wide translator is a scoped binding of
+     * {@see TRANSLATOR_BINDING} in the product's own provider.
+     *
      * @param  (callable(string, array<string, string>): string)|null  $translator
      */
     public static function setTranslator(?callable $translator): void
@@ -59,10 +63,24 @@ final class ApiKeyRejectionException extends HttpException
     }
 
     /**
+     * Overrides the URL for the current request or job: the provider binds the
+     * key as scoped, so the override is dropped when Laravel resets the scope
+     * (the next Octane request, the next queued job) and the configured URL
+     * applies again.
+     *
      * @throws \InvalidArgumentException when the URL is not an absolute https URL that
      *                                   is safe inside a quoted header parameter
      */
     public static function setResourceMetadataUrl(?string $url): void
+    {
+        Container::getInstance()->instance(self::RESOURCE_METADATA_URL_BINDING, self::checkedResourceMetadataUrl($url));
+    }
+
+    /**
+     * @throws \InvalidArgumentException when the URL is not an absolute https URL that
+     *                                   is safe inside a quoted header parameter
+     */
+    public static function checkedResourceMetadataUrl(?string $url): ?string
     {
         $isSafe = $url === null || (
             str_starts_with($url, 'https://')
@@ -74,7 +92,7 @@ final class ApiKeyRejectionException extends HttpException
             throw new \InvalidArgumentException('The resource metadata URL must be an absolute https URL.');
         }
 
-        Container::getInstance()->instance(self::RESOURCE_METADATA_URL_BINDING, $url);
+        return $url;
     }
 
     /**

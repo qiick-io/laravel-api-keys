@@ -95,18 +95,35 @@ the stable package release.
   `API_KEYS_ROTATION_MAX_GRACE_HOURS`, `API_KEYS_USAGE_THROTTLE_SECONDS`,
   `API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE`, `API_KEYS_EXPIRY_NOTICE_DAYS` and
   `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` before deploying. A published config
-  that still casts them keeps working; remove the casts to get the check.
-  Code that reads them after boot still gets int / bool.
+  that still casts them does not hide a typo: boot also reads the variable
+  itself and fails on the same values (except under `config:cache`, where
+  the environment is not loaded; run `api-keys:check` before caching).
+  Remove the casts from a published copy anyway. Numbers past PHP_INT_MAX
+  and a `token_version` other than 1 or 2 now fail at boot too. Code that
+  reads the settings after boot still gets int / bool.
+- Until now `default_rate_limit_per_minute` was never read and every key
+  without its own limit got 60 per minute. It now applies: a published
+  config with `0` (or one whose cast turned a typo into 0 before this
+  release) switches the default limit off. Check the value before deploying.
 - `app(ApiKeyAuthenticator::class)` now resolves with the configured usage
   throttle, IP switch and default rate limit, the bound
-  `FailedAttemptLimiter` and, when bound, `UsageSideEffectContract`. A
+  `FailedAttemptLimiter` and, when bound, `UsageSideEffectContract`. The
+  container autowires it, so contextual bindings (`when()->needs()`) and
+  `makeWith()` overrides apply. A
   product that builds the authenticator itself, or binds its own, is not
   affected; one that relied on the hard-coded defaults while its config said
   otherwise now gets the configured values.
 - `ApiKeyRejectionException::setTranslator()` and `setResourceMetadataUrl()`
-  write to the application container. Call them after the application exists
-  (the provider already does it for the URL at boot), not from a
-  long-lived static context.
+  now set an override for the current request or job only: Laravel drops it
+  when it resets the scope (the next Octane request or queued job). The URL
+  then comes from `api-keys.resource_metadata_url` again. Register an
+  app-wide translator as a scoped binding in your own provider:
+  `$this->app->scoped(ApiKeyRejectionException::TRANSLATOR_BINDING, fn () => $translator);`.
+- `api-keys:check` judges the legacy-warning store whenever
+  `api-keys:notify-expiring` would send warnings (`legacy.accept_until` set
+  and `legacy.warn_days_before` above 0), with or without legacy matchers.
+- The expiry mail shows the key description as literal text: Markdown in a
+  description is escaped and line breaks become spaces.
 - `ExpiryNoticeClaimSql::createTableSqlite()`, `createTableMysql()` and
   `createTablePgsql()` are gone: they were test fixtures. Use the
   [reference schema](docs/reference-schema.md#api_keys).

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Mail\Markdown;
 use Illuminate\Notifications\Messages\MailMessage;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
@@ -76,4 +77,15 @@ it('leaves the name out of the expiry mail when the description is empty', funct
     $mail = (new ApiKeyExpiringNotification($record, new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
 
     expect($mail->introLines)->not->toContain('Name: ');
+});
+
+it('shows the description as literal text, so it cannot add a link or a heading to the mail', function (): void {
+    $record = new InMemoryApiKeyRecord(keyPrefix: 'tst_live_ABCDEFGH', keyHash: 'hash', description: "[Renew now](https://evil.example)\n# Urgent");
+    $mail = (new ApiKeyExpiringNotification($record, new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+    $html = (string) Markdown::parse($mail->introLines[1]);
+
+    expect($mail->introLines[1])->toBe('Name: \[Renew now\]\(https://evil\.example\) \# Urgent')
+        ->and($html)->not->toContain('<a ')
+        ->and($html)->not->toContain('<h1')
+        ->and($html)->toContain('[Renew now](https://evil.example) # Urgent');
 });

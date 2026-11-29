@@ -38,12 +38,25 @@ class ApiKeyExpiringNotification extends Notification
 
         // The prefix tells keys apart, but people recognise the description they gave the key.
         if ($description !== null && $description !== '') {
-            $mail->line('Name: '.$description);
+            $mail->line('Name: '.self::literalMarkdown($description));
         }
 
         return $mail
             ->line('Prefix: '.$this->record->keyPrefix())
             ->line('Expires at: '.$this->expiresAt->format(\DateTimeInterface::ATOM));
+    }
+
+    /**
+     * Mail lines are rendered as Markdown, and anyone who can name a key
+     * writes this text: every Markdown character is escaped and line breaks
+     * become spaces, so a description can neither add a link nor a heading.
+     * Blade escapes the HTML.
+     */
+    private static function literalMarkdown(string $text): string
+    {
+        $singleLine = preg_replace('/\s+/u', ' ', $text) ?? '';
+
+        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? '';
     }
 
     /**

@@ -8,6 +8,7 @@ use Illuminate\Cache\CacheManager;
 use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Env;
 use Illuminate\Support\ServiceProvider;
 use Qiick\ApiKeys\ApiKeyAuthenticator;
 use Qiick\ApiKeys\AppEnvironmentResolver;
@@ -16,20 +17,15 @@ use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
-use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\ClockContract;
 use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
-use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 use Qiick\ApiKeys\Contracts\RandomSourceContract;
-use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
-use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
-use Qiick\ApiKeys\IpAllowlist;
 use Qiick\ApiKeys\LegacyCutoff;
 use Qiick\ApiKeys\LegacyTokenMatcher;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
@@ -38,7 +34,6 @@ use Qiick\ApiKeys\RandomBytesSource;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\SystemClock;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\UsageRecorder;
 
 /**
  * @api Registers the package in a Laravel app. Auto-discovered through
@@ -85,6 +80,20 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->registerTokenCodec();
         $this->registerRotation();
         $this->registerAuthenticator();
+        $this->registerRejectionSettings();
+    }
+
+    /**
+     * Scoped, so an override set during one request or job is gone in the
+     * next (F4): the URL falls back to config, the translator to none.
+     */
+    private function registerRejectionSettings(): void
+    {
+        $this->app->scoped(
+            ApiKeyRejectionException::RESOURCE_METADATA_URL_BINDING,
+            fn (): ?string => ApiKeyRejectionException::checkedResourceMetadataUrl($this->resourceMetadataUrl()),
+        );
+        $this->app->scoped(ApiKeyRejectionException::TRANSLATOR_BINDING, static fn (): ?callable => null);
     }
 
     /**
@@ -207,27 +216,23 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
-     * The authenticator with the usage and rate-limit settings from config.
-     * A product's own binding wins; the repository, authorizer and scope
-     * vocabulary are the product's, resolved when the authenticator is.
+     * The authenticator's usage and rate-limit settings from config. Only the
+     * scalars are given: the container still autowires the rest, so a
+     * product's own binding, its contextual bindings (`when()->needs()`) and
+     * `makeWith()` overrides all keep working, and an unbound
+     * UsageSideEffectContract falls back to none.
      */
     private function registerAuthenticator(): void
     {
-        $this->app->bindIf(ApiKeyAuthenticator::class, fn (Application $app): ApiKeyAuthenticator => new ApiKeyAuthenticator(
-            codec: $app->make(TokenCodec::class),
-            repository: $app->make(ApiKeyRepositoryContract::class),
-            authorizer: $app->make(KeyAuthorizerContract::class),
-            vocabulary: $app->make(ScopeVocabularyContract::class),
-            ipAllowlist: $app->make(IpAllowlist::class),
-            usageRecorder: $app->make(UsageRecorder::class),
-            clock: $app->make(ClockContract::class),
-            attemptLimiter: $app->make(AttemptLimiterContract::class),
-            failedAttemptLimiter: $app->make(FailedAttemptLimiter::class),
-            usageSideEffect: $app->bound(UsageSideEffectContract::class) ? $app->make(UsageSideEffectContract::class) : null,
-            usageThrottleSeconds: $this->wholeNumberSetting('api-keys.usage_throttle_seconds', 0),
-            bypassThrottleOnIpChange: $this->booleanSetting('api-keys.usage_bypass_throttle_on_ip_change'),
-            defaultRateLimitPerMinute: $this->wholeNumberSetting('api-keys.default_rate_limit_per_minute', 0),
-        ));
+        $settings = [
+            '$usageThrottleSeconds' => fn (): int => $this->wholeNumberSetting('api-keys.usage_throttle_seconds', 0),
+            '$bypassThrottleOnIpChange' => fn (): bool => $this->booleanSetting('api-keys.usage_bypass_throttle_on_ip_change'),
+            '$defaultRateLimitPerMinute' => fn (): int => $this->wholeNumberSetting('api-keys.default_rate_limit_per_minute', 0),
+        ];
+
+        foreach ($settings as $parameter => $setting) {
+            $this->app->when(ApiKeyAuthenticator::class)->needs($parameter)->give($setting);
+        }
     }
 
     public function boot(): void
@@ -264,6 +269,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
         $this->assertWholeNumberAtLeast('api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 0);
         $this->storeWholeNumber('api-keys.token_version', 'API_KEYS_TOKEN_VERSION', 1);
+        $this->assertIssuableTokenVersion();
         $this->storeWholeNumber('api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 0);
         $this->storeWholeNumber('api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 0);
         $this->storeWholeNumber('api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 0);
@@ -271,8 +277,8 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0);
         $this->storeBoolean('api-keys.usage_bypass_throttle_on_ip_change', 'API_KEYS_USAGE_BYPASS_ON_IP_CHANGE');
         $this->attemptCacheStoreName();
-        // Validates the URL and hands it to the refusals in one step.
-        ApiKeyRejectionException::setResourceMetadataUrl($this->resourceMetadataUrl());
+        // Boot fails on a URL the refusals could not put in a header.
+        ApiKeyRejectionException::checkedResourceMetadataUrl($this->resourceMetadataUrl());
     }
 
     /**
@@ -423,8 +429,40 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function storeWholeNumber(string $key, string $envName, int $minimum): void
     {
+        $this->assertRawVariable($envName, fn (string $raw): bool => $this->wholeNumber($raw) !== null, "{$key} ({$envName}) must be a whole number >= {$minimum}.");
         $this->assertWholeNumberAtLeast($key, $envName, $minimum);
         $this->config($this->app)->set($key, $this->wholeNumberSetting($key, $minimum));
+    }
+
+    /**
+     * The codec checks the version again when it is built; boot refuses it first.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertIssuableTokenVersion(): void
+    {
+        if (! in_array($this->config($this->app)->get('api-keys.token_version'), TokenCodec::ISSUABLE_TOKEN_VERSIONS, true)) {
+            throw new \InvalidArgumentException('api-keys.token_version must be 1 or 2. Check API_KEYS_TOKEN_VERSION.');
+        }
+    }
+
+    /**
+     * A config published before 0.4 casts these variables, `(int) 'sixty'`
+     * being 0: the value is valid by then, so the variable itself is read
+     * too. Skipped when the environment is not loaded (`config:cache`),
+     * where the cached value is all there is.
+     *
+     * @param  callable(string): bool  $isValid
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertRawVariable(string $envName, callable $isValid, string $message): void
+    {
+        $raw = Env::get($envName);
+
+        if (is_string($raw) && ! $isValid($raw)) {
+            throw new \InvalidArgumentException($message);
+        }
     }
 
     /**
@@ -434,6 +472,8 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function storeBoolean(string $key, string $envName): void
     {
+        $this->assertRawVariable($envName, static fn (string $raw): bool => in_array(strtolower($raw), ['true', 'false', '(true)', '(false)', '1', '0'], true), "{$key} ({$envName}) must be true or false.");
+
         try {
             $this->config($this->app)->set($key, $this->booleanSetting($key));
         } catch (\InvalidArgumentException) {
@@ -467,7 +507,12 @@ final class ApiKeysServiceProvider extends ServiceProvider
             return $configured;
         }
 
-        return is_string($configured) && preg_match('/^(0|[1-9][0-9]*)$/D', $configured) === 1 ? (int) $configured : null;
+        if (! is_string($configured) || preg_match('/^(0|[1-9][0-9]*)$/D', $configured) !== 1) {
+            return null;
+        }
+
+        // Past PHP_INT_MAX the cast would quietly clamp: refused like any other typo.
+        return (string) (int) $configured === $configured ? (int) $configured : null;
     }
 
     /**

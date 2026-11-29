@@ -15,6 +15,7 @@ use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
+use Qiick\ApiKeys\LegacyCutoff;
 use Qiick\ApiKeys\TokenCodec;
 
 /**
@@ -64,18 +65,22 @@ final class CheckApiKeysCommand extends Command
 
     /**
      * The package's legacy-warning gate claims each warning with a cache lock
-     * and marks it sent on the default store. Checked only while legacy
-     * matchers are configured, the only time it sends: the null store would
-     * never record a warning as sent, a store without locks throws on the
-     * first claim, and the array store forgets between runs.
+     * and marks it sent on the default store. Checked whenever
+     * `api-keys:notify-expiring` would send warnings: a cut-off is set and the
+     * warning window is not empty. The null store would never record a
+     * warning as sent, a store without locks throws on the first claim, and
+     * the array store forgets between runs.
      *
      * @throws \RuntimeException when the default store cannot hold the claims
      */
     private function checkLegacyWarningGate(LegacyFormatWarningGateContract $gate): void
     {
-        $legacyMatchers = config('api-keys.legacy_matchers');
+        /** @var ApiKeysServiceProvider $provider registers this command, so it is loaded */
+        $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
+        $isSending = LegacyCutoff::parse(config('api-keys.legacy.accept_until')) !== null
+            && $provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0) > 0;
 
-        if (! $gate instanceof CacheLegacyFormatWarningGate || ! is_array($legacyMatchers) || $legacyMatchers === []) {
+        if (! $gate instanceof CacheLegacyFormatWarningGate || ! $isSending) {
             return;
         }
 

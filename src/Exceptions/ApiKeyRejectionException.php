@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Exceptions;
 
 use Illuminate\Http\JsonResponse;
-use Qiick\ApiKeys\KeyRejectionCode;
+use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
 use Qiick\ApiKeys\Scope;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -16,7 +16,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * token, Authorization header, or key hash. Messages are fixed / translated only;
  * error codes are never translated.
  */
-final class ApiKeyRejection extends HttpException
+final class ApiKeyRejectionException extends HttpException
 {
     /**
      * Optional message translator. Receives a stable message key and replace map;
@@ -46,7 +46,7 @@ final class ApiKeyRejection extends HttpException
     private function __construct(
         int $statusCode,
         string $message,
-        private readonly KeyRejectionCode $rejectionCode,
+        private readonly KeyRejectionCodeEnum $rejectionCode,
         private readonly ?string $requiredScope = null,
         array $headers = [],
     ) {
@@ -74,13 +74,13 @@ final class ApiKeyRejection extends HttpException
 
     public static function invalidToken(?string $message = null): self
     {
-        return self::tokenRejection(KeyRejectionCode::InvalidToken->value, $message);
+        return self::tokenRejection(KeyRejectionCodeEnum::InvalidToken->value, $message);
     }
 
     /** RFC 6750 §3.1 omits the challenge error when credentials are absent. */
     public static function missingToken(): self
     {
-        // Keep the JSON code stable and count the refusal in the failed-attempt brake.
+        // Keep the JSON code stable and count the refusal in the failed-attempt limiter.
         return self::tokenRejection(null);
     }
 
@@ -89,7 +89,7 @@ final class ApiKeyRejection extends HttpException
         return new self(
             401,
             $message ?? self::translate('api_keys.invalid_token', 'The API key is not valid.'),
-            KeyRejectionCode::InvalidToken,
+            KeyRejectionCodeEnum::InvalidToken,
             null,
             ['WWW-Authenticate' => self::challenge($challengeError)],
         );
@@ -111,7 +111,7 @@ final class ApiKeyRejection extends HttpException
                 'The API key lacks the :scope scope.',
                 ['scope' => $scope],
             ),
-            KeyRejectionCode::InsufficientScope,
+            KeyRejectionCodeEnum::InsufficientScope,
             $scope,
             ['WWW-Authenticate' => self::challenge('insufficient_scope', $scope)],
         );
@@ -132,7 +132,7 @@ final class ApiKeyRejection extends HttpException
         return new self(
             403,
             self::translate('api_keys.no_usable_scopes', 'The API key holds no scopes.'),
-            KeyRejectionCode::InsufficientScope,
+            KeyRejectionCodeEnum::InsufficientScope,
             $requiredScope,
             ['WWW-Authenticate' => self::challenge('insufficient_scope', $requiredScope)],
         );
@@ -147,7 +147,7 @@ final class ApiKeyRejection extends HttpException
                 'api_keys.ip_not_allowed',
                 'API key is not allowed from this IP address.',
             ),
-            KeyRejectionCode::IpNotAllowed,
+            KeyRejectionCodeEnum::IpNotAllowed,
         );
     }
 
@@ -160,7 +160,7 @@ final class ApiKeyRejection extends HttpException
                 'api_keys.request_not_allowed',
                 'API key is not allowed for this request.',
             ),
-            KeyRejectionCode::RequestNotAllowed,
+            KeyRejectionCodeEnum::RequestNotAllowed,
         );
     }
 
@@ -173,14 +173,14 @@ final class ApiKeyRejection extends HttpException
         return new self(
             503,
             self::translate('api_keys.service_unavailable', 'API key verification is temporarily unavailable.'),
-            KeyRejectionCode::ServiceUnavailable,
+            KeyRejectionCodeEnum::ServiceUnavailable,
         );
     }
 
     /**
      * 429 with Retry-After and optional X-RateLimit-* headers.
      *
-     * `$resetAfterSeconds` populates `X-RateLimit-Reset` when provided (L8).
+     * `$resetAfterSeconds` populates `X-RateLimit-Reset` when provided.
      */
     public static function rateLimited(
         int $retryAfterSeconds,
@@ -205,7 +205,7 @@ final class ApiKeyRejection extends HttpException
         return new self(
             429,
             self::translate('api_keys.rate_limit_exceeded', 'Too many requests.'),
-            KeyRejectionCode::RateLimitExceeded,
+            KeyRejectionCodeEnum::RateLimitExceeded,
             null,
             $headers,
         );

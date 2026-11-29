@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
@@ -71,9 +71,9 @@ function bindLegacyWarningCommand(array $recipients): void
     ))->withTokenVersion(0);
     $repository = new FakeApiKeyRepository([$legacy], $now);
 
-    app()->instance(ApiKeyRepository::class, $repository);
-    app()->instance(ExpiryRecipientResolver::class, new FakeExpiryRecipientResolver($recipients));
-    app()->instance(Clock::class, new FixedClock($now));
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver($recipients));
+    app()->instance(ClockContract::class, new FixedClock($now));
 
     config([
         'api-keys.legacy.accept_until' => LEGACY_WARNING_ACCEPT_UNTIL,
@@ -124,7 +124,7 @@ it('lets the warning be reclaimed once a dead worker\'s lease has expired', func
     bindLegacyWarningCommand([$notifiable]);
 
     // A worker claimed the warning and died before sending or marking it.
-    expect(app(LegacyFormatWarningGate::class)->claim(legacyWarningIdempotencyKey(), 900))->toBeString();
+    expect(app(LegacyFormatWarningGateContract::class)->claim(legacyWarningIdempotencyKey(), 900))->toBeString();
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
     Notification::assertNothingSent();
@@ -148,7 +148,7 @@ it('never re-sends a warning that was sent, even after the lease would have expi
 });
 
 it('lets only the lease owner release it, so a late worker cannot free another worker\'s lease', function (): void {
-    $gate = app(LegacyFormatWarningGate::class);
+    $gate = app(LegacyFormatWarningGateContract::class);
     $key = legacyWarningIdempotencyKey();
 
     $lateWorker = $gate->claim($key, 900);
@@ -169,7 +169,7 @@ it('lets only the lease owner release it, so a late worker cannot free another w
 });
 
 it('never grants a lease on a warning that was marked sent', function (): void {
-    $gate = app(LegacyFormatWarningGate::class);
+    $gate = app(LegacyFormatWarningGateContract::class);
     $key = legacyWarningIdempotencyKey();
 
     $owner = $gate->claim($key, 900);
@@ -180,7 +180,7 @@ it('never grants a lease on a warning that was marked sent', function (): void {
 });
 
 it('holds the lease as a cache lock named after the warning, freed once sent or found sent', function (): void {
-    $gate = app(LegacyFormatWarningGate::class);
+    $gate = app(LegacyFormatWarningGateContract::class);
     $key = legacyWarningIdempotencyKey();
     $lease = fn () => Cache::lock($key.':lease', 900);
 

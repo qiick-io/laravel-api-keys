@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\EnvironmentResolver;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
 
 /**
  * @api Issues, parses and verifies API key secrets on plain values.
  *
- * Environment precedence for issue(): explicit argument > EnvironmentResolver > error.
+ * Environment precedence for issue(): explicit argument > EnvironmentResolverContract > error.
  * Product prefix is constructor-injected (configurable 3-letter).
  *
  * Token shapes:
@@ -31,6 +33,12 @@ final class TokenCodec
     public const int CHECKSUM_LENGTH = 6; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     public const int DEFAULT_TOKEN_VERSION = 2; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** Versions new tokens can be issued in: 1 canonical, 2 canonical with checksum. */
+    public const array ISSUABLE_TOKEN_VERSIONS = [1, 2]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
+
+    /** Versions a stored row may carry and still verify: 0 legacy, plus the issuable ones. */
+    public const array SUPPORTED_TOKEN_VERSIONS = [0, ...self::ISSUABLE_TOKEN_VERSIONS]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
 
     private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -55,8 +63,8 @@ final class TokenCodec
      */
     public function __construct(
         private string $productPrefix,
-        private EnvironmentResolver $environment,
-        private RandomSource $random,
+        private EnvironmentResolverContract $environment,
+        private RandomSourceContract $random,
         array $legacyMatchers = [],
         private mixed $onDummyMatch = null,
         private ?\DateTimeImmutable $legacyAcceptUntil = null,
@@ -66,14 +74,14 @@ final class TokenCodec
             throw new \InvalidArgumentException('API key product prefix must be exactly three lowercase letters.');
         }
 
-        if ($this->defaultTokenVersion !== 1 && $this->defaultTokenVersion !== 2) {
+        if (! in_array($this->defaultTokenVersion, self::ISSUABLE_TOKEN_VERSIONS, true)) {
             throw new \InvalidArgumentException('API key default token version must be 1 or 2.');
         }
 
         $this->legacyMatchers = $legacyMatchers;
     }
 
-    public function issue(?TokenEnvironment $override = null, ?int $tokenVersion = null): GeneratedToken
+    public function issue(?TokenEnvironmentEnum $override = null, ?int $tokenVersion = null): GeneratedToken
     {
         $environment = $override ?? $this->environment->environment();
         $publicId = $this->randomAlphabet(self::ID_LENGTH);
@@ -85,6 +93,7 @@ final class TokenCodec
     public function reissueForPrefix(string $keyPrefix, ?int $tokenVersion = null): GeneratedToken
     {
         $version = $tokenVersion ?? $this->defaultTokenVersion;
+
         if ($version !== 1 && $version !== 2) {
             throw new \InvalidArgumentException('API key token version must be 1 or 2.');
         }
@@ -138,13 +147,14 @@ final class TokenCodec
 
     /**
      * Resolve the stored key_prefix for a presented token. `$now` is required so
-     * the package cut-off is never skipped (A13).
+     * the package cut-off is never skipped: a legacy matcher past `accept_until` no longer recognises a token.
      */
     public function prefixOf(
         #[\SensitiveParameter] string $presentedToken,
         \DateTimeImmutable $now,
     ): ?string {
         $canonical = $this->matchCanonicalShape($presentedToken);
+
         if ($canonical !== null) {
             return $canonical['prefix'];
         }
@@ -155,6 +165,7 @@ final class TokenCodec
             }
 
             $prefix = $matcher->prefixOf($presentedToken);
+
             if ($prefix !== null && $this->isUsableMatcherPrefix($presentedToken, $prefix, $matcher)) {
                 return $prefix;
             }
@@ -164,9 +175,9 @@ final class TokenCodec
     }
 
     /**
-     * First legacy matcher still accepting that recognises the token (A13).
+     * First legacy matcher still accepting that recognises the token.
      * Returns null for canonical tokens — products dispatch
-     * {@see Events\LegacyTokenUsedEvent} only after successful authentication when
+     * {@see Events\ApiKeyLegacyTokenUsedEvent} only after successful authentication when
      * {@see AuthenticationResult::$legacyMatcherClass} is non-null.
      */
     public function legacyMatcherFor(
@@ -183,6 +194,7 @@ final class TokenCodec
             }
 
             $prefix = $matcher->prefixOf($presentedToken);
+
             if ($prefix !== null && $this->isUsableMatcherPrefix($presentedToken, $prefix, $matcher)) {
                 return $matcher;
             }
@@ -237,18 +249,19 @@ final class TokenCodec
     public function parse(#[\SensitiveParameter] string $presentedToken): ?ParsedToken
     {
         $matches = $this->matchCanonicalShape($presentedToken);
+
         if ($matches === null) {
             return null;
         }
 
         // Pattern guarantees `{product}_{live|test}_{id}` — three underscore-separated parts,
-        // with the environment segment always a TokenEnvironment value.
+        // with the environment segment always a TokenEnvironmentEnum value.
         $keyPrefix = $matches['prefix'];
         [$productPrefix, $environmentValue, $publicId] = explode('_', $keyPrefix);
 
         return new ParsedToken(
             productPrefix: $productPrefix,
-            environment: TokenEnvironment::from($environmentValue),
+            environment: TokenEnvironmentEnum::from($environmentValue),
             publicId: $publicId,
             secret: $matches['secret'],
             keyPrefix: $keyPrefix,
@@ -261,10 +274,10 @@ final class TokenCodec
     }
 
     /**
-     * Always runs hash_equals against a dummy digest when TokenMatch::None
+     * Always runs hash_equals against a dummy digest when TokenMatchEnum::None
      * so "no candidate" and "hash miss" spend comparable compare work.
      *
-     * Unknown `$hashAlgorithm` fails closed (TokenMatch::None) after a dummy compare.
+     * Unknown `$hashAlgorithm` fails closed (TokenMatchEnum::None) after a dummy compare.
      */
     public function match(
         #[\SensitiveParameter] string $presentedToken,
@@ -273,18 +286,18 @@ final class TokenCodec
         ?\DateTimeImmutable $previousKeyValidUntil,
         \DateTimeImmutable $now,
         string $hashAlgorithm = self::KNOWN_HASH_ALGORITHM,
-    ): TokenMatch {
+    ): TokenMatchEnum {
         if ($hashAlgorithm !== self::KNOWN_HASH_ALGORITHM) {
             // Timing-only (equivalent mutant): the compare evens out response time, no result depends on it.
             $this->spendCompare($this->hash($presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
 
-            return TokenMatch::None;
+            return TokenMatchEnum::None;
         }
 
         $presentedHash = $this->hash($presentedToken);
 
         if (hash_equals($keyHash, $presentedHash)) {
-            return TokenMatch::Current;
+            return TokenMatchEnum::Current;
         }
 
         if (
@@ -293,13 +306,13 @@ final class TokenCodec
             && $now < $previousKeyValidUntil
             && hash_equals($previousKeyHash, $presentedHash)
         ) {
-            return TokenMatch::Previous;
+            return TokenMatchEnum::Previous;
         }
 
         // Timing-only (equivalent mutant): evens out the miss path against a previous-hash hit.
         $this->spendCompare($presentedHash); // @pest-mutate-ignore: RemoveMethodCall
 
-        return TokenMatch::None;
+        return TokenMatchEnum::None;
     }
 
     /**
@@ -337,8 +350,10 @@ final class TokenCodec
         $checksumLength = self::CHECKSUM_LENGTH;
 
         $version2 = '/^(?<prefix>'.$product.'_(?:live|test)_[A-Za-z0-9]{'.$idLength.'})(?<secret>[A-Za-z0-9]{'.$secretLength.'})(?<checksum>[A-Za-z0-9]{'.$checksumLength.'})$/D';
+
         if (preg_match($version2, $presentedToken, $version2Matches) === 1) {
             $body = $version2Matches['prefix'].$version2Matches['secret'];
+
             if (! hash_equals($this->checksumFor($body), $version2Matches['checksum'])) {
                 return null;
             }
@@ -350,6 +365,7 @@ final class TokenCodec
         }
 
         $version1 = '/^(?<prefix>'.$product.'_(?:live|test)_[A-Za-z0-9]{'.$idLength.'})(?<secret>[A-Za-z0-9]{'.$secretLength.'})$/D';
+
         if (preg_match($version1, $presentedToken, $version1Matches) === 1) {
             return [
                 'prefix' => $version1Matches['prefix'],
@@ -398,11 +414,13 @@ final class TokenCodec
 
             for ($index = 0, $count = strlen($bytes); $index < $count; $index++) {
                 $value = ord($bytes[$index]);
+
                 if ($value >= $unbiasedLimit) {
                     continue;
                 }
 
                 $output .= self::ALPHABET[$value % $alphabetLength];
+
                 if (strlen($output) === $length) {
                     break;
                 }

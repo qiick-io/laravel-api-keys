@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\LifetimePolicy;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
 
 /**
  * @api Issues a new secret for an existing key_prefix and optional grace window.
@@ -32,22 +33,22 @@ final class RotationService
 
     public function __construct(
         private int $maxGraceHours = self::DEFAULT_MAX_GRACE_HOURS,
-        private ?LifetimePolicy $lifetimePolicy = null,
+        private ?LifetimePolicyContract $lifetimePolicy = null,
     ) {}
 
     /**
      * @param  int  $graceHours  Prefer values from {@see normalizeGraceHours}
      */
     public function rotate(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         TokenCodec $codec,
-        Clock $clock,
+        ClockContract $clock,
         int $graceHours,
         ?\DateTimeImmutable $newExpiresAt = null,
     ): Rotation {
         $now = $clock->now();
 
-        if ($record->credentialKind() === CredentialKind::OauthGrant) {
+        if ($record->credentialKind() === CredentialKindEnum::OauthGrant) {
             throw new \InvalidArgumentException('Cannot rotate an OAuth grant API key row.');
         }
 
@@ -60,11 +61,13 @@ final class RotationService
         }
 
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
+
         if ($this->lifetimePolicy !== null) {
             LifetimeAssertion::assertAllows($this->lifetimePolicy, $expiresAt, $now);
         }
 
         $keyPrefix = $record->keyPrefix();
+
         if (! $codec->isValidKeyPrefix($keyPrefix, $now)) {
             throw new \InvalidArgumentException(
                 'API key prefix is not recognised by the codec (canonical or legacy).',

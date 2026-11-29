@@ -6,20 +6,20 @@ namespace Qiick\ApiKeys\Tests\Support;
 
 use Closure;
 use DateTimeImmutable;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 
 /**
  * Test double that simulates a second request arriving while the first one is
  * still being verified: the first key lookup runs the injected request before
  * returning its candidates, like a slow database under parallel traffic.
  */
-final class ReentrantApiKeyRepository implements ApiKeyRepository
+final class ReentrantApiKeyRepository implements ApiKeyRepositoryContract
 {
     private ?Closure $concurrentRequest = null;
 
     public function __construct(
-        private ApiKeyRepository $inner,
+        private ApiKeyRepositoryContract $inner,
     ) {}
 
     public function interleave(Closure $concurrentRequest): void
@@ -39,7 +39,7 @@ final class ReentrantApiKeyRepository implements ApiKeyRepository
         return $this->inner->findCandidatesByPrefix($keyPrefix);
     }
 
-    public function findByPublicId(string $publicId): ?ApiKeyRecord
+    public function findByPublicId(string $publicId): ?ApiKeyRecordContract
     {
         return $this->inner->findByPublicId($publicId);
     }
@@ -49,17 +49,17 @@ final class ReentrantApiKeyRepository implements ApiKeyRepository
         return $this->inner->expiringUnnotified($until);
     }
 
-    public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+    public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
     {
         return $this->inner->markExpiryNotified($record, $notifiedAt, $claimToken);
     }
 
-    public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+    public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
     {
         return $this->inner->claimExpiryNotice($record, $now, $leaseSeconds, $claimToken);
     }
 
-    public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void
+    public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void
     {
         $this->inner->releaseExpiryNotice($record, $claimToken);
     }
@@ -69,7 +69,7 @@ final class ReentrantApiKeyRepository implements ApiKeyRepository
         return $this->inner->findActiveLegacy();
     }
 
-    public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
+    public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
     {
         $this->inner->recordUsage($record, $ip, $userAgent, $usedAt);
     }

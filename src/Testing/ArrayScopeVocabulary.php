@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\ScopeVocabulary;
+use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 
 /** @api In-memory vocabulary for tests and examples. */
-final class ArrayScopeVocabulary implements ScopeVocabulary
+final class ArrayScopeVocabulary implements ScopeVocabularyContract
 {
     use EnsuresTestingEnvironmentTrait;
 

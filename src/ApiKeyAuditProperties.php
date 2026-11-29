@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
  * UUID** (never the internal bigint). See knowledge decision 2026-11-20
  * core hardening.
  */
-final class Audit
+final class ApiKeyAuditProperties
 {
     private const string NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -39,6 +39,7 @@ final class Audit
 
         if (array_key_exists('api_key_id', $properties)) {
             $existing = $properties['api_key_id'];
+
             if (! is_string($existing) || strtolower($existing) !== $normalized) {
                 throw new \InvalidArgumentException(
                     'properties already contain a different api_key_id.',

@@ -7,7 +7,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Tests\Support\RacedRefundCacheRepository;
 
 mutates(CacheAttemptLimiter::class);
@@ -160,8 +160,8 @@ it('fails closed when the store does not count the attempt', function (): void {
         ->toThrow(RuntimeException::class, 'The cache store did not count the attempt.');
 });
 
-it('is the AttemptLimiter the package binds by default', function (): void {
+it('is the AttemptLimiterContract the package binds by default', function (): void {
     config(['cache.default' => 'array']);
 
-    expect(app(AttemptLimiter::class))->toBeInstanceOf(CacheAttemptLimiter::class);
+    expect(app(AttemptLimiterContract::class))->toBeInstanceOf(CacheAttemptLimiter::class);
 });

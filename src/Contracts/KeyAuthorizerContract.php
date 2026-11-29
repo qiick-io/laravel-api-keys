@@ -15,12 +15,12 @@ use Qiick\ApiKeys\ScopeSet;
  * @api Broader authorisation. Must evaluate *current* owner permissions/grants
  * on every call — never cache issuance-time ceilings.
  */
-interface KeyAuthorizer
+interface KeyAuthorizerContract
 {
-    public function authorizeActor(ApiKeyRecord $record, KeyContext $context): AuthorizationDecision;
+    public function authorizeActor(ApiKeyRecordContract $record, KeyContext $context): AuthorizationDecision;
 
     public function authorizeScopes(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ScopeSet $granted,
         ?Scope $required,
         KeyContext $context,
@@ -38,7 +38,7 @@ interface KeyAuthorizer
      * @param  list<string>  $knownScopes
      * @return list<string>
      */
-    public function scopesCreatorMayGrant(ApiKeyRecord $record, array $knownScopes, KeyContext $context): array;
+    public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array;
 
     /**
      * Optional per-key limits (minute, day, month). Empty list → package builds
@@ -49,14 +49,14 @@ interface KeyAuthorizer
      *
      * @return list<RateLimitDecision>
      */
-    public function rateLimit(ApiKeyRecord $record, KeyContext $context): array;
+    public function rateLimit(ApiKeyRecordContract $record, KeyContext $context): array;
 
     /**
      * Product resource checks from {@see ResourceRestrictions} (BOLA).
      * The package never evaluates `restrictions.resources` itself.
      */
     public function authorizeResources(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ResourceRestrictions $resources,
         KeyContext $context,
     ): AuthorizationDecision;

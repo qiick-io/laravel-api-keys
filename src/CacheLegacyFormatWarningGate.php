@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys;
 
 use Illuminate\Support\Facades\Cache;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 
 /**
- * @api Durable claim store via Laravel's cache (N2 idempotency).
+ * @api Durable claim store via Laravel's cache, so each legacy-format warning is sent once per key and cut-off.
  *
  * The lease is a cache lock: `Cache::lock()` acquires atomically on every
  * lock-capable store and releases only for its owner token, so a late worker
@@ -16,7 +16,7 @@ use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
  * sits next to it. The cache must be shared by all workers and must not be
  * flushed or evicted (a lost marker means one repeat warning, never a lost one).
  */
-final class CacheLegacyFormatWarningGate implements LegacyFormatWarningGate
+final class CacheLegacyFormatWarningGate implements LegacyFormatWarningGateContract
 {
     public function claim(string $idempotencyKey, int $leaseSeconds): ?string
     {

@@ -20,7 +20,7 @@ grace, usage throttle, audit `api_key_id`, and test helpers.
 
 **Products own** Eloquent models, migrations, permissions, scope enums, tenancy, and
 HTTP middleware. This package does not register middleware; it does register
-`api-keys:notify-expiring` (bind `ExpiryRecipientResolver`).
+`api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
 
 Part of the qiick fleet. Binding design:
 `projects/qiick/packages/laravel-api-keys-design.md` in the knowledge base
@@ -51,10 +51,10 @@ Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
 | --- | --- |
 | Proxies | `KeyContext::ip` / `ClientIp::from` MUST use `Request::ip()` only after `TrustProxies` is configured correctly. Never pass raw `X-Forwarded-For` / `X-Real-IP` from untrusted clients. |
 | Enumeration | Format-miss and hash-miss return the **same** `401 invalid_token` body/headers. A dummy `hash_equals` runs when no candidates match. Pre-auth `FailedAttemptLimiter` is default-on in recipes. The public `key_prefix` is non-secret by design. |
-| Failed-attempt brake | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlist`). Null/empty/unparseable client IPs **skip** the brake (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The brake counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContext::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
+| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlist`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContext::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
-| Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `Audit::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
+| Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditProperties::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
 | Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; invalid/negative/above-max grace → 0 (max default 168h). Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
 | Expiry claim lease | `api-keys:notify-expiring` claims with `expiry_notice_claimed_at` (app/worker clock, not DB `NOW()`), then stamps `expiry_notified_at` after send. Default lease is **900** s (`API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`). Keep worker clocks on shared NTP UTC — skew can reclaim a live claim early. Keep the lease above worst-case send latency — an in-flight send longer than the lease can be reclaimed and produce a **double notice**. |
 
@@ -84,7 +84,7 @@ and `X-RateLimit-Reset`; `X-RateLimit-Reset` is the number of **seconds** until
 the window resets (like `Retry-After`), not an epoch timestamp.
 Durable calendar quotas are LATER (standards review L4).
 
-The authenticator counts a request first with `AttemptLimiter::hit()` and
+The authenticator counts a request first with `AttemptLimiterContract::hit()` and
 refuses it when that count is over the limit. A refused request hands back the
 hits it took on every window, so it counts against none of them. It never
 checks and then counts in two steps.
@@ -119,7 +119,7 @@ never skipped.
 To count on another store or connection than `api-keys.cache_store`, bind your own:
 
 ```php
-$this->app->singleton(AttemptLimiter::class, fn () => new CacheAttemptLimiter(Cache::store('redis')));
+$this->app->singleton(AttemptLimiterContract::class, fn () => new CacheAttemptLimiter(Cache::store('redis')));
 ```
 
 ## Expiry notices (claim lease)
@@ -131,7 +131,7 @@ successful send, and only while the row still holds that token and expiry (see
 `ExpiryNoticeClaimSql`). A run whose lease expired therefore cannot mark or
 release the next run's claim, and a key rotated in between is not stamped as
 notified for its new expiry. The lease cutoff is computed from the worker's
-`Clock` (`$now`), not the database server clock.
+`ClockContract` (`$now`), not the database server clock.
 
 Two operational risks (accepted as documented nits after #18):
 
@@ -141,8 +141,8 @@ Two operational risks (accepted as documented nits after #18):
    `api-keys.expiry.claim_lease_seconds` (default **900**), another worker can
    win the CAS and send a second notice. Raise the lease, or keep sends short.
 
-The legacy-format T−90 warning follows the same protocol with the same lease,
-through `LegacyFormatWarningGate` (cache-backed by default): recipients are
+The legacy-format warning (`warn_days_before` ahead of the cut-off) follows the same protocol with the same lease,
+through `LegacyFormatWarningGateContract` (cache-backed by default): recipients are
 resolved first, so a key with no recipient yet stays claimable; a failed send
 releases the lease (only its owner can: the lease is a cache lock with an
 owner token) and the next run retries; a worker that dies mid-send
@@ -156,7 +156,7 @@ rotation by the default `ConfigLifetimePolicy`: `RotationService` refuses an
 expiry later than now + that many days, or no expiry at all. Unset disables
 it. Any other value must be a whole number >= 1; anything else (`0`, `30abc`,
 `thirty`) fails at boot instead of being silently cast. Bind your own
-`Contracts\LifetimePolicy` to replace the default.
+`Contracts\LifetimePolicyContract` to replace the default.
 
 Issuance is product-owned (`TokenCodec::issue()` persists nothing), so check the
 policy before inserting a new key; the same refusal is used on rotation:
@@ -164,7 +164,7 @@ policy before inserting a new key; the same refusal is used on rotation:
 ```php
 $expiresAt = $request->date('expires_at')?->toImmutable();
 
-LifetimeAssertion::assertAllows(app(LifetimePolicy::class), $expiresAt, $clock->now());
+LifetimeAssertion::assertAllows(app(LifetimePolicyContract::class), $expiresAt, $clock->now());
 
 $token = $codec->issue();
 ApiKey::create([/* ... */ 'expires_at' => $expiresAt, 'key_hash' => $token->keyHash]);
@@ -172,21 +172,21 @@ ApiKey::create([/* ... */ 'expires_at' => $expiresAt, 'key_hash' => $token->keyH
 
 ## Exposed keys
 
-`Contracts\CompromisedKeyRevoker` is the seam for automatic revocation when a
+`Contracts\CompromisedKeyRevokerContract` is the seam for automatic revocation when a
 key is reported exposed (a secret-scanning partner callback, a manual report).
 The package ships no scanner adapter (dated decision in `docs/decisions`): the
 product verifies the scanner's request, then revokes and announces it:
 
 ```php
-final class RevokeExposedKey implements CompromisedKeyRevoker
+final class RevokeExposedKey implements CompromisedKeyRevokerContract
 {
-    public function revokeExposed(ApiKeyRecord $record, string $exposureSource, DateTimeImmutable $exposedAt): void
+    public function revokeExposed(ApiKeyRecordContract $record, string $exposureSource, DateTimeImmutable $exposedAt): void
     {
         ApiKey::query()->whereKey($record->id())->update([
             'exposed_at' => $exposedAt,
             'exposure_source' => $exposureSource,
             'revoked_at' => $exposedAt,
-            'revoked_reason' => RevocationReason::Exposure->value,
+            'revoked_reason' => ApiKeyRevocationReasonEnum::Exposure->value,
         ]);
 
         event(new ApiKeyExposedEvent($record->publicId(), $exposureSource, $exposedAt));
@@ -248,7 +248,7 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
    (dummy compare on miss; row `hash_algorithm`) →
 4. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
 5. Revoked / expired / unknown `token_version` →
-6. Actor (`KeyAuthorizer::authorizeActor`); then, the credential being valid,
+6. Actor (`KeyAuthorizerContract::authorizeActor`); then, the credential being valid,
    a full failed-attempt bucket still answers `429` →
 7. IP allowlist →
 8. Request restrictions (`KeyRestrictions` / `RequestRestrictionsEvaluator`;
@@ -260,18 +260,18 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
    and throws `InvalidArgumentException` on a pattern the evaluator would not
    understand, so a hand-built instance cannot fail open →
 9. Scopes: expand → owner ceiling via `scopesCreatorMayGrant` on the **record**
-   (C1: the product decides ownerless/creator-less keys; write may demote to
+   (the product decides ownerless/creator-less keys; write may demote to
    read) → collapse highest-per-resource → required scope / `authorizeScopes` →
 10. Resource restrictions (`authorizeResources` when `restrictions.resources`
     is non-empty; denial → `403 request_not_allowed`) →
-11. Per-key rate limits (`KeyAuthorizer::rateLimit()` list, else minute/day/month
-    defaults from the row; `AttemptLimiter` buckets) →
+11. Per-key rate limits (`KeyAuthorizerContract::rateLimit()` list, else minute/day/month
+    defaults from the row; `AttemptLimiterContract` buckets) →
 12. Usage record (`UsageRecorder` throttle; `last_used_user_agent`; write
     failures are reported, not thrown).
 
-### Wiring the failed-attempt brake (recipe default ON)
+### Wiring the failed-attempt limiter (recipe default ON)
 
-The package binds `FailedAttemptLimiter` on the bound `AttemptLimiter`, sized by
+The package binds `FailedAttemptLimiter` on the bound `AttemptLimiterContract`, sized by
 `api-keys.failed_attempts_per_minute` (`API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`,
 default 20; `0` disables). Pass it to the authenticator; bind your own (for
 example with the IPv6 /48 tier) to replace it:
@@ -291,13 +291,13 @@ Pass `KeyContext::ip` from `ClientIp::from($request)` only after `TrustProxies` 
 Clients behind CGNAT / shared office egress share one IPv4 bucket — tune `maxPerMinute`
 up only if false lockouts outweigh credential-stuffing risk.
 
-Refusals are `ApiKeyRejection`: `401 invalid_token` and `403 insufficient_scope`
+Refusals are `ApiKeyRejectionException`: `401 invalid_token` and `403 insufficient_scope`
 carry RFC 6750 `WWW-Authenticate`; `403 ip_not_allowed`, `403 request_not_allowed`,
 and rate-limit responses do not. Pass an empty string to the authenticator when
-the extractor returns `null`. This case uses `ApiKeyRejection::missingToken()`
+the extractor returns `null`. This case uses `ApiKeyRejectionException::missingToken()`
 and challenges with `Bearer realm="api-keys"` without an `error` parameter
 (RFC 6750 §3.1). The JSON still carries `invalid_token` and the failed-attempt
-brake still counts the refusal. Every `insufficient_scope` names the scope the
+limiter still counts the refusal. Every `insufficient_scope` names the scope the
 request required (`scope="items:write"`, and `scope` in the JSON) when there is
 one. With `api-keys.resource_metadata_url` set to your RFC 9728
 protected-resource metadata (absolute https), Bearer challenges also carry
@@ -323,7 +323,7 @@ A matcher is used only when `isAccepting($now) && now < min(config, acceptUntil(
 `prefixOf` must also recognise the bare stored `key_prefix` so rotation can migrate
 the row. `legacyMatcherFor` returns null for canonical tokens.
 
-Dispatch `Events\LegacyTokenUsedEvent` only after **successful** authentication, using
+Dispatch `Events\ApiKeyLegacyTokenUsedEvent` only after **successful** authentication, using
 `AuthenticationResult::$legacyMatcherClass`:
 
 ```php
@@ -340,7 +340,7 @@ final class EkLegacyTokenMatcher implements LegacyTokenMatcher { /* ... */ }
 
 $result = $authenticator->authenticate($presented, $context);
 if ($result->legacyMatcherClass !== null) {
-    event(new LegacyTokenUsedEvent(
+    event(new ApiKeyLegacyTokenUsedEvent(
         $result->record->keyPrefix(),
         $result->legacyMatcherClass,
         /* matcher acceptUntil from your registry */,

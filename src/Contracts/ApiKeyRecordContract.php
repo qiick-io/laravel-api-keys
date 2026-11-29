@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\CredentialKind;
+use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
 use Qiick\ApiKeys\KeyRestrictions;
-use Qiick\ApiKeys\RevocationReason;
 
 /**
  * @api Product-owned key row as seen by the authenticator (no Eloquent coupling).
  */
-interface ApiKeyRecord
+interface ApiKeyRecordContract
 {
     /**
      * Internal persistence id. Prefer {@see publicId()} outside the database.
@@ -43,7 +43,7 @@ interface ApiKeyRecord
 
     public function previousKeyValidUntil(): ?\DateTimeImmutable;
 
-    public function credentialKind(): CredentialKind;
+    public function credentialKind(): CredentialKindEnum;
 
     public function oauthClientId(): ?string;
 
@@ -96,7 +96,7 @@ interface ApiKeyRecord
 
     public function revokedByIdentifier(): string|int|null;
 
-    public function revokedReason(): ?RevocationReason;
+    public function revokedReason(): ?ApiKeyRevocationReasonEnum;
 
     public function revocationNote(): ?string;
 

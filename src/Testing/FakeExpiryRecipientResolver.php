@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
 
 /**
  * @api Fixed recipient list for expiry-notice tests.
  */
-final class FakeExpiryRecipientResolver implements ExpiryRecipientResolver
+final class FakeExpiryRecipientResolver implements ExpiryRecipientResolverContract
 {
     use EnsuresTestingEnvironmentTrait;
 
@@ -23,7 +23,7 @@ final class FakeExpiryRecipientResolver implements ExpiryRecipientResolver
         self::ensureTestingEnvironment();
     }
 
-    public function recipientsFor(ApiKeyRecord $record, array $roles): iterable
+    public function recipientsFor(ApiKeyRecordContract $record, array $roles): iterable
     {
         return $this->recipients;
     }

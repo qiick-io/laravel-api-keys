@@ -6,10 +6,10 @@ namespace Qiick\ApiKeys\Notifications;
 
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 
 /**
- * @api Warns that a legacy-format key should be rotated before accept_until (N2).
+ * @api Warns that a legacy-format key should be rotated before accept_until.
  *
  * Never includes the plaintext secret. Products may replace the class via
  * `api-keys.legacy.warning_notification`.
@@ -17,7 +17,7 @@ use Qiick\ApiKeys\Contracts\ApiKeyRecord;
 class ApiKeyLegacyFormatWarningNotification extends Notification
 {
     public function __construct(
-        public ApiKeyRecord $record,
+        public ApiKeyRecordContract $record,
         public \DateTimeImmutable $acceptUntil,
     ) {}
 

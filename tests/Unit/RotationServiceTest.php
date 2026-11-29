@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ConfigLifetimePolicy;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Rotation;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FixedClock;
@@ -12,7 +13,6 @@ use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\RecordingLegacyTokenMatcher;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
 
 mutates(RotationService::class);
 mutates(Rotation::class);
@@ -21,7 +21,7 @@ function rotationCodec(array $legacyMatchers = []): TokenCodec
 {
     return new TokenCodec(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-rotation-tests!!'),
         legacyMatchers: $legacyMatchers,
     );

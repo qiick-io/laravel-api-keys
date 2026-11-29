@@ -6,14 +6,14 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
-use Qiick\ApiKeys\ExpiryRecipient;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
@@ -65,12 +65,12 @@ function commandNotifiable(int $key): object
 /**
  * Binds the command's collaborators; the legacy warning is off unless a test turns it on.
  */
-function bindCommand(ScriptedApiKeyRepository $repository, RecordingRecipientResolver $resolver, LegacyFormatWarningGate $gate = new FakeLegacyFormatWarningGate): void
+function bindCommand(ScriptedApiKeyRepository $repository, RecordingRecipientResolver $resolver, LegacyFormatWarningGateContract $gate = new FakeLegacyFormatWarningGate): void
 {
-    app()->instance(ApiKeyRepository::class, $repository);
-    app()->instance(ExpiryRecipientResolver::class, $resolver);
-    app()->instance(LegacyFormatWarningGate::class, $gate);
-    app()->instance(Clock::class, new FixedClock(new DateTimeImmutable(COMMAND_NOW)));
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
+    app()->instance(LegacyFormatWarningGateContract::class, $gate);
+    app()->instance(ClockContract::class, new FixedClock(new DateTimeImmutable(COMMAND_NOW)));
 
     config([
         'api-keys.expiry.notice_days' => 7,
@@ -169,8 +169,8 @@ it('asks the resolver for the configured roles, ignoring unknown and non-string 
 
     expect($resolver->requestedRoles)->toBe([$expectedRoles]);
 })->with([
-    'listed roles' => [['organisation', 5, 'bogus', 'owner'], [ExpiryRecipient::Organisation, ExpiryRecipient::Owner]],
-    'not a list' => ['owner', [ExpiryRecipient::Owner, ExpiryRecipient::Issuer]],
+    'listed roles' => [['organisation', 5, 'bogus', 'owner'], [ExpiryRecipientEnum::Organisation, ExpiryRecipientEnum::Owner]],
+    'not a list' => ['owner', [ExpiryRecipientEnum::Owner, ExpiryRecipientEnum::Issuer]],
 ]);
 
 /**
@@ -221,7 +221,7 @@ it('warns from the first second of the window until just before the cut-off', fu
     $legacy = commandRecord('e1', tokenVersion: 0);
     bindCommand(new ScriptedApiKeyRepository(activeLegacy: [$legacy]), new RecordingRecipientResolver([$legacy->publicId() => [commandNotifiable(1)]]));
     enableLegacyWarning();
-    app()->instance(Clock::class, new FixedClock(new DateTimeImmutable($now)));
+    app()->instance(ClockContract::class, new FixedClock(new DateTimeImmutable($now)));
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
         ->expectsOutputToContain("Legacy-format warnings sent: {$expectedWarnings}")
@@ -295,7 +295,7 @@ it('warns with a one-day window from exactly one day before the cut-off', functi
     bindCommand(new ScriptedApiKeyRepository(activeLegacy: [$legacy]), new RecordingRecipientResolver([$legacy->publicId() => [commandNotifiable(1)]]));
     enableLegacyWarning();
     config(['api-keys.legacy.warn_days_before' => '1']);
-    app()->instance(Clock::class, new FixedClock(new DateTimeImmutable($now)));
+    app()->instance(ClockContract::class, new FixedClock(new DateTimeImmutable($now)));
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
         ->expectsOutputToContain("Legacy-format warnings sent: {$expectedWarnings}")
@@ -329,7 +329,7 @@ it('claims every notice with its own fresh token and marks or releases with that
     ]));
     // The f0 key's delivery fails, so its claim is released.
     config(['api-keys.expiry.notification' => FailingForKeyExpiryNotification::class]);
-    app()->instance(RandomSource::class, new FixedRandomSource('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'));
+    app()->instance(RandomSourceContract::class, new FixedRandomSource('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'));
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
 

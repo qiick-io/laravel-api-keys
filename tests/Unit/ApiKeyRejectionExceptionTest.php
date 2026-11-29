@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
-use Qiick\ApiKeys\KeyRejectionCode;
+use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
-mutates(ApiKeyRejection::class);
-mutates(KeyRejectionCode::class);
+mutates(ApiKeyRejectionException::class);
+mutates(KeyRejectionCodeEnum::class);
 
 it('renders invalid_token as 401 with RFC 6750 WWW-Authenticate (A11)', function (): void {
-    $rejection = ApiKeyRejection::invalidToken();
+    $rejection = ApiKeyRejectionException::invalidToken();
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(401)
@@ -23,9 +23,9 @@ it('renders invalid_token as 401 with RFC 6750 WWW-Authenticate (A11)', function
 
 it('keeps the JSON error and advertises configured metadata in a missing-token challenge', function (): void {
     $url = 'https://api.example.com/.well-known/oauth-protected-resource';
-    ApiKeyRejection::setResourceMetadataUrl($url);
+    ApiKeyRejectionException::setResourceMetadataUrl($url);
 
-    $response = ApiKeyRejection::missingToken()->render();
+    $response = ApiKeyRejectionException::missingToken()->render();
 
     expect($response->getStatusCode())->toBe(401)
         ->and($response->headers->get('WWW-Authenticate'))->toBe('Bearer realm="api-keys", resource_metadata="'.$url.'"')
@@ -36,7 +36,7 @@ it('keeps the JSON error and advertises configured metadata in a missing-token c
 });
 
 it('renders insufficient_scope with scope in body and challenge (A11)', function (): void {
-    $rejection = ApiKeyRejection::insufficientScope('items:write');
+    $rejection = ApiKeyRejectionException::insufficientScope('items:write');
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(403)
@@ -51,7 +51,7 @@ it('renders insufficient_scope with scope in body and challenge (A11)', function
 });
 
 it('renders noUsableScopes as insufficient_scope without a scope field', function (): void {
-    $rejection = ApiKeyRejection::noUsableScopes();
+    $rejection = ApiKeyRejectionException::noUsableScopes();
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(403)
@@ -64,7 +64,7 @@ it('renders noUsableScopes as insufficient_scope without a scope field', functio
 });
 
 it('renders ip_not_allowed without WWW-Authenticate (A10)', function (): void {
-    $rejection = ApiKeyRejection::ipNotAllowed();
+    $rejection = ApiKeyRejectionException::ipNotAllowed();
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(403)
@@ -77,7 +77,7 @@ it('renders ip_not_allowed without WWW-Authenticate (A10)', function (): void {
 });
 
 it('renders request_not_allowed without WWW-Authenticate (Q3)', function (): void {
-    $rejection = ApiKeyRejection::requestNotAllowed();
+    $rejection = ApiKeyRejectionException::requestNotAllowed();
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(403)
@@ -90,7 +90,7 @@ it('renders request_not_allowed without WWW-Authenticate (Q3)', function (): voi
 });
 
 it('renders rateLimited as 429 with Retry-After and optional X-RateLimit headers', function (): void {
-    $rejection = ApiKeyRejection::rateLimited(42, 60, 0, 42);
+    $rejection = ApiKeyRejectionException::rateLimited(42, 60, 0, 42);
     $response = $rejection->render();
 
     expect($rejection->getStatusCode())->toBe(429)
@@ -116,12 +116,12 @@ it('never embeds a presented token in messages, render, or debug info (A14)', fu
     $secret = 'tst_live_abcdefghABCDEFGHIJKLMNOPQRSTUVWX123456';
 
     $paths = [
-        ApiKeyRejection::invalidToken(),
-        ApiKeyRejection::invalidToken('The API key has been revoked.'),
-        ApiKeyRejection::insufficientScope('items:read'),
-        ApiKeyRejection::noUsableScopes(),
-        ApiKeyRejection::ipNotAllowed(),
-        ApiKeyRejection::rateLimited(1),
+        ApiKeyRejectionException::invalidToken(),
+        ApiKeyRejectionException::invalidToken('The API key has been revoked.'),
+        ApiKeyRejectionException::insufficientScope('items:read'),
+        ApiKeyRejectionException::noUsableScopes(),
+        ApiKeyRejectionException::ipNotAllowed(),
+        ApiKeyRejectionException::rateLimited(1),
     ];
 
     foreach ($paths as $rejection) {
@@ -135,16 +135,16 @@ it('never embeds a presented token in messages, render, or debug info (A14)', fu
     }
 });
 
-it('exposes KeyRejectionCode values used by the fleet contract', function (): void {
-    expect(KeyRejectionCode::InvalidToken->value)->toBe('invalid_token')
-        ->and(KeyRejectionCode::InsufficientScope->value)->toBe('insufficient_scope')
-        ->and(KeyRejectionCode::IpNotAllowed->value)->toBe('ip_not_allowed')
-        ->and(KeyRejectionCode::RateLimitExceeded->value)->toBe('too_many_requests');
+it('exposes KeyRejectionCodeEnum values used by the fleet contract', function (): void {
+    expect(KeyRejectionCodeEnum::InvalidToken->value)->toBe('invalid_token')
+        ->and(KeyRejectionCodeEnum::InsufficientScope->value)->toBe('insufficient_scope')
+        ->and(KeyRejectionCodeEnum::IpNotAllowed->value)->toBe('ip_not_allowed')
+        ->and(KeyRejectionCodeEnum::RateLimitExceeded->value)->toBe('too_many_requests');
 });
 
 it('redacts debug info to status, error, message and scope only', function (): void {
-    $withScope = ApiKeyRejection::insufficientScope('items:read')->__debugInfo();
-    $without = ApiKeyRejection::ipNotAllowed()->__debugInfo();
+    $withScope = ApiKeyRejectionException::insufficientScope('items:read')->__debugInfo();
+    $without = ApiKeyRejectionException::ipNotAllowed()->__debugInfo();
 
     expect($withScope)->toBe([
         'status' => 403,
@@ -160,7 +160,7 @@ it('redacts debug info to status, error, message and scope only', function (): v
 });
 
 it('translates messages via the translator hook but never the error code', function (): void {
-    ApiKeyRejection::setTranslator(static function (string $key, array $replace): string {
+    ApiKeyRejectionException::setTranslator(static function (string $key, array $replace): string {
         return match ($key) {
             'api_keys.invalid_token' => 'Chiave non valida.',
             'api_keys.insufficient_scope' => 'Manca lo scope :scope.',
@@ -169,8 +169,8 @@ it('translates messages via the translator hook but never the error code', funct
     });
 
     try {
-        $invalid = ApiKeyRejection::invalidToken();
-        $scope = ApiKeyRejection::insufficientScope('items:read');
+        $invalid = ApiKeyRejectionException::invalidToken();
+        $scope = ApiKeyRejectionException::insufficientScope('items:read');
 
         expect($invalid->getMessage())->toBe('Chiave non valida.')
             ->and($invalid->errorCode())->toBe('invalid_token')
@@ -178,16 +178,16 @@ it('translates messages via the translator hook but never the error code', funct
             ->and($scope->errorCode())->toBe('insufficient_scope')
             ->and($scope->render()->getData(true)['error'])->toBe('insufficient_scope');
     } finally {
-        ApiKeyRejection::setTranslator(null);
+        ApiKeyRejectionException::setTranslator(null);
     }
 });
 
 afterEach(function (): void {
-    ApiKeyRejection::setResourceMetadataUrl(null);
+    ApiKeyRejectionException::setResourceMetadataUrl(null);
 });
 
 it('names the required scope when the key holds no usable scopes', function (): void {
-    $response = ApiKeyRejection::noUsableScopes('items:read')->render();
+    $response = ApiKeyRejectionException::noUsableScopes('items:read')->render();
 
     expect($response->getStatusCode())->toBe(403)
         ->and($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="insufficient_scope", scope="items:read"')
@@ -200,25 +200,25 @@ it('names the required scope when the key holds no usable scopes', function (): 
 
 it('adds resource_metadata to the invalid_token and insufficient_scope challenges once configured', function (): void {
     $url = 'https://api.example.com/.well-known/oauth-protected-resource';
-    ApiKeyRejection::setResourceMetadataUrl($url);
+    ApiKeyRejectionException::setResourceMetadataUrl($url);
 
-    expect(ApiKeyRejection::invalidToken()->render()->headers->get('WWW-Authenticate'))
+    expect(ApiKeyRejectionException::invalidToken()->render()->headers->get('WWW-Authenticate'))
         ->toBe('Bearer error="invalid_token", resource_metadata="'.$url.'"')
-        ->and(ApiKeyRejection::insufficientScope('items:write')->render()->headers->get('WWW-Authenticate'))
+        ->and(ApiKeyRejectionException::insufficientScope('items:write')->render()->headers->get('WWW-Authenticate'))
         ->toBe('Bearer error="insufficient_scope", scope="items:write", resource_metadata="'.$url.'"')
-        ->and(ApiKeyRejection::noUsableScopes('items:read')->render()->headers->get('WWW-Authenticate'))
+        ->and(ApiKeyRejectionException::noUsableScopes('items:read')->render()->headers->get('WWW-Authenticate'))
         ->toBe('Bearer error="insufficient_scope", scope="items:read", resource_metadata="'.$url.'"')
-        ->and(ApiKeyRejection::noUsableScopes()->render()->headers->get('WWW-Authenticate'))
+        ->and(ApiKeyRejectionException::noUsableScopes()->render()->headers->get('WWW-Authenticate'))
         ->toBe('Bearer error="insufficient_scope", resource_metadata="'.$url.'"')
-        ->and(ApiKeyRejection::ipNotAllowed()->render()->headers->get('WWW-Authenticate'))->toBeNull();
+        ->and(ApiKeyRejectionException::ipNotAllowed()->render()->headers->get('WWW-Authenticate'))->toBeNull();
 
-    ApiKeyRejection::setResourceMetadataUrl(null);
+    ApiKeyRejectionException::setResourceMetadataUrl(null);
 
-    expect(ApiKeyRejection::invalidToken()->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"');
+    expect(ApiKeyRejectionException::invalidToken()->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"');
 });
 
 it('refuses a resource metadata URL that is not an absolute https URL safe in a header', function (string $url): void {
-    expect(fn () => ApiKeyRejection::setResourceMetadataUrl($url))
+    expect(fn () => ApiKeyRejectionException::setResourceMetadataUrl($url))
         ->toThrow(InvalidArgumentException::class, 'The resource metadata URL must be an absolute https URL.');
 })->with([
     'http' => ['http://api.example.com/.well-known/oauth-protected-resource'],
@@ -230,9 +230,9 @@ it('refuses a resource metadata URL that is not an absolute https URL safe in a 
 ]);
 
 it('refuses a scope that could break out of the WWW-Authenticate header', function (string $scope): void {
-    expect(fn () => ApiKeyRejection::insufficientScope($scope))
+    expect(fn () => ApiKeyRejectionException::insufficientScope($scope))
         ->toThrow(InvalidArgumentException::class, 'The required scope must be a scope atom such as items:read.')
-        ->and(fn () => ApiKeyRejection::noUsableScopes($scope))
+        ->and(fn () => ApiKeyRejectionException::noUsableScopes($scope))
         ->toThrow(InvalidArgumentException::class, 'The required scope must be a scope atom such as items:read.');
 })->with([
     'quote' => ['items:read", error="invalid_token'],

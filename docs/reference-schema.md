@@ -14,7 +14,7 @@ through additive migrations after the package is stable. See the product steps i
 | Column | Type | Null | Default | Index | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `id` | bigint unsigned, auto | no | — | PK | Internal only; never leave the database |
-| `uuid` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecord::publicId()` and `api_key_id` in audit. The reference uses the adopters' established `uuid` column. |
+| `uuid` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit. The reference uses the adopters' established `uuid` column. |
 | `name` | string(255) | no | — | — | Display name |
 | `description` | text | yes | null | — | Optional longer copy |
 | `key_prefix` | string(32) | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
@@ -71,12 +71,12 @@ indexes explicit so PostgreSQL and SQLite use them too.
 - **`hash_algorithm`:** `sha256` (SHA-256 of the whole presented token), the only algorithm in 1.x; changing it needs a major release (`docs/decisions/2026-11-24-sha-256-only.md`).
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revoked_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
-  `reconsent`, `system` (superset of mcp-oauth `RevocationReason`).
+  `reconsent`, `system` (superset of the mcp-oauth revocation reasons).
 
 ### Reading the JSON columns
 
 Hand `scopes`, `ip_allowlist` and `restrictions` to the package as stored:
-`ApiKeyRecord::rawScopes()` and its siblings return
+`ApiKeyRecordContract::rawScopes()` and its siblings return
 `$this->getRawOriginal('<column>')`. Do not read them through Laravel's
 `array` or `json` cast for the package: those casts turn JSON that does not
 decode into null, and a null allowlist or null restrictions mean "no
@@ -155,7 +155,7 @@ formats stay in the product's own patterns.
 ## Audit property
 
 Every activity written under a key **must** carry `api_key_id` set to the key's
-**public UUID** via `Qiick\ApiKeys\Audit::withApiKeyId`. Never the internal bigint.
+**public UUID** via `Qiick\ApiKeys\ApiKeyAuditProperties::withApiKeyId`. Never the internal bigint.
 
 ## Timestamps
 

@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Qiick\ApiKeys;
+namespace Qiick\ApiKeys\Enums;
 
 /**
  * @api Live vs test segment embedded in issued tokens.
  */
-enum TokenEnvironment: string
+enum TokenEnvironmentEnum: string
 {
     case Live = 'live';
     case Test = 'test';

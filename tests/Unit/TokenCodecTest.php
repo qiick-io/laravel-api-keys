@@ -2,20 +2,20 @@
 
 declare(strict_types=1);
 
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\GeneratedToken;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Tests\Support\RecordingLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
-use Qiick\ApiKeys\TokenMatch;
 
 mutates(TokenCodec::class);
 mutates(GeneratedToken::class);
 
 function codec(
     string $product = 'tst',
-    TokenEnvironment $environment = TokenEnvironment::Test,
+    TokenEnvironmentEnum $environment = TokenEnvironmentEnum::Test,
     string $seed = 'fixed-seed-for-deterministic-api-key-tests!!',
     array $legacyMatchers = [],
     ?DateTimeImmutable $legacyAcceptUntil = null,
@@ -117,7 +117,7 @@ it('rejects secrets longer than exactly SECRET_LENGTH', function (): void {
 });
 
 it('prefers an explicit environment override over the resolver', function (): void {
-    $token = codec(environment: TokenEnvironment::Test)->issue(TokenEnvironment::Live);
+    $token = codec(environment: TokenEnvironmentEnum::Test)->issue(TokenEnvironmentEnum::Live);
 
     expect($token->keyPrefix)->toStartWith('tst_live_');
 });
@@ -140,14 +140,14 @@ it('matches current and previous hashes with hash_equals semantics (A2)', functi
     $graceUntil = new DateTimeImmutable('2026-11-20T18:00:00Z');
 
     expect($codec->match($rotated->plainText, $rotated->keyHash, null, null, $now))
-        ->toBe(TokenMatch::Current)
+        ->toBe(TokenMatchEnum::Current)
         ->and($codec->match(
             $current->plainText,
             $rotated->keyHash,
             $current->keyHash,
             $graceUntil,
             $now,
-        ))->toBe(TokenMatch::Previous)
+        ))->toBe(TokenMatchEnum::Previous)
         // Exact grace boundary: previous is valid only while now < until (not <=).
         ->and($codec->match(
             $current->plainText,
@@ -155,14 +155,14 @@ it('matches current and previous hashes with hash_equals semantics (A2)', functi
             $current->keyHash,
             $graceUntil,
             $graceUntil,
-        ))->toBe(TokenMatch::None)
+        ))->toBe(TokenMatchEnum::None)
         ->and($codec->match(
             $current->plainText,
             $rotated->keyHash,
             $current->keyHash,
             $graceUntil,
             new DateTimeImmutable('2026-11-20T19:00:00Z'),
-        ))->toBe(TokenMatch::None)
+        ))->toBe(TokenMatchEnum::None)
         // Previous hash present but grace window null → never Previous.
         ->and($codec->match(
             $current->plainText,
@@ -170,7 +170,7 @@ it('matches current and previous hashes with hash_equals semantics (A2)', functi
             $current->keyHash,
             null,
             $now,
-        ))->toBe(TokenMatch::None)
+        ))->toBe(TokenMatchEnum::None)
         // Grace window set but previous hash null → never Previous (kills AND→OR).
         ->and($codec->match(
             $current->plainText,
@@ -178,9 +178,9 @@ it('matches current and previous hashes with hash_equals semantics (A2)', functi
             null,
             $graceUntil,
             $now,
-        ))->toBe(TokenMatch::None)
+        ))->toBe(TokenMatchEnum::None)
         ->and($codec->match('tst_test_AAAAAAAA'.str_repeat('B', 32), $rotated->keyHash, null, null, $now))
-        ->toBe(TokenMatch::None);
+        ->toBe(TokenMatchEnum::None);
 });
 
 it('rejects non-canonical shapes, ek_-like strings included when no matcher is configured (A13b)', function (): void {
@@ -362,7 +362,7 @@ it('runs a dummy compare when asked and when match returns none (A2)', function 
         null,
         null,
         new DateTimeImmutable('now'),
-    ))->toBe(TokenMatch::None);
+    ))->toBe(TokenMatchEnum::None);
 });
 
 it('refuses a product prefix that is not three lowercase letters', function (): void {
@@ -390,7 +390,7 @@ it('parses the secret out of a version 1 token', function (): void {
 it('accepts only token versions 1 and 2 as the default to issue', function (int $tokenVersion, bool $isAccepted): void {
     $build = fn () => new TokenCodec(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-api-key-tests!!'),
         defaultTokenVersion: $tokenVersion,
     );

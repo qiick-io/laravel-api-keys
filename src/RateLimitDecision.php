@@ -19,13 +19,23 @@ final readonly class RateLimitDecision
     /** @internal The rolling monthly window. */
     public const string MONTH_BUCKET_SUFFIX = ':month';
 
+    // Pest gives constant declarations no line coverage; ApiKeyAuthenticatorTest pins the windows.
+    /** The per-minute window, and the default window of every attempt counter. */
+    public const int MINUTE_WINDOW_SECONDS = 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** The rolling daily window: 24 hours. */
+    public const int DAY_WINDOW_SECONDS = 86_400; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** The rolling monthly window: 30 days. */
+    public const int MONTH_WINDOW_SECONDS = 2_592_000; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     /**
      * @throws \InvalidArgumentException when the window is shorter than one second
      */
     public function __construct(
         public string $bucketKey,
         public int $maxAttempts,
-        public int $decaySeconds = 60,
+        public int $decaySeconds = self::MINUTE_WINDOW_SECONDS,
     ) {
         // A zero or negative window expires the counter at once and silently opens the limit.
         if ($decaySeconds < 1) {

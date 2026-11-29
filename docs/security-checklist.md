@@ -10,12 +10,12 @@ that each item has a named test. The paths are relative to `tests/`.
 | A3, A3b, A4 | Rotation grace and refusal of expired or revoked keys | `Unit/RotationServiceTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
 | A5, A5b, A6 | Scope syntax, implications and the owner's authorization ceiling | `Unit/ScopeTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
 | A7, A9, A9b | IP evaluated before scopes, CIDR and IPv4-mapped addresses | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/IpAllowlistTest.php` |
-| A8, A10, A11 | Correct status and RFC 6750 challenge on refusals | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ApiKeyRejectionTest.php` |
+| A8, A10, A11 | Correct status and RFC 6750 challenge on refusals | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ApiKeyRejectionExceptionTest.php` |
 | A12 | Throttled usage writes and immediate recording after an IP change | `Unit/ApiKeyAuthenticatorTest.php` |
 | A13, A13b | Legacy matching only with a registered matcher and a valid cutoff | `Unit/LegacyTokenMatcherTest.php`, `Unit/TokenCodecTest.php` |
-| A14 | No presented token in refusals, diagnostics or exception traces | `Unit/ApiKeyRejectionTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
-| A15, A17 | Pre-auth brake and per-key quotas, including concurrent hits | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ConcurrentAttemptLimitTest.php`, `Database/CacheAttemptLimiterConcurrencyTest.php` |
-| A16 | Activity identifies a key by its public UUID | `Unit/AuditTest.php` |
+| A14 | No presented token in refusals, diagnostics or exception traces | `Unit/ApiKeyRejectionExceptionTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
+| A15, A17 | Pre-auth failed-attempt limiter and per-key quotas, including concurrent hits | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ConcurrentAttemptLimitTest.php`, `Database/CacheAttemptLimiterConcurrencyTest.php` |
+| A16 | Activity identifies a key by its public UUID | `Unit/ApiKeyAuditPropertiesTest.php` |
 | A18 | Deterministic token generation under test doubles | `Unit/TokenCodecTest.php` |
 
 | Additional contract | Evidence |

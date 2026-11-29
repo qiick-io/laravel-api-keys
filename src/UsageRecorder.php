@@ -9,12 +9,15 @@ namespace Qiick\ApiKeys;
  */
 final class UsageRecorder
 {
+    /** Write `last_used_*` at most once a minute per key, unless the IP changes. */
+    public const int DEFAULT_THROTTLE_SECONDS = 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     public function shouldRecord(
         \DateTimeImmutable $now,
         ?\DateTimeImmutable $lastUsedAt,
         ?string $lastUsedIp,
         ?string $currentIp,
-        int $throttleSeconds = 60,
+        int $throttleSeconds = self::DEFAULT_THROTTLE_SECONDS,
         bool $bypassThrottleOnIpChange = true,
     ): bool {
         if ($lastUsedAt === null) {

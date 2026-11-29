@@ -10,7 +10,7 @@ use Illuminate\Cache\NullStore;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\TokenCodec;
 
@@ -19,13 +19,13 @@ use Qiick\ApiKeys\TokenCodec;
  * package cannot work as configured.
  *
  * It re-validates the settings, checks that `app.timezone` is UTC, builds the
- * {@see TokenCodec} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiter}
+ * {@see TokenCodec} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on the null cache store (no
  * counters at all) and warns on the file store (not atomic across workers) and
  * on the array store outside tests. Boot deliberately skips the store so
  * artisan keeps working; run this command in the deploy pipeline.
  */
-final class CheckApiKeysConfigurationCommand extends Command
+final class CheckApiKeysCommand extends Command
 {
     protected $signature = 'api-keys:check';
 
@@ -39,7 +39,7 @@ final class CheckApiKeysConfigurationCommand extends Command
             $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
             $provider->validateConfiguration();
 
-            $this->line('Attempt limiter: '.$this->describeAttemptLimiter($this->laravel->make(AttemptLimiter::class)));
+            $this->line('Attempt limiter: '.$this->describeAttemptLimiter($this->laravel->make(AttemptLimiterContract::class)));
             // Builds the environment resolver too: product prefix, token version and environment.
             $this->laravel->make(TokenCodec::class);
 
@@ -63,9 +63,9 @@ final class CheckApiKeysConfigurationCommand extends Command
      * counters at all fails; the others are the product's choice and get a
      * warning when they cannot hold the limits across workers.
      *
-     * @throws \RuntimeException on the null store: the limits and the brake would be off
+     * @throws \RuntimeException on the null store: the limits and the failed-attempt limiter would be off
      */
-    private function describeAttemptLimiter(AttemptLimiter $limiter): string
+    private function describeAttemptLimiter(AttemptLimiterContract $limiter): string
     {
         if (! $limiter instanceof CacheAttemptLimiter) {
             return $limiter::class.' (bound by the application).';
@@ -77,7 +77,7 @@ final class CheckApiKeysConfigurationCommand extends Command
         $store = Cache::store($storeName)->getStore();
 
         if ($store instanceof NullStore) {
-            throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt brake would be off. Set api-keys.cache_store to a real store.');
+            throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
         }
 
         if ($store instanceof FileStore) {

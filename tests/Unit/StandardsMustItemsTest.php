@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 use Illuminate\Http\Request;
 use Qiick\ApiKeys\ApiKeyAuthenticator;
-use Qiick\ApiKeys\CredentialKind;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\Http\KeyContextFactory;
 use Qiick\ApiKeys\IpAllowlist;
@@ -13,7 +16,6 @@ use Qiick\ApiKeys\KeyContext;
 use Qiick\ApiKeys\KeyRestrictions;
 use Qiick\ApiKeys\RateLimitDecision;
 use Qiick\ApiKeys\RequestRestrictionsEvaluator;
-use Qiick\ApiKeys\RevocationReason;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -23,8 +25,6 @@ use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
-use Qiick\ApiKeys\TokenMatch;
 use Qiick\ApiKeys\UsageRecorder;
 
 mutates(KeyRestrictions::class);
@@ -34,7 +34,7 @@ function mustCodec(?int $tokenVersion = null): TokenCodec
 {
     return new TokenCodec(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('must-item-seed-for-deterministic-tests!!!'),
         defaultTokenVersion: $tokenVersion ?? TokenCodec::DEFAULT_TOKEN_VERSION,
     );
@@ -86,9 +86,9 @@ it('T1/T2: unknown token_version or hash_algorithm fail closed as invalid_token'
     ))->withHashAlgorithm('md5');
 
     expect(fn () => mustAuth($badVersion, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10')))
-        ->toThrow(ApiKeyRejection::class)
+        ->toThrow(ApiKeyRejectionException::class)
         ->and(fn () => mustAuth($badAlgo, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10')))
-        ->toThrow(ApiKeyRejection::class);
+        ->toThrow(ApiKeyRejectionException::class);
 
     expect($codec->match(
         $issued->plainText,
@@ -97,10 +97,10 @@ it('T1/T2: unknown token_version or hash_algorithm fail closed as invalid_token'
         null,
         new DateTimeImmutable('now'),
         'md5',
-    ))->toBe(TokenMatch::None);
+    ))->toBe(TokenMatchEnum::None);
 });
 
-it('T5: ApiKeyRecord::publicId returns the UUID string', function (): void {
+it('T5: ApiKeyRecordContract::publicId returns the UUID string', function (): void {
     $record = new InMemoryApiKeyRecord(publicId: '018f0000-0000-7000-8000-000000000099');
 
     expect($record->publicId())->toBe('018f0000-0000-7000-8000-000000000099');
@@ -133,12 +133,12 @@ it('O2: refuses oauth_grant rows as invalid_token even when the hash matches', f
         keyPrefix: $issued->keyPrefix,
         keyHash: $issued->keyHash,
         scopes: ['items:read'],
-    ))->withCredentialKind(CredentialKind::OauthGrant);
+    ))->withCredentialKind(CredentialKindEnum::OauthGrant);
 
     try {
         mustAuth($grant, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
         test()->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
             ->and($rejection->getStatusCode())->toBe(401);
     }
@@ -156,7 +156,7 @@ it('C1: package no longer empties scopes for ownerless keys; FakeKeyAuthorizer s
     try {
         mustAuth($ownerless, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
         test()->fail('expected insufficient_scope from fail-closed fake');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope');
     }
 
@@ -181,7 +181,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
     try {
         mustAuth($malformed, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
         test()->fail('expected request_not_allowed');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed')
             ->and($rejection->getStatusCode())->toBe(403)
             ->and($rejection->render()->headers->get('WWW-Authenticate'))->toBeNull();
@@ -202,7 +202,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
             new KeyContext(ip: '203.0.113.10', method: 'GET'),
         );
         test()->fail('expected method denial');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed');
     }
 });
@@ -248,14 +248,14 @@ it('F3/F4: revocation attribution and last_used_user_agent are on the record con
         ->withRevocation(
             new DateTimeImmutable('2026-01-01'),
             7,
-            RevocationReason::Exposure,
+            ApiKeyRevocationReasonEnum::Exposure,
             'scanner hit',
         )
         ->withLastUsed(new DateTimeImmutable('2026-01-02'), '203.0.113.10', 'PestAgent/1.0')
         ->withMetadata(['labels' => ['env' => 'test']]);
 
     expect($record->revokedByIdentifier())->toBe(7)
-        ->and($record->revokedReason())->toBe(RevocationReason::Exposure)
+        ->and($record->revokedReason())->toBe(ApiKeyRevocationReasonEnum::Exposure)
         ->and($record->revocationNote())->toBe('scanner hit')
         ->and($record->lastUsedUserAgent())->toBe('PestAgent/1.0')
         ->and($record->metadata()['labels']['env'])->toBe('test');
@@ -320,7 +320,7 @@ it('L7: product resource denial is 403 request_not_allowed', function (): void {
         mustAuth($record, $issued->plainText, (new FakeKeyAuthorizer)->denyResources())
             ->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
         test()->fail('expected resource denial');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed');
     }
 });
@@ -333,7 +333,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
 
     $cases = [
         (new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
-            ->withCredentialKind(CredentialKind::OauthGrant),
+            ->withCredentialKind(CredentialKindEnum::OauthGrant),
         (new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
             ->withTokenVersion(99),
         (new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
@@ -357,7 +357,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
         try {
             $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
             test()->fail('expected invalid_token for case '.$index);
-        } catch (ApiKeyRejection $rejection) {
+        } catch (ApiKeyRejectionException $rejection) {
             expect($rejection->errorCode())->toBe('invalid_token');
         }
 

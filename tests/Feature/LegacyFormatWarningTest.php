@@ -6,10 +6,10 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
@@ -59,10 +59,10 @@ it('N2: warns active token_version 0 keys within warn_days_before accept_until, 
     $resolver = new FakeExpiryRecipientResolver([$notifiable]);
 
     $this->app->instance(FakeApiKeyRepository::class, $repository);
-    $this->app->instance(ApiKeyRepository::class, $repository);
-    $this->app->instance(ExpiryRecipientResolver::class, $resolver);
-    $this->app->instance(LegacyFormatWarningGate::class, $gate);
-    $this->app->instance(Clock::class, new FixedClock($now));
+    $this->app->instance(ApiKeyRepositoryContract::class, $repository);
+    $this->app->instance(ExpiryRecipientResolverContract::class, $resolver);
+    $this->app->instance(LegacyFormatWarningGateContract::class, $gate);
+    $this->app->instance(ClockContract::class, new FixedClock($now));
 
     config([
         'api-keys.legacy.accept_until' => $acceptUntil->format(DateTimeInterface::ATOM),
@@ -117,9 +117,9 @@ it('N2: does not warn before the T−90 window or after accept_until', function 
     };
 
     $repository = new FakeApiKeyRepository([$legacy]);
-    $this->app->instance(ApiKeyRepository::class, $repository);
-    $this->app->instance(ExpiryRecipientResolver::class, new FakeExpiryRecipientResolver([$notifiable]));
-    $this->app->instance(LegacyFormatWarningGate::class, new FakeLegacyFormatWarningGate);
+    $this->app->instance(ApiKeyRepositoryContract::class, $repository);
+    $this->app->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver([$notifiable]));
+    $this->app->instance(LegacyFormatWarningGateContract::class, new FakeLegacyFormatWarningGate);
 
     config([
         'api-keys.legacy.accept_until' => $acceptUntil->format(DateTimeInterface::ATOM),
@@ -128,14 +128,14 @@ it('N2: does not warn before the T−90 window or after accept_until', function 
     ]);
 
     $this->app->instance(
-        Clock::class,
+        ClockContract::class,
         new FixedClock(new DateTimeImmutable('2026-08-01T00:00:00+00:00')),
     );
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
     Notification::assertNothingSent();
 
     $this->app->instance(
-        Clock::class,
+        ClockContract::class,
         new FixedClock(new DateTimeImmutable('2026-12-01T00:00:00+00:00')),
     );
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();

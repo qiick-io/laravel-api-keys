@@ -10,7 +10,7 @@ namespace Qiick\ApiKeys\Contracts;
  * No snapshot column: `expires_at` already holds the enforced value. Return
  * false to refuse issuance/rotation that would exceed the policy.
  */
-interface LifetimePolicy
+interface LifetimePolicyContract
 {
     public function allowsExpiry(?\DateTimeImmutable $expiresAt, \DateTimeImmutable $now): bool;
 }

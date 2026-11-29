@@ -10,7 +10,7 @@ namespace Qiick\ApiKeys\Contracts;
  * Scanner adapters call this; the product persists `exposed_at`,
  * `exposure_source`, and the revocation attribution.
  */
-interface CompromisedKeyRevoker
+interface CompromisedKeyRevokerContract
 {
-    public function revokeExposed(ApiKeyRecord $record, string $exposureSource, \DateTimeImmutable $exposedAt): void;
+    public function revokeExposed(ApiKeyRecordContract $record, string $exposureSource, \DateTimeImmutable $exposedAt): void;
 }

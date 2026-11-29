@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ApiKeyAuthenticator;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiter;
 use Qiick\ApiKeys\IpAllowlist;
 use Qiick\ApiKeys\KeyContext;
@@ -18,7 +19,6 @@ use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\InterleavingAttemptLimiter;
 use Qiick\ApiKeys\Tests\Support\ReentrantApiKeyRepository;
 use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
 use Qiick\ApiKeys\UsageRecorder;
 
 mutates(ApiKeyAuthenticator::class);
@@ -34,7 +34,7 @@ function concurrentOutcome(Closure $authenticate): string
         $authenticate();
 
         return 'authenticated';
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         return $rejection->errorCode();
     }
 }
@@ -43,7 +43,7 @@ function concurrentCodec(): TokenCodec
 {
     return new TokenCodec(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('concurrency-seed-for-deterministic-tests!'),
     );
 }
@@ -145,4 +145,38 @@ it('never refuses a valid key because other valid requests from its IP are still
 
     expect([$firstOutcome, $secondOutcome])->toBe(['authenticated', 'authenticated'])
         ->and($failures->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(0);
+});
+
+it('answers a correct key rate_limited when racing guesses fill its IP bucket while it is verified', function (): void {
+    $codec = concurrentCodec();
+    $issued = $codec->issue();
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:read'],
+    );
+    $repository = new ReentrantApiKeyRepository(new FakeApiKeyRepository([$record]));
+    $authenticator = new ApiKeyAuthenticator(
+        codec: $codec,
+        repository: $repository,
+        authorizer: new FakeKeyAuthorizer,
+        vocabulary: new ArrayScopeVocabulary(['items:read']),
+        ipAllowlist: new IpAllowlist,
+        usageRecorder: new UsageRecorder,
+        clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
+        attemptLimiter: new FakeAttemptLimiter,
+        failedAttemptLimiter: new FailedAttemptLimiter(new FakeAttemptLimiter, maxPerMinute: 1),
+    );
+    $context = new KeyContext('203.0.113.10');
+    $wrongGuess = $codec->issue()->plainText;
+
+    // The guess runs inside the correct key's lookup and fills the bucket before its outcome is known.
+    $guessOutcome = null;
+    $repository->interleave(function () use (&$guessOutcome, $authenticator, $wrongGuess, $context): void {
+        $guessOutcome = concurrentOutcome(fn () => $authenticator->authenticate($wrongGuess, $context));
+    });
+    $keyOutcome = concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, $context));
+
+    expect($guessOutcome)->toBe('invalid_token')
+        ->and($keyOutcome)->toBe('too_many_requests');
 });

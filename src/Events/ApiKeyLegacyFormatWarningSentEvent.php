@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Events;
 
 /**
- * @api Fired after a legacy-format T−90 warning is sent (N2).
+ * @api Fired after a legacy-format warning is sent ahead of the cut-off.
  *
  * Never carries secret material.
  */

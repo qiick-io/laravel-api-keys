@@ -37,7 +37,7 @@ test('pull requests select only changed executable source paths', () => {
         MUTATE_SCOPE: 'changed',
         MUTATE_CLASSES: JSON.stringify([
             'src/ExpiryNoticeClaimSql.php',
-            'src/Contracts/ApiKeyRepository.php',
+            'src/Contracts/ApiKeyRepositoryContract.php',
             'src/Testing/FakeApiKeyRepository.php',
         ]),
     });

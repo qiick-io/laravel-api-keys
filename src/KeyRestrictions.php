@@ -48,7 +48,7 @@ final readonly class KeyRestrictions
      * taken as is, and an array a product passes is re-encoded first. An array
      * cannot tell `{}` from `[]`, so an empty section read from one is a list
      * and denies; products pass the stored string instead
-     * ({@see Contracts\ApiKeyRecord::rawRestrictions()}).
+     * ({@see Contracts\ApiKeyRecordContract::rawRestrictions()}).
      */
     public static function parse(mixed $raw): self
     {
@@ -72,11 +72,13 @@ final readonly class KeyRestrictions
         }
 
         $request = self::parseRequest($document['request'] ?? null);
+
         if ($request === null) {
             return self::denied();
         }
 
         $resources = self::parseResources($document['resources'] ?? null);
+
         if ($resources === null) {
             return self::denied();
         }
@@ -216,6 +218,7 @@ final readonly class KeyRestrictions
             }
 
             $values = self::stringList($entry['values']);
+
             if ($values === null) {
                 return null;
             }

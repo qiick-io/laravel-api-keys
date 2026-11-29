@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Events\LegacyTokenUsedEvent;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
-use Qiick\ApiKeys\KeyRejectionCode;
+use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
+use Qiick\ApiKeys\Events\ApiKeyLegacyTokenUsedEvent;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
 /**
  * @param  mixed  $haystack  string, array, or json_encodeable value
@@ -24,24 +24,24 @@ function assertTokenAbsentFrom(mixed $haystack, string $token): void
     expect($encoded)->not->toContain($token);
 }
 
-function assertInvalidToken(ApiKeyRejection $rejection): void
+function assertInvalidToken(ApiKeyRejectionException $rejection): void
 {
     expect($rejection->getStatusCode())->toBe(401)
-        ->and($rejection->errorCode())->toBe(KeyRejectionCode::InvalidToken->value)
+        ->and($rejection->errorCode())->toBe(KeyRejectionCodeEnum::InvalidToken->value)
         ->and($rejection->render()->headers->get('WWW-Authenticate'))->toContain('invalid_token');
 }
 
-function assertInsufficientScope(ApiKeyRejection $rejection): void
+function assertInsufficientScope(ApiKeyRejectionException $rejection): void
 {
     expect($rejection->getStatusCode())->toBe(403)
-        ->and($rejection->errorCode())->toBe(KeyRejectionCode::InsufficientScope->value)
+        ->and($rejection->errorCode())->toBe(KeyRejectionCodeEnum::InsufficientScope->value)
         ->and($rejection->render()->headers->get('WWW-Authenticate'))->toContain('insufficient_scope');
 }
 
-function assertIpNotAllowed(ApiKeyRejection $rejection): void
+function assertIpNotAllowed(ApiKeyRejectionException $rejection): void
 {
     expect($rejection->getStatusCode())->toBe(403)
-        ->and($rejection->errorCode())->toBe(KeyRejectionCode::IpNotAllowed->value)
+        ->and($rejection->errorCode())->toBe(KeyRejectionCodeEnum::IpNotAllowed->value)
         ->and($rejection->render()->headers->get('WWW-Authenticate'))->toBeNull();
 }
 
@@ -49,7 +49,7 @@ function assertIpNotAllowed(ApiKeyRejection $rejection): void
  * @param  class-string  $matcherClass
  */
 function assertLegacyTokenUsed(
-    LegacyTokenUsedEvent $event,
+    ApiKeyLegacyTokenUsedEvent $event,
     string $keyPrefix,
     string $matcherClass,
     \DateTimeImmutable $acceptUntil,

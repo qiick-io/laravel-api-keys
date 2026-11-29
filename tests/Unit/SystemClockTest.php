@@ -14,7 +14,7 @@ afterEach(function (): void {
     Date::useDefault();
 });
 
-it('follows Laravel\'s test clock, so Carbon::setTestNow() needs no Clock binding', function (): void {
+it('follows Laravel\'s test clock, so Carbon::setTestNow() needs no ClockContract binding', function (): void {
     Carbon::setTestNow('2030-06-01 08:30:15.250000');
 
     expect((new SystemClock)->now()->format('Y-m-d H:i:s.u e'))->toBe('2030-06-01 08:30:15.250000 UTC');

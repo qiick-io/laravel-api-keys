@@ -55,8 +55,6 @@ were added; see UPGRADING.md.
   their schema (#121).
 - The tracked docs name "the maintainer" instead of a person (#121).
 
-### Changed
-
 - **Breaking:** every public type carries its role suffix. The thirteen
   contracts end with `Contract`, the six enums move to `Enums\*Enum`
   (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`

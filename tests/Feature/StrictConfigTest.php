@@ -197,3 +197,42 @@ it('drops refusal overrides when Laravel resets the scope, and falls back to con
         ->toBe('Bearer error="invalid_token", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"')
         ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
 });
+
+it('reads the variable as written, so false or null cast to 0 by an old published config fails too', function (string $raw): void {
+    $_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $raw;
+    config(['api-keys.default_rate_limit_per_minute' => 0]);
+
+    try {
+        expect(bootApiKeysProvider(...))
+            ->toThrow(InvalidArgumentException::class, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number >= 0.');
+    } finally {
+        unset($_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'], $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE']);
+    }
+})->with(['false', 'null', '(null)', 'empty', '']);
+
+it('keeps a limit the product gave the authenticator before the package registered', function (): void {
+    $token = bindAuthenticatorSeams(new FakeApiKeyRepository);
+    config(['api-keys.default_rate_limit_per_minute' => 60]);
+
+    // A fresh application with the product's contextual value in place before the provider registers.
+    app()->when(ApiKeyAuthenticator::class)->needs('$defaultRateLimitPerMinute')->give(1);
+    app()->register(ApiKeysServiceProvider::class, force: true);
+
+    $authenticator = app(ApiKeyAuthenticator::class);
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+        ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
+});
+
+it('clears a configured resource metadata URL and a bound translator when set to null', function (): void {
+    config(['api-keys.resource_metadata_url' => 'https://api.example.com/.well-known/oauth-protected-resource']);
+    app()->scoped(ApiKeyRejectionException::TRANSLATOR_BINDING, fn () => static fn (string $key, array $replace): string => 'translated');
+
+    ApiKeyRejectionException::setResourceMetadataUrl(null);
+    ApiKeyRejectionException::setTranslator(null);
+    $response = ApiKeyRejectionException::invalidToken()->render();
+
+    expect($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
+        ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
+});

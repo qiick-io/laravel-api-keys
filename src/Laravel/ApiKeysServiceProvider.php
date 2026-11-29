@@ -6,6 +6,7 @@ namespace Qiick\ApiKeys\Laravel;
 
 use Illuminate\Cache\CacheManager;
 use Illuminate\Config\Repository as ConfigRepository;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Env;
@@ -230,8 +231,17 @@ final class ApiKeysServiceProvider extends ServiceProvider
             '$defaultRateLimitPerMinute' => fn (): int => $this->wholeNumberSetting('api-keys.default_rate_limit_per_minute', 0),
         ];
 
+        // A product that gave one of these before this provider registered keeps its value.
+        // Laravel offers no getter for contextual bindings; the property is the container's own.
+        $contextual = (new \ReflectionProperty(Container::class, 'contextual'))->getValue($this->app);
+        $givenByTheProduct = is_array($contextual) && is_array($contextual[ApiKeyAuthenticator::class] ?? null)
+            ? $contextual[ApiKeyAuthenticator::class]
+            : [];
+
         foreach ($settings as $parameter => $setting) {
-            $this->app->when(ApiKeyAuthenticator::class)->needs($parameter)->give($setting);
+            if (! array_key_exists($parameter, $givenByTheProduct)) {
+                $this->app->when(ApiKeyAuthenticator::class)->needs($parameter)->give($setting);
+            }
         }
     }
 
@@ -448,9 +458,10 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     /**
      * A config published before 0.4 casts these variables, `(int) 'sixty'`
-     * being 0: the value is valid by then, so the variable itself is read
-     * too. Skipped when the environment is not loaded (`config:cache`),
-     * where the cached value is all there is.
+     * and `(int) 'false'` being 0: the value is valid by then, so the
+     * variable itself is read too, as written (`env()` would already have
+     * turned `false` / `null` into PHP values). Skipped when the environment
+     * is not loaded (`config:cache`), where the cached value is all there is.
      *
      * @param  callable(string): bool  $isValid
      *
@@ -458,7 +469,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function assertRawVariable(string $envName, callable $isValid, string $message): void
     {
-        $raw = Env::get($envName);
+        $raw = Env::getRepository()->get($envName);
 
         if (is_string($raw) && ! $isValid($raw)) {
             throw new \InvalidArgumentException($message);

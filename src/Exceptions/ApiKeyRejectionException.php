@@ -46,7 +46,8 @@ final class ApiKeyRejectionException extends HttpException
      */
     public static function setTranslator(?callable $translator): void
     {
-        Container::getInstance()->instance(self::TRANSLATOR_BINDING, $translator);
+        // false, not null: a null instance would fall back to the binding instead of clearing it.
+        Container::getInstance()->instance(self::TRANSLATOR_BINDING, $translator ?? false);
     }
 
     /**
@@ -73,7 +74,7 @@ final class ApiKeyRejectionException extends HttpException
      */
     public static function setResourceMetadataUrl(?string $url): void
     {
-        Container::getInstance()->instance(self::RESOURCE_METADATA_URL_BINDING, self::checkedResourceMetadataUrl($url));
+        Container::getInstance()->instance(self::RESOURCE_METADATA_URL_BINDING, self::checkedResourceMetadataUrl($url) ?? false);
     }
 
     /**

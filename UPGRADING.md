@@ -85,6 +85,35 @@ For Excubia and the second adopter, run product CI on the tagged version and
 record at least one week of real use, or one product release cycle, before
 the stable package release.
 
+## Strict settings and the bound authenticator (unreleased)
+
+- `config/api-keys.php` no longer casts the numbers and switches it reads
+  from the environment. A value that is not digits (or not true / false for
+  `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE`) now stops the boot with the key and
+  variable in the message, where it used to become 0. Check
+  `API_KEYS_TOKEN_VERSION`, `API_KEYS_ROTATION_GRACE_HOURS`,
+  `API_KEYS_ROTATION_MAX_GRACE_HOURS`, `API_KEYS_USAGE_THROTTLE_SECONDS`,
+  `API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE`, `API_KEYS_EXPIRY_NOTICE_DAYS` and
+  `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` before deploying. A published config
+  that still casts them keeps working; remove the casts to get the check.
+  Code that reads them after boot still gets int / bool.
+- `app(ApiKeyAuthenticator::class)` now resolves with the configured usage
+  throttle, IP switch and default rate limit, the bound
+  `FailedAttemptLimiter` and, when bound, `UsageSideEffectContract`. A
+  product that builds the authenticator itself, or binds its own, is not
+  affected; one that relied on the hard-coded defaults while its config said
+  otherwise now gets the configured values.
+- `ApiKeyRejectionException::setTranslator()` and `setResourceMetadataUrl()`
+  write to the application container. Call them after the application exists
+  (the provider already does it for the URL at boot), not from a
+  long-lived static context.
+- `ExpiryNoticeClaimSql::createTableSqlite()`, `createTableMysql()` and
+  `createTablePgsql()` are gone: they were test fixtures. Use the
+  [reference schema](docs/reference-schema.md#api_keys).
+- A failed notice prints `notification_failed (<exception class>)` instead
+  of the exception message. Read the message in the application's own
+  exception log, if it reports the exception.
+
 ## Role suffixes and clearer names (unreleased)
 
 Every public type now ends with its role suffix, as the qiick standard asks,

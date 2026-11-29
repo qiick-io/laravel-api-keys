@@ -13,6 +13,48 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Security
+
+- Numbers and switches read from the environment are no longer cast in
+  `config/api-keys.php`: `token_version`, `rotation_grace_hours`,
+  `rotation_max_grace_hours`, `usage_throttle_seconds`,
+  `default_rate_limit_per_minute`, `expiry.notice_days` and
+  `usage_bypass_throttle_on_ip_change`. A typo such as `sixty` used to become
+  0 and switch a control off; it now fails at boot, naming the key and the
+  variable. Boot stores the checked values back as int / bool (#121).
+- The refusal settings (resource metadata URL, translator) live in the
+  application container instead of static properties, so they no longer leak
+  across Octane requests or queue workers (F4) (#121).
+- When the attempt store fails while counting the second or third rate window,
+  the windows already counted take the request back (#121).
+- `api-keys:notify-expiring` no longer prints a failed send's exception
+  message, which can carry recipient addresses: it prints
+  `notification_failed (<exception class>)` and the key's public id (#121).
+
+### Fixed
+
+- The package binds `ApiKeyAuthenticator` (a product binding wins), so
+  `usage_throttle_seconds`, `usage_bypass_throttle_on_ip_change` and
+  `default_rate_limit_per_minute` take effect; before, nothing read them (#121).
+- `api-keys:check` fails while legacy matchers are configured and the default
+  cache store cannot hold the legacy-format warning claims (null store, or no
+  locks), and warns on the array store (#121).
+- `FakeAttemptLimiter::decrement()` never goes below zero and leaves a missing
+  counter missing, as the contract says (#121).
+- The expiry mail names the key by its description, next to the prefix it
+  used to call "Name" (#121).
+- The `ApiKeyExpiryNoticeSentEvent` docblock no longer promises that the row
+  is marked: another run can take the claim in between (#121).
+
+### Changed
+
+- `illuminate/cache`, `illuminate/config`, `illuminate/container` and
+  `illuminate/database` are direct requirements; the package used them
+  through `illuminate/support` (#121).
+- `ExpiryNoticeClaimSql::createTable*()` moved to the test suite: products own
+  their schema (#121).
+- The tracked docs name "the maintainer" instead of a person (#121).
+
 ### Changed
 
 - **Breaking:** every public type carries its role suffix. The thirteen

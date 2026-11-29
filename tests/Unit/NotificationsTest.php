@@ -70,3 +70,10 @@ it('names the key by its description in the expiry mail, next to the prefix', fu
         'Expires at: 2027-01-01T00:00:00+00:00',
     ]);
 });
+
+it('leaves the name out of the expiry mail when the description is empty', function (): void {
+    $record = new InMemoryApiKeyRecord(keyPrefix: 'tst_live_ABCDEFGH', keyHash: 'hash', description: '');
+    $mail = (new ApiKeyExpiringNotification($record, new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+
+    expect($mail->introLines)->not->toContain('Name: ');
+});

@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
+use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
@@ -23,6 +24,7 @@ use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
 
 mutates(ApiKeysServiceProvider::class);
+mutates(CheckApiKeysCommand::class);
 
 it('merges the package defaults into the api-keys config', function (): void {
     expect(config('api-keys'))->toMatchArray([

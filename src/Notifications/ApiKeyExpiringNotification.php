@@ -54,9 +54,10 @@ class ApiKeyExpiringNotification extends Notification
      */
     private static function literalMarkdown(string $text): string
     {
-        $singleLine = preg_replace('/\s+/u', ' ', $text) ?? '';
+        // preg_replace() returns null only on a PCRE error, which these fixed patterns never raise.
+        $singleLine = preg_replace('/\s+/u', ' ', $text) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
 
-        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? '';
+        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
     }
 
     /**

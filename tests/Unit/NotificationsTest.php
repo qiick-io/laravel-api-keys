@@ -76,7 +76,11 @@ it('leaves the name out of the expiry mail when the description is empty', funct
     $record = new InMemoryApiKeyRecord(keyPrefix: 'tst_live_ABCDEFGH', keyHash: 'hash', description: '');
     $mail = (new ApiKeyExpiringNotification($record, new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
 
-    expect($mail->introLines)->not->toContain('Name: ');
+    expect($mail->introLines)->toBe([
+        'An API key is approaching its expiry.',
+        'Prefix: tst_live_ABCDEFGH',
+        'Expires at: 2027-01-01T00:00:00+00:00',
+    ]);
 });
 
 it('shows the description as literal text, so it cannot add a link or a heading to the mail', function (): void {

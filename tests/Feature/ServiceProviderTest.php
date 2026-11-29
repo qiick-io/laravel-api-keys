@@ -461,3 +461,34 @@ it('fails at boot on a resource metadata URL that is not absolute https', functi
     expect(fn () => app()->getProvider(ApiKeysServiceProvider::class)->boot())
         ->toThrow(InvalidArgumentException::class, 'The resource metadata URL must be an absolute https URL.');
 });
+
+it('fails api-keys:check when legacy warnings are on and the default store cannot hold their claims', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+    app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
+    app()->forgetInstance(TokenCodec::class);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The none cache store cannot hold the legacy-format warning claims')
+        ->assertFailed();
+});
+
+it('does not judge the warning store while no legacy matcher is configured', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('legacy-format warning')
+        ->assertSuccessful();
+});

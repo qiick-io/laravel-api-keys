@@ -102,6 +102,16 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
+     * What the output says about a send that failed: a stable code and the
+     * exception class. Never the message: a mail transport puts recipient
+     * addresses and server replies there, and this output lands in cron logs.
+     */
+    private function failureCode(\Throwable $exception): string
+    {
+        return 'notification_failed ('.$exception::class.')';
+    }
+
+    /**
      * The value at `$key` when it is an integer of at least `$minimum`;
      * otherwise prints the error and returns null.
      */
@@ -174,7 +184,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 Notification::send($recipients, $notification);
             } catch (\Throwable $exception) {
                 $repository->releaseExpiryNotice($record, $claimToken);
-                $this->error('Expiry notice failed for '.$record->publicId().': '.$exception->getMessage());
+                $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
             }
@@ -258,7 +268,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 Notification::send($recipients, new $notificationClass($record, $acceptUntil));
             } catch (\Throwable $exception) {
                 $legacyWarningGate->release($idempotencyKey, $leaseOwner);
-                $this->error('Legacy-format warning failed for '.$record->publicId().': '.$exception->getMessage());
+                $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
             }

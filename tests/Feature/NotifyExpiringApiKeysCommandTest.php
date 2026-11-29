@@ -147,7 +147,8 @@ it('notifies every eligible key, skipping the others without stopping the run', 
     config(['api-keys.expiry.notification' => FailingForKeyExpiryNotification::class]);
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
-        ->expectsOutputToContain('Expiry notice failed for '.FailingForKeyExpiryNotification::FAILING_PUBLIC_ID.': mail transport down')
+        ->expectsOutputToContain('Expiry notice failed for '.FailingForKeyExpiryNotification::FAILING_PUBLIC_ID.': notification_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('mail transport down')
         ->expectsOutputToContain('Expiry notices sent: 2')
         ->expectsOutputToContain('Legacy-format warnings sent: 0')
         ->assertSuccessful();
@@ -203,7 +204,8 @@ it('warns every active legacy key inside the window, skipping the others without
     config(['api-keys.legacy.warning_notification' => FailingForKeyLegacyWarningNotification::class]);
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
-        ->expectsOutputToContain('Legacy-format warning failed for '.FailingForKeyLegacyWarningNotification::FAILING_PUBLIC_ID.': mail transport down')
+        ->expectsOutputToContain('Legacy-format warning failed for '.FailingForKeyLegacyWarningNotification::FAILING_PUBLIC_ID.': notification_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('mail transport down')
         ->expectsOutputToContain('Legacy-format warnings sent: 2')
         ->assertSuccessful();
 

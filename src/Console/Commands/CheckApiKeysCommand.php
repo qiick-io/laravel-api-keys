@@ -8,9 +8,12 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Cache;
 use Qiick\ApiKeys\CacheAttemptLimiter;
+use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\TokenCodec;
 
@@ -40,6 +43,7 @@ final class CheckApiKeysCommand extends Command
             $provider->validateConfiguration();
 
             $this->line('Attempt limiter: '.$this->describeAttemptLimiter($this->laravel->make(AttemptLimiterContract::class)));
+            $this->checkLegacyWarningGate($this->laravel->make(LegacyFormatWarningGateContract::class));
             // Builds the environment resolver too: product prefix, token version and environment.
             $this->laravel->make(TokenCodec::class);
 
@@ -56,6 +60,37 @@ final class CheckApiKeysCommand extends Command
         $this->info('API keys configuration is ready.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The package's legacy-warning gate claims each warning with a cache lock
+     * and marks it sent on the default store. Checked only while legacy
+     * matchers are configured, the only time it sends: the null store would
+     * never record a warning as sent, a store without locks throws on the
+     * first claim, and the array store forgets between runs.
+     *
+     * @throws \RuntimeException when the default store cannot hold the claims
+     */
+    private function checkLegacyWarningGate(LegacyFormatWarningGateContract $gate): void
+    {
+        $legacyMatchers = config('api-keys.legacy_matchers');
+
+        if (! $gate instanceof CacheLegacyFormatWarningGate || ! is_array($legacyMatchers) || $legacyMatchers === []) {
+            return;
+        }
+
+        $storeName = config()->string('cache.default');
+        $store = Cache::store($storeName)->getStore();
+
+        if ($store instanceof NullStore || ! $store instanceof LockProvider) {
+            throw new \RuntimeException("The {$storeName} cache store cannot hold the legacy-format warning claims (it needs locks and must keep what it stores). Use redis, memcached, dynamodb or database, or bind your own LegacyFormatWarningGateContract.");
+        }
+
+        if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
+            $this->warn('The array cache store forgets the sent legacy-format warnings between runs: each run of api-keys:notify-expiring sends them again.');
+        }
+
+        $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
     }
 
     /**

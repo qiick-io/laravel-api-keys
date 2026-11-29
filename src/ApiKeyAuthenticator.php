@@ -489,7 +489,15 @@ final class ApiKeyAuthenticator
             }
 
             // Count first, then compare: one atomic step, so concurrent requests cannot all see room.
-            $hits = $this->onAttemptStore(fn (): int => $this->attemptLimiter->hit($decision->bucketKey, $decision->decaySeconds));
+            try {
+                $hits = $this->onAttemptStore(fn (): int => $this->attemptLimiter->hit($decision->bucketKey, $decision->decaySeconds));
+            } catch (ApiKeyRejectionException $storeFailure) {
+                // The request is refused as 503, so the windows already counted take it back.
+                $this->refundQuietly($countedBucketKeys);
+
+                throw $storeFailure;
+            }
+
             $countedBucketKeys[] = $decision->bucketKey;
 
             if ($hits > $decision->maxAttempts) {
@@ -506,6 +514,23 @@ final class ApiKeyAuthenticator
                     remaining: 0,
                     resetAfterSeconds: $retryAfter,
                 );
+            }
+        }
+    }
+
+    /**
+     * Takes one attempt back from each bucket. A store that fails here is
+     * reported, never thrown: the caller is already refusing the request.
+     *
+     * @param  list<string>  $bucketKeys
+     */
+    private function refundQuietly(array $bucketKeys): void
+    {
+        foreach ($bucketKeys as $bucketKey) {
+            try {
+                $this->attemptLimiter->decrement($bucketKey);
+            } catch (\Throwable $exception) {
+                $this->reportException($exception);
             }
         }
     }

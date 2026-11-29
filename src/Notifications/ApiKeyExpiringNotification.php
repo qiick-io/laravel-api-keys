@@ -31,10 +31,18 @@ class ApiKeyExpiringNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject('API key expiring soon')
-            ->line('An API key is approaching its expiry.')
-            ->line('Name: '.$this->record->keyPrefix())
+            ->line('An API key is approaching its expiry.');
+        $description = $this->record->description();
+
+        // The prefix tells keys apart, but people recognise the description they gave the key.
+        if ($description !== null && $description !== '') {
+            $mail->line('Name: '.$description);
+        }
+
+        return $mail
+            ->line('Prefix: '.$this->record->keyPrefix())
             ->line('Expires at: '.$this->expiresAt->format(\DateTimeInterface::ATOM));
     }
 

@@ -29,7 +29,7 @@ it('sends the expiry notice by mail and to the database, naming the key and the 
         ->and($mail->subject)->toBe('API key expiring soon')
         ->and($mail->introLines)->toBe([
             'An API key is approaching its expiry.',
-            'Name: tst_live_ABCDEFGH',
+            'Prefix: tst_live_ABCDEFGH',
             'Expires at: 2027-01-01T00:00:00+00:00',
         ])
         ->and($notification->toArray(new stdClass))->toBe([
@@ -57,4 +57,16 @@ it('sends the legacy-format warning by mail and to the database, with the cut-of
             'accept_until' => '2027-01-01T00:00:00+00:00',
             'token_version' => 0,
         ]);
+});
+
+it('names the key by its description in the expiry mail, next to the prefix', function (): void {
+    $record = new InMemoryApiKeyRecord(keyPrefix: 'tst_live_ABCDEFGH', keyHash: 'hash', description: 'CI deploy key');
+    $mail = (new ApiKeyExpiringNotification($record, new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+
+    expect($mail->introLines)->toBe([
+        'An API key is approaching its expiry.',
+        'Name: CI deploy key',
+        'Prefix: tst_live_ABCDEFGH',
+        'Expires at: 2027-01-01T00:00:00+00:00',
+    ]);
 });

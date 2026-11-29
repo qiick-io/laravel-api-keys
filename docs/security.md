@@ -1,7 +1,7 @@
 # Attempt limits: Laravel's RateLimiter on the product's cache store
 
 Decision of 2026-11-25 (#58, #59), by the maintainer: the per-key rate limits
-and the failed-attempt failed-attempt limiter count with Laravel's own
+and the failed-attempt limiter count with Laravel's own
 `Illuminate\Cache\RateLimiter`, on whichever cache store the product picks
 (`api-keys.cache_store`, default store when null). The package adds no store
 code of its own: no Lua scripts, no Memcached calls, no attempt table. This

@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 
 /**
- * @api Durable claim store via Laravel's cache (N2 idempotency).
+ * @api Durable claim store via Laravel's cache, so each legacy-format warning is sent once per key and cut-off.
  *
  * The lease is a cache lock: `Cache::lock()` acquires atomically on every
  * lock-capable store and releases only for its owner token, so a late worker

@@ -617,3 +617,15 @@ it('judges the warning store whenever the command would send warnings, matchers 
     $command = $this->artisan('api-keys:check');
     $isJudged ? $command->assertFailed() : $command->assertSuccessful();
 })->with(['window open' => [90, true], 'window empty' => [0, false]]);
+
+it('warns about the array store only for the array store', function (): void {
+    legacyWarningsOnStore('file');
+    config(['api-keys.cache_store' => 'file']);
+    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->detectEnvironment(fn () => 'production');
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('The array cache store')
+        ->expectsOutputToContain('Legacy-format warning gate: claims on the file cache store.')
+        ->assertSuccessful();
+});

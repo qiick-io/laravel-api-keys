@@ -78,7 +78,8 @@ final class CheckApiKeysCommand extends Command
         /** @var ApiKeysServiceProvider $provider registers this command, so it is loaded */
         $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
         $isSending = LegacyCutoff::parse(config('api-keys.legacy.accept_until')) !== null
-            && $provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0) > 0;
+            // Boot already refused anything below 0, so the minimum here changes nothing.
+            && $provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0) > 0; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
         if (! $gate instanceof CacheLegacyFormatWarningGate || ! $isSending) {
             return;

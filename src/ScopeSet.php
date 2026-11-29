@@ -49,6 +49,7 @@ final readonly class ScopeSet
             }
 
             $scope = Scope::tryFromString($element);
+
             if ($scope === null) {
                 return new self([]);
             }
@@ -111,6 +112,7 @@ final readonly class ScopeSet
             }
 
             $impliedRead = $scope->resource.':read';
+
             if (! in_array($impliedRead, $offered, true)) {
                 $offered[] = $impliedRead;
             }
@@ -140,8 +142,10 @@ final readonly class ScopeSet
 
             if ($scope->action === 'write') {
                 $impliedRead = $scope->resource.':read';
+
                 if (in_array($impliedRead, $allowedValues, true)) {
                     $read = Scope::tryFromString($impliedRead);
+
                     if ($read !== null) {
                         $this->appendUnique($kept, $seen, $read);
                     }
@@ -164,6 +168,7 @@ final readonly class ScopeSet
     private function appendUnique(array &$kept, array &$seen, Scope $scope): void
     {
         $value = $scope->value();
+
         if (in_array($value, $seen, true)) {
             return;
         }

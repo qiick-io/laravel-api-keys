@@ -104,6 +104,7 @@ return new class implements ErasureFixture
         ]);
 
         $limiter = app(AttemptLimiterContract::class);
+
         foreach ($this->attemptKeys($person) as $key) {
             $limiter->hit($key, 3600);
         }
@@ -127,6 +128,7 @@ return new class implements ErasureFixture
     public function cacheKeys(ErasurePerson $person): array
     {
         $keys = ['array' => [$this->warningKey($person)]];
+
         foreach ($this->attemptKeys($person) as $key) {
             $keys[config('api-keys.cache_store')][] = $key;
             $keys[config('api-keys.cache_store')][] = $key.':timer';

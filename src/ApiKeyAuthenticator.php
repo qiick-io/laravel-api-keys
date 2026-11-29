@@ -106,18 +106,21 @@ final class ApiKeyAuthenticator
         $now = $this->clock->now();
         // Pass $now so legacy matchers respect accept_until (A13).
         $keyPrefix = $this->codec->prefixOf($presentedToken, $now);
+
         if ($keyPrefix === null) {
             throw ApiKeyRejectionException::invalidToken();
         }
 
         // Repository failures are infrastructure errors, not failed guesses: authenticate() releases the brake slot.
         $candidates = [];
+
         foreach ($this->repository->findCandidatesByPrefix($keyPrefix) as $candidate) {
             $candidates[] = $candidate;
         }
 
         if ($candidates === []) {
             $this->codec->performDummyMatch($presentedToken);
+
             throw ApiKeyRejectionException::invalidToken();
         }
 
@@ -137,6 +140,7 @@ final class ApiKeyAuthenticator
             if ($kind !== TokenMatchEnum::None) {
                 $matched = $candidate;
                 $matchKind = $kind;
+
                 break;
             }
         }
@@ -166,6 +170,7 @@ final class ApiKeyAuthenticator
         // Unknown hash_algorithm is refused inside TokenCodec::match (single place).
 
         $actor = $this->authorizer->authorizeActor($matched, $context);
+
         if (! $actor->allowed) {
             throw ApiKeyRejectionException::invalidToken(
                 $actor->denialMessage ?? 'The API key is not valid.',
@@ -188,6 +193,7 @@ final class ApiKeyAuthenticator
         $restrictions = KeyRestrictions::parse(
             $this->decodedStoredJson($matched, 'restrictions', $matched->rawRestrictions(), ApiKeyRejectionException::requestNotAllowed(...), isList: false),
         );
+
         if ($restrictions->isDenied) {
             throw ApiKeyRejectionException::requestNotAllowed();
         }
@@ -200,11 +206,13 @@ final class ApiKeyAuthenticator
             $this->decodedStoredJson($matched, 'scopes', $matched->rawScopes(), fn (): ApiKeyRejectionException => ApiKeyRejectionException::noUsableScopes($requiredScope?->value()), isList: true),
             $this->vocabulary,
         );
+
         if ($expanded->isEmpty()) {
             throw ApiKeyRejectionException::noUsableScopes($requiredScope?->value());
         }
 
         $granted = $this->narrowToOwnerCeiling($matched, $expanded, $context);
+
         if ($granted->isEmpty()) {
             throw ApiKeyRejectionException::noUsableScopes($requiredScope?->value());
         }
@@ -219,6 +227,7 @@ final class ApiKeyAuthenticator
             $requiredScope,
             $context,
         );
+
         if (! $scopeDecision->allowed) {
             if ($requiredScope !== null) {
                 throw ApiKeyRejectionException::insufficientScope($requiredScope->value());
@@ -233,6 +242,7 @@ final class ApiKeyAuthenticator
                 $restrictions->resources,
                 $context,
             );
+
             if (! $resourceDecision->allowed) {
                 throw ApiKeyRejectionException::requestNotAllowed();
             }
@@ -241,6 +251,7 @@ final class ApiKeyAuthenticator
         $this->enforceRateLimits($matched, $context);
 
         $wasFirstUse = $matched->lastUsedAt() === null;
+
         if ($this->usageRecorder->shouldRecord(
             $now,
             $matched->lastUsedAt(),
@@ -456,6 +467,7 @@ final class ApiKeyAuthenticator
         )];
 
         $day = $record->rateLimitPerDay();
+
         if ($day !== null) {
             $decisions[] = new RateLimitDecision(
                 bucketKey: $bucket.RateLimitDecision::DAY_BUCKET_SUFFIX,
@@ -465,6 +477,7 @@ final class ApiKeyAuthenticator
         }
 
         $month = $record->rateLimitPerMonth();
+
         if ($month !== null) {
             $decisions[] = new RateLimitDecision(
                 bucketKey: $bucket.RateLimitDecision::MONTH_BUCKET_SUFFIX,

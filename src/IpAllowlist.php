@@ -33,8 +33,10 @@ final class IpAllowlist
         }
 
         $entries = [];
+
         foreach ($allowlist as $entry) {
             $expanded = $this->expandedEntry($entry);
+
             if ($expanded === null) {
                 return false;
             }
@@ -47,6 +49,7 @@ final class IpAllowlist
         }
 
         $client = $this->expandMapped($ip);
+
         if ($client === null) {
             return false;
         }
@@ -123,6 +126,7 @@ final class IpAllowlist
         }
 
         $parts = explode('/', $entry);
+
         // Digits without a leading zero: "/00" or "/024" would read as /0 or /24, and a typo
         // must never turn into the match-all /0.
         if (count($parts) !== 2 || preg_match('/^(0|[1-9][0-9]*)$/D', $parts[1]) !== 1) {
@@ -133,6 +137,7 @@ final class IpAllowlist
         $prefixLength = (int) $parts[1];
         $wasMapped = $this->isIpv4Mapped($address);
         $expanded = $this->expandMapped($address);
+
         if ($expanded === null) {
             return null;
         }
@@ -146,6 +151,7 @@ final class IpAllowlist
         }
 
         $maxPrefix = str_contains($expanded, ':') ? 128 : 32;
+
         if ($prefixLength > $maxPrefix) {
             return null;
         }

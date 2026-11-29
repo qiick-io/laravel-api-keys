@@ -55,6 +55,7 @@ final class NotifyExpiringApiKeysCommand extends Command
             FILTER_VALIDATE_INT,
             ['options' => ['min_range' => 0]],
         );
+
         if (! is_int($noticeDays)) {
             $this->error('api-keys.expiry.notice_days must be an integer >= 0.');
 
@@ -67,6 +68,7 @@ final class NotifyExpiringApiKeysCommand extends Command
             FILTER_VALIDATE_INT,
             ['options' => ['min_range' => 1]],
         );
+
         if (! is_int($leaseSeconds)) {
             $this->error('api-keys.expiry.claim_lease_seconds must be an integer >= 1.');
 
@@ -90,11 +92,13 @@ final class NotifyExpiringApiKeysCommand extends Command
 
         foreach ($repository->expiringUnnotified($until) as $record) {
             $expiresAt = $record->expiresAt();
+
             if ($expiresAt === null) {
                 continue;
             }
 
             $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);
+
             if ($recipients === []) {
                 continue;
             }
@@ -169,6 +173,7 @@ final class NotifyExpiringApiKeysCommand extends Command
     ): int {
         // Boot already refused an invalid value, so parse() cannot throw here.
         $acceptUntil = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
+
         if ($acceptUntil === null) {
             return 0;
         }
@@ -178,11 +183,13 @@ final class NotifyExpiringApiKeysCommand extends Command
 
         // 0 (validated >= 0 at boot) leaves an empty window, which warns nobody.
         $windowStart = $acceptUntil->modify('-'.$provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0).' days');
+
         if ($now < $windowStart || $now >= $acceptUntil) {
             return 0;
         }
 
         $notificationClass = config('api-keys.legacy.warning_notification');
+
         if (! is_string($notificationClass) || ! class_exists($notificationClass)) {
             $this->error('api-keys.legacy.warning_notification must be a notification class.');
 
@@ -196,11 +203,13 @@ final class NotifyExpiringApiKeysCommand extends Command
 
             // Resolve before claiming: a key with no recipient yet must stay claimable.
             $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);
+
             if ($recipients === []) {
                 continue;
             }
 
             $leaseOwner = $legacyWarningGate->claim($idempotencyKey, $leaseSeconds);
+
             if ($leaseOwner === null) {
                 continue;
             }
@@ -233,6 +242,7 @@ final class NotifyExpiringApiKeysCommand extends Command
     {
         // The merged package config always holds the key; a scalar falls back to the documented default.
         $configured = config('api-keys.expiry.recipients');
+
         if (! is_array($configured)) {
             return [ExpiryRecipientEnum::Owner, ExpiryRecipientEnum::Issuer];
         }
@@ -245,6 +255,7 @@ final class NotifyExpiringApiKeysCommand extends Command
             }
 
             $role = ExpiryRecipientEnum::tryFrom($value);
+
             if ($role !== null) {
                 $roles[] = $role;
             }

@@ -61,11 +61,13 @@ final class RotationService
         }
 
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
+
         if ($this->lifetimePolicy !== null) {
             LifetimeAssertion::assertAllows($this->lifetimePolicy, $expiresAt, $now);
         }
 
         $keyPrefix = $record->keyPrefix();
+
         if (! $codec->isValidKeyPrefix($keyPrefix, $now)) {
             throw new \InvalidArgumentException(
                 'API key prefix is not recognised by the codec (canonical or legacy).',

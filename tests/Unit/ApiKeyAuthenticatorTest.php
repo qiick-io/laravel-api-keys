@@ -114,12 +114,15 @@ function authenticator(array $overrides = []): array
         'failedAttemptLimiter' => $overrides['failedLimiter'] ?? null,
         'exceptionReporter' => $overrides['exceptionReporter'] ?? null,
     ];
+
     if (array_key_exists('throttle', $overrides)) {
         $params['usageThrottleSeconds'] = $overrides['throttle'];
     }
+
     if (array_key_exists('bypassIp', $overrides)) {
         $params['bypassThrottleOnIpChange'] = $overrides['bypassIp'];
     }
+
     if (array_key_exists('defaultRate', $overrides)) {
         $params['defaultRateLimitPerMinute'] = $overrides['defaultRate'];
     }
@@ -1014,6 +1017,7 @@ it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function ()
         $fixture['auth']->authenticate('bad-1', keyContext('203.0.113.10'));
     } catch (ApiKeyRejectionException) {
     }
+
     try {
         $fixture['auth']->authenticate('bad-2', keyContext('203.0.113.10'));
     } catch (ApiKeyRejectionException) {
@@ -1046,6 +1050,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate('not-a-token', keyContext());
         } catch (ApiKeyRejectionException) {
@@ -1058,6 +1063,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['prefix'].str_repeat('x', 32), keyContext());
         } catch (ApiKeyRejectionException) {
@@ -1080,6 +1086,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($base['token'], keyContext());
         } catch (ApiKeyRejectionException) {
@@ -1102,6 +1109,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($base['token'], keyContext());
         } catch (ApiKeyRejectionException) {
@@ -1115,6 +1123,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['token'], keyContext());
         } catch (ApiKeyRejectionException) {
@@ -1128,6 +1137,7 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['token'], keyContext());
         } catch (ApiKeyRejectionException) {

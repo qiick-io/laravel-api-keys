@@ -87,6 +87,7 @@ final class TokenCodec
     public function reissueForPrefix(string $keyPrefix, ?int $tokenVersion = null): GeneratedToken
     {
         $version = $tokenVersion ?? $this->defaultTokenVersion;
+
         if ($version !== 1 && $version !== 2) {
             throw new \InvalidArgumentException('API key token version must be 1 or 2.');
         }
@@ -147,6 +148,7 @@ final class TokenCodec
         \DateTimeImmutable $now,
     ): ?string {
         $canonical = $this->matchCanonicalShape($presentedToken);
+
         if ($canonical !== null) {
             return $canonical['prefix'];
         }
@@ -157,6 +159,7 @@ final class TokenCodec
             }
 
             $prefix = $matcher->prefixOf($presentedToken);
+
             if ($prefix !== null && $this->isUsableMatcherPrefix($presentedToken, $prefix, $matcher)) {
                 return $prefix;
             }
@@ -185,6 +188,7 @@ final class TokenCodec
             }
 
             $prefix = $matcher->prefixOf($presentedToken);
+
             if ($prefix !== null && $this->isUsableMatcherPrefix($presentedToken, $prefix, $matcher)) {
                 return $matcher;
             }
@@ -239,6 +243,7 @@ final class TokenCodec
     public function parse(#[\SensitiveParameter] string $presentedToken): ?ParsedToken
     {
         $matches = $this->matchCanonicalShape($presentedToken);
+
         if ($matches === null) {
             return null;
         }
@@ -339,8 +344,10 @@ final class TokenCodec
         $checksumLength = self::CHECKSUM_LENGTH;
 
         $version2 = '/^(?<prefix>'.$product.'_(?:live|test)_[A-Za-z0-9]{'.$idLength.'})(?<secret>[A-Za-z0-9]{'.$secretLength.'})(?<checksum>[A-Za-z0-9]{'.$checksumLength.'})$/D';
+
         if (preg_match($version2, $presentedToken, $version2Matches) === 1) {
             $body = $version2Matches['prefix'].$version2Matches['secret'];
+
             if (! hash_equals($this->checksumFor($body), $version2Matches['checksum'])) {
                 return null;
             }
@@ -352,6 +359,7 @@ final class TokenCodec
         }
 
         $version1 = '/^(?<prefix>'.$product.'_(?:live|test)_[A-Za-z0-9]{'.$idLength.'})(?<secret>[A-Za-z0-9]{'.$secretLength.'})$/D';
+
         if (preg_match($version1, $presentedToken, $version1Matches) === 1) {
             return [
                 'prefix' => $version1Matches['prefix'],
@@ -400,11 +408,13 @@ final class TokenCodec
 
             for ($index = 0, $count = strlen($bytes); $index < $count; $index++) {
                 $value = ord($bytes[$index]);
+
                 if ($value >= $unbiasedLimit) {
                     continue;
                 }
 
                 $output .= self::ALPHABET[$value % $alphabetLength];
+
                 if (strlen($output) === $length) {
                     break;
                 }

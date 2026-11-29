@@ -96,6 +96,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
             if (is_string($configured) && $configured !== '') {
                 $environment = TokenEnvironmentEnum::tryFrom($configured);
+
                 if ($environment === null) {
                     throw new \InvalidArgumentException(
                         'api-keys.environment must be "live" or "test" when set.'
@@ -110,6 +111,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
         $this->app->singleton(TokenCodec::class, function (Application $app): TokenCodec {
             $productPrefix = $this->config($app)->get('api-keys.product_prefix');
+
             if (! is_string($productPrefix) || $productPrefix === '') {
                 throw new \InvalidArgumentException(
                     'api-keys.product_prefix must be set to a three-letter product code before issuing tokens.'
@@ -117,12 +119,14 @@ final class ApiKeysServiceProvider extends ServiceProvider
             }
 
             $legacyMatchers = $this->config($app)->get('api-keys.legacy_matchers', []);
+
             if (! is_array($legacyMatchers)) {
                 $legacyMatchers = [];
             }
 
             $legacyAcceptUntil = $this->validatedLegacyAcceptUntil();
             $tokenVersion = $this->config($app)->get('api-keys.token_version', TokenCodec::DEFAULT_TOKEN_VERSION);
+
             if (! is_int($tokenVersion) || ($tokenVersion !== 1 && $tokenVersion !== 2)) {
                 throw new \InvalidArgumentException(
                     'api-keys.token_version must be 1 or 2.'
@@ -276,6 +280,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     private function validatedLegacyAcceptUntil(): ?\DateTimeImmutable
     {
         $legacyMatchers = $this->config($this->app)->get('api-keys.legacy_matchers', []);
+
         if (! is_array($legacyMatchers)) {
             $legacyMatchers = [];
         }
@@ -356,6 +361,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         foreach ($legacyMatchers as $matcher) {
             if (is_string($matcher)) {
                 $instance = $app->make($matcher);
+
                 if (! $instance instanceof LegacyTokenMatcher) {
                     throw new \InvalidArgumentException(
                         'api-keys.legacy_matchers entries must resolve to LegacyTokenMatcher instances.'

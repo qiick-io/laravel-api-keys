@@ -72,11 +72,13 @@ final readonly class KeyRestrictions
         }
 
         $request = self::parseRequest($document['request'] ?? null);
+
         if ($request === null) {
             return self::denied();
         }
 
         $resources = self::parseResources($document['resources'] ?? null);
+
         if ($resources === null) {
             return self::denied();
         }
@@ -216,6 +218,7 @@ final readonly class KeyRestrictions
             }
 
             $values = self::stringList($entry['values']);
+
             if ($values === null) {
                 return null;
             }

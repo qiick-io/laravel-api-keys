@@ -140,6 +140,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
             }
 
             $expiresAt = $record->expiresAt();
+
             if ($expiresAt === null || $expiresAt > $until) {
                 continue;
             }
@@ -218,6 +219,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         }
 
         $claimedAt = $current->expiryNoticeClaimedAt();
+
         if ($claimedAt !== null && $claimedAt >= $now->modify('-'.$leaseSeconds.' seconds')) {
             return false;
         }

@@ -51,7 +51,7 @@ Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
 | --- | --- |
 | Proxies | `KeyContext::ip` / `ClientIp::from` MUST use `Request::ip()` only after `TrustProxies` is configured correctly. Never pass raw `X-Forwarded-For` / `X-Real-IP` from untrusted clients. |
 | Enumeration | Format-miss and hash-miss return the **same** `401 invalid_token` body/headers. A dummy `hash_equals` runs when no candidates match. Pre-auth `FailedAttemptLimiter` is default-on in recipes. The public `key_prefix` is non-secret by design. |
-| Failed-attempt brake | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlist`). Null/empty/unparseable client IPs **skip** the brake (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The brake counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContext::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
+| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlist`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContext::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
 | Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditProperties::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
@@ -141,7 +141,7 @@ Two operational risks (accepted as documented nits after #18):
    `api-keys.expiry.claim_lease_seconds` (default **900**), another worker can
    win the CAS and send a second notice. Raise the lease, or keep sends short.
 
-The legacy-format T−90 warning follows the same protocol with the same lease,
+The legacy-format warning (`warn_days_before` ahead of the cut-off) follows the same protocol with the same lease,
 through `LegacyFormatWarningGateContract` (cache-backed by default): recipients are
 resolved first, so a key with no recipient yet stays claimable; a failed send
 releases the lease (only its owner can: the lease is a cache lock with an
@@ -260,7 +260,7 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
    and throws `InvalidArgumentException` on a pattern the evaluator would not
    understand, so a hand-built instance cannot fail open →
 9. Scopes: expand → owner ceiling via `scopesCreatorMayGrant` on the **record**
-   (C1: the product decides ownerless/creator-less keys; write may demote to
+   (the product decides ownerless/creator-less keys; write may demote to
    read) → collapse highest-per-resource → required scope / `authorizeScopes` →
 10. Resource restrictions (`authorizeResources` when `restrictions.resources`
     is non-empty; denial → `403 request_not_allowed`) →
@@ -269,7 +269,7 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
 12. Usage record (`UsageRecorder` throttle; `last_used_user_agent`; write
     failures are reported, not thrown).
 
-### Wiring the failed-attempt brake (recipe default ON)
+### Wiring the failed-attempt limiter (recipe default ON)
 
 The package binds `FailedAttemptLimiter` on the bound `AttemptLimiterContract`, sized by
 `api-keys.failed_attempts_per_minute` (`API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`,
@@ -297,7 +297,7 @@ and rate-limit responses do not. Pass an empty string to the authenticator when
 the extractor returns `null`. This case uses `ApiKeyRejectionException::missingToken()`
 and challenges with `Bearer realm="api-keys"` without an `error` parameter
 (RFC 6750 §3.1). The JSON still carries `invalid_token` and the failed-attempt
-brake still counts the refusal. Every `insufficient_scope` names the scope the
+limiter still counts the refusal. Every `insufficient_scope` names the scope the
 request required (`scope="items:write"`, and `scope` in the JSON) when there is
 one. With `api-keys.resource_metadata_url` set to your RFC 9728
 protected-resource metadata (absolute https), Bearer challenges also carry

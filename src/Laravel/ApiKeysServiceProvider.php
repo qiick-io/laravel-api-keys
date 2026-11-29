@@ -72,17 +72,35 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../../config/api-keys.php', 'api-keys');
         $this->fillMissingNestedDefaults();
 
+        $this->registerDefaultSeams();
+        $this->registerAttemptLimiters();
+        $this->registerEnvironmentResolver();
+        $this->registerTokenCodec();
+        $this->registerRotation();
+    }
+
+    /**
+     * The clock, the random source and the legacy-warning gate products may replace in tests.
+     */
+    private function registerDefaultSeams(): void
+    {
         $this->app->singleton(ClockContract::class, SystemClock::class);
         $this->app->singleton(RandomSourceContract::class, RandomBytesSource::class);
         $this->app->singleton(LegacyFormatWarningGateContract::class, CacheLegacyFormatWarningGate::class);
+    }
 
+    /**
+     * The per-key rate-limit counter and the failed-attempt limiter on top of it.
+     */
+    private function registerAttemptLimiters(): void
+    {
         // Laravel's RateLimiter on api-keys.cache_store (null: the default store); a product binding wins.
         $this->app->singletonIf(
             AttemptLimiterContract::class,
             fn (Application $app): AttemptLimiterContract => new CacheAttemptLimiter($this->attemptCacheStore()),
         );
 
-        // The brake products pass to ApiKeyAuthenticator, sized by api-keys.failed_attempts_per_minute.
+        // The failed-attempt limiter products pass to ApiKeyAuthenticator, sized by api-keys.failed_attempts_per_minute.
         $this->app->singletonIf(
             FailedAttemptLimiter::class,
             fn (Application $app): FailedAttemptLimiter => new FailedAttemptLimiter(
@@ -90,7 +108,13 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 $this->wholeNumberSetting('api-keys.failed_attempts_per_minute', 0),
             ),
         );
+    }
 
+    /**
+     * Live or test tokens: `api-keys.environment` when set, else the app environment.
+     */
+    private function registerEnvironmentResolver(): void
+    {
         $this->app->singleton(EnvironmentResolverContract::class, function (Application $app): EnvironmentResolverContract {
             $configured = $this->config($app)->get('api-keys.environment');
 
@@ -108,7 +132,13 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
             return new AppEnvironmentResolver($app->environment('production'));
         });
+    }
 
+    /**
+     * The codec, validated at resolve time: product prefix, token version and legacy matchers.
+     */
+    private function registerTokenCodec(): void
+    {
         $this->app->singleton(TokenCodec::class, function (Application $app): TokenCodec {
             $productPrefix = $this->config($app)->get('api-keys.product_prefix');
 
@@ -127,7 +157,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
             $legacyAcceptUntil = $this->validatedLegacyAcceptUntil();
             $tokenVersion = $this->config($app)->get('api-keys.token_version', TokenCodec::DEFAULT_TOKEN_VERSION);
 
-            if (! is_int($tokenVersion) || ($tokenVersion !== 1 && $tokenVersion !== 2)) {
+            if (! in_array($tokenVersion, TokenCodec::ISSUABLE_TOKEN_VERSIONS, true)) {
                 throw new \InvalidArgumentException(
                     'api-keys.token_version must be 1 or 2.'
                 );
@@ -142,7 +172,13 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 defaultTokenVersion: $tokenVersion,
             );
         });
+    }
 
+    /**
+     * Rotation with its grace ceiling, and the lifetime policy it enforces.
+     */
+    private function registerRotation(): void
+    {
         $this->app->singleton(RotationService::class, function (Application $app): RotationService {
             $max = $this->config($app)->get(
                 'api-keys.rotation_max_grace_hours',

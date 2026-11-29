@@ -8,7 +8,7 @@ use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
  * qiick/laravel-api-keys configuration.
  *
  * Products own models, migrations, scope enums and HTTP middleware. This file
- * only tunes the contract-only mechanics (codec, grace, usage, rate brakes,
+ * only tunes the contract-only mechanics (codec, grace, usage, rate limits,
  * expiry notices).
  */
 return [
@@ -51,9 +51,9 @@ return [
     'default_rate_limit_per_minute' => (int) env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
 
     /*
-     * Pre-auth per-IP brake for unknown/invalid tokens. 0 disables.
+     * Pre-auth per-IP limit for unknown/invalid tokens. 0 disables.
      * Recipes should leave this on (20/min). Not cast: anything but digits
-     * fails at boot, so a typo cannot silently switch the brake off.
+     * fails at boot, so a typo cannot silently switch the limit off.
      */
     'failed_attempts_per_minute' => env('API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 20),
 
@@ -66,7 +66,7 @@ return [
     'resource_metadata_url' => env('API_KEYS_RESOURCE_METADATA_URL'),
 
     /*
-     * Cache store for the per-key limits and the failed-attempt brake, counted
+     * Cache store for the per-key limits and the failed-attempt limiter, counted
      * with Laravel's RateLimiter. Null uses the default store. For production
      * pick a store that increments atomically: redis, memcached, dynamodb, or
      * database on MySQL/PostgreSQL. The file store is not atomic across
@@ -136,7 +136,7 @@ return [
         'warn_days_before' => env('API_KEYS_LEGACY_WARN_DAYS_BEFORE', 90),
 
         /*
-         * Notification class for the T−90 legacy-format warning (N2).
+         * Notification class for the legacy-format warning sent ahead of the cut-off.
          *
          * @var class-string
          */

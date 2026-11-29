@@ -13,6 +13,23 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** every public type carries its role suffix. The thirteen
+  contracts end with `Contract`, the six enums move to `Enums\*Enum`
+  (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`
+  becomes `ApiKeyRejectionException` and `LegacyTokenUsedEvent` becomes
+  `ApiKeyLegacyTokenUsedEvent`, like its siblings. `Audit` becomes
+  `ApiKeyAuditProperties`, so it no longer reads as the laravel-audit entry
+  class, and `CheckApiKeysConfigurationCommand` becomes `CheckApiKeysCommand`.
+  Payloads, enum values and Artisan signatures are unchanged; UPGRADING.md
+  maps every name (#118).
+- `ApiKeyAuthenticator`, the service provider and `api-keys:notify-expiring`
+  are split into one method per step, the token versions, rate windows and IP
+  prefix sizes are named constants, and comments give the reason instead of a
+  design-document id. No behaviour changes (#118).
+- Pint now requires a blank line before control-flow statements (#118).
+
 ## [0.3.0-beta.4] - 2026-11-27
 
 Fourth beta: fleet names for events and rate-limit errors, a credential-free

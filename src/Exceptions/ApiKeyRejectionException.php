@@ -80,7 +80,7 @@ final class ApiKeyRejectionException extends HttpException
     /** RFC 6750 §3.1 omits the challenge error when credentials are absent. */
     public static function missingToken(): self
     {
-        // Keep the JSON code stable and count the refusal in the failed-attempt brake.
+        // Keep the JSON code stable and count the refusal in the failed-attempt limiter.
         return self::tokenRejection(null);
     }
 
@@ -180,7 +180,7 @@ final class ApiKeyRejectionException extends HttpException
     /**
      * 429 with Retry-After and optional X-RateLimit-* headers.
      *
-     * `$resetAfterSeconds` populates `X-RateLimit-Reset` when provided (L8).
+     * `$resetAfterSeconds` populates `X-RateLimit-Reset` when provided.
      */
     public static function rateLimited(
         int $retryAfterSeconds,

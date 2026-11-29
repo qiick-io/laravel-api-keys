@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Testing;
 
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\RateLimitDecision;
 
 /**
- * @api In-memory attempt brake for authenticator tests.
+ * @api In-memory attempt limiter for authenticator tests.
  */
 final class FakeAttemptLimiter implements AttemptLimiterContract
 {
@@ -27,7 +28,7 @@ final class FakeAttemptLimiter implements AttemptLimiterContract
         self::ensureTestingEnvironment();
     }
 
-    public function hit(string $key, int $decaySeconds = 60): int
+    public function hit(string $key, int $decaySeconds = RateLimitDecision::MINUTE_WINDOW_SECONDS): int
     {
         $this->hits[$key] = ($this->hits[$key] ?? 0) + 1;
         $this->availableIn[$key] = $decaySeconds;
@@ -36,7 +37,7 @@ final class FakeAttemptLimiter implements AttemptLimiterContract
         return $this->hits[$key];
     }
 
-    public function decrement(string $key, int $decaySeconds = 60): void
+    public function decrement(string $key, int $decaySeconds = RateLimitDecision::MINUTE_WINDOW_SECONDS): void
     {
         $this->hits[$key] = ($this->hits[$key] ?? 0) - 1;
         $this->lastDecaySeconds[$key] = $decaySeconds;

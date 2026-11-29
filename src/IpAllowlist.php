@@ -22,6 +22,14 @@ final class IpAllowlist
 {
     private const string MAPPED_PREFIX = "\0\0\0\0\0\0\0\0\0\0\xff\xff";
 
+    // Pest gives constant declarations no line coverage; IpAllowlistTest pins each boundary.
+    private const int IPV4_BITS = 32; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    private const int IPV6_BITS = 128; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** The `::ffff:0:0/96` prefix of an IPv4-mapped IPv6 address. */
+    private const int IPV4_MAPPED_PREFIX_BITS = 96; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     public function allows(?string $ip, mixed $allowlist): bool
     {
         if ($allowlist === null || $allowlist === []) {
@@ -143,14 +151,14 @@ final class IpAllowlist
         }
 
         if ($wasMapped) {
-            // Mapped CIDR uses an IPv6-length prefix; only ≥ 96 maps onto IPv4.
-            if ($prefixLength < 96) {
+            // Mapped CIDR uses an IPv6-length prefix; only the bits past the mapped prefix fall on IPv4.
+            if ($prefixLength < self::IPV4_MAPPED_PREFIX_BITS) {
                 return null;
             }
-            $prefixLength -= 96;
+            $prefixLength -= self::IPV4_MAPPED_PREFIX_BITS;
         }
 
-        $maxPrefix = str_contains($expanded, ':') ? 128 : 32;
+        $maxPrefix = str_contains($expanded, ':') ? self::IPV6_BITS : self::IPV4_BITS;
 
         if ($prefixLength > $maxPrefix) {
             return null;

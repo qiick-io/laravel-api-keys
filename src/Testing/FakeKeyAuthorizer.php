@@ -17,7 +17,7 @@ use Qiick\ApiKeys\ScopeSet;
  * @api Configurable {@see KeyAuthorizerContract} for tests.
  *
  * Fail-closed for ownerless and creator-less keys unless the test sets an
- * explicit ceiling (C1: the product decides; the fake stays safe by default).
+ * explicit ceiling (the product decides the ceiling; the fake stays safe by default).
  */
 final class FakeKeyAuthorizer implements KeyAuthorizerContract
 {

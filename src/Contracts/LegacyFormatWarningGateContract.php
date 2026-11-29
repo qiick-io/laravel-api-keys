@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Contracts;
 
 /**
- * @api Idempotency for the legacy-format T−90 warning (N2).
+ * @api Idempotency for the legacy-format warning sent ahead of the cut-off.
  *
  * Same protocol as the expiry notice on {@see ApiKeyRepositoryContract}: the command
  * resolves recipients, takes a lease with {@see claim()}, sends, then calls

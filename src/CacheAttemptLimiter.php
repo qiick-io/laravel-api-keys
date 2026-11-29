@@ -25,7 +25,7 @@ use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
  * One race is accepted by design (docs/security.md): when a window opens,
  * Laravel resets the counter with a `put()` that can land after other workers
  * counted, erasing their hits. It happens at most once per window, so a window
- * admits fewer than twice its limit. For a brake on high-entropy keys that is
+ * admits fewer than twice its limit. For a failed-attempt limit on high-entropy keys that is
  * a bounded number of extra guesses, never an unbounded one.
  */
 final class CacheAttemptLimiter implements AttemptLimiterContract
@@ -43,7 +43,7 @@ final class CacheAttemptLimiter implements AttemptLimiterContract
      *                                   the counter would expire at once and open the limit
      * @throws \RuntimeException when the store did not count the attempt; the authenticator answers 503
      */
-    public function hit(string $key, int $decaySeconds = 60): int
+    public function hit(string $key, int $decaySeconds = RateLimitDecision::MINUTE_WINDOW_SECONDS): int
     {
         if ($decaySeconds < 1) {
             throw new \InvalidArgumentException('An attempt window must last at least one second.');

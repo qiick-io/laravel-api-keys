@@ -7,13 +7,13 @@ namespace Qiick\ApiKeys;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 
 /**
- * @api Pre-auth brake for unknown/invalid tokens (design A15).
+ * @api Pre-auth limit on failed guesses (unknown or invalid tokens) per client IP.
  *
  * Buckets IPv4 by full address (/32) and IPv6 by /64. IPv4-mapped IPv6
  * (::ffff:a.b.c.d) is expanded via {@see IpAllowlist::expandMapped} before
  * bucketing so dual-stack clients share the IPv4 bucket (not a single `v6:::`).
  * A null/empty/unparseable client IP does **not** share a bucket (that would
- * lock out everyone behind a misconfigured proxy): the brake is skipped.
+ * lock out everyone behind a misconfigured proxy): the limit is skipped.
  *
  * `maxPerMinute` ≤ 0 disables. Recipes should leave the default (20) on — see
  * README for NAT / shared-egress lockout risk.
@@ -65,7 +65,7 @@ final class FailedAttemptLimiter
 
         foreach ($this->limitsByBucketKey($clientIp) as $bucket => $maxAttempts) {
             // Every tier counts, even once another tier is over.
-            $isWithinLimits = $this->limiter->hit($bucket, 60) <= $maxAttempts && $isWithinLimits;
+            $isWithinLimits = $this->limiter->hit($bucket, RateLimitDecision::MINUTE_WINDOW_SECONDS) <= $maxAttempts && $isWithinLimits;
         }
 
         return $isWithinLimits;

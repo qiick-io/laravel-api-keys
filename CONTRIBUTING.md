@@ -19,7 +19,7 @@ Thanks for helping. A few rules keep the codebase consistent:
    *why*, no global helpers. Only `@api` types are SemVer BC; Arch tests guard
    accidental public-surface growth.
 8. Security checks are never weakened. Changes to hashing, scopes, allowlist,
-   rejection redaction, grace/revoke, or rate brakes need a test that proves the
+   rejection redaction, grace/revoke, or rate limits need a test that proves the
    bad value is refused.
 9. Do not commit `composer.lock`, secrets, or `graphify-out/`.
 10. Releases and Packagist: maintainer only (see SECURITY.md and the qiick

@@ -63,7 +63,7 @@ final class CheckApiKeysCommand extends Command
      * counters at all fails; the others are the product's choice and get a
      * warning when they cannot hold the limits across workers.
      *
-     * @throws \RuntimeException on the null store: the limits and the brake would be off
+     * @throws \RuntimeException on the null store: the limits and the failed-attempt limiter would be off
      */
     private function describeAttemptLimiter(AttemptLimiterContract $limiter): string
     {
@@ -77,7 +77,7 @@ final class CheckApiKeysCommand extends Command
         $store = Cache::store($storeName)->getStore();
 
         if ($store instanceof NullStore) {
-            throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt brake would be off. Set api-keys.cache_store to a real store.');
+            throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
         }
 
         if ($store instanceof FileStore) {

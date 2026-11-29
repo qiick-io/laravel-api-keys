@@ -20,15 +20,15 @@ and rollback before changing ownership, uniqueness or column types.
   and store the SHA-256 of the complete token. Persist every rotation field under
   a row lock, including the previous prefix, hash and expiry. Treat grant rows
   as `oauth_grant`, with their client UUID, and refuse them on the API-key path.
-- Implement `ApiKeyRecord` and `ApiKeyRepository` around the product's model.
+- Implement `ApiKeyRecordContract` and `ApiKeyRepositoryContract` around the product's model.
   Match current and unexpired previous prefixes and return raw stored JSON
   from the three `raw*()` accessors. Keep nullable SQL columns distinct from
   JSON literal nulls. Repair explicit null resource modes by restoring the
   intended rule before deploying the stricter decoder.
-- Apply product permissions and resource restrictions in `KeyAuthorizer`,
+- Apply product permissions and resource restrictions in `KeyAuthorizerContract`,
   including the current owner's permissions. Call `LifetimeAssertion` before
   persisting issuance. Keep write policies, token redaction and the show-once
-  secret flow at the product boundary. Pass the configured failed-attempt brake
+  secret flow at the product boundary. Pass the configured failed-attempt limiter
   and the trusted client IP to the authenticator. Run `api-keys:check` on deploy.
 - Missing Bearer credentials now return `401` with `WWW-Authenticate: Bearer
   realm="api-keys"` and optional `resource_metadata`; the challenge has no
@@ -84,6 +84,47 @@ and rollback before changing ownership, uniqueness or column types.
 For Excubia and the second adopter, run product CI on the tagged version and
 record at least one week of real use, or one product release cycle, before
 the stable package release.
+
+## Role suffixes and clearer names (unreleased)
+
+Every public type now ends with its role suffix, as the qiick standard asks,
+and a few names that misled were replaced. Nothing else changed: payloads,
+error codes, enum backing values, config keys and stored data are the same.
+There are no aliases: update imports, bindings and type hints with the table
+below (a search and replace on the short name is enough), then rebuild the
+config, event and route caches.
+
+| Previous class | Current class |
+| --- | --- |
+| `Contracts\ApiKeyRecord` | `Contracts\ApiKeyRecordContract` |
+| `Contracts\ApiKeyRepository` | `Contracts\ApiKeyRepositoryContract` |
+| `Contracts\AttemptLimiter` | `Contracts\AttemptLimiterContract` |
+| `Contracts\Clock` | `Contracts\ClockContract` |
+| `Contracts\CompromisedKeyRevoker` | `Contracts\CompromisedKeyRevokerContract` |
+| `Contracts\EnvironmentResolver` | `Contracts\EnvironmentResolverContract` |
+| `Contracts\ExpiryRecipientResolver` | `Contracts\ExpiryRecipientResolverContract` |
+| `Contracts\KeyAuthorizer` | `Contracts\KeyAuthorizerContract` |
+| `Contracts\LegacyFormatWarningGate` | `Contracts\LegacyFormatWarningGateContract` |
+| `Contracts\LifetimePolicy` | `Contracts\LifetimePolicyContract` |
+| `Contracts\RandomSource` | `Contracts\RandomSourceContract` |
+| `Contracts\ScopeVocabulary` | `Contracts\ScopeVocabularyContract` |
+| `Contracts\UsageSideEffect` | `Contracts\UsageSideEffectContract` |
+| `CredentialKind` | `Enums\CredentialKindEnum` |
+| `ExpiryRecipient` | `Enums\ExpiryRecipientEnum` |
+| `KeyRejectionCode` | `Enums\KeyRejectionCodeEnum` |
+| `RevocationReason` | `Enums\ApiKeyRevocationReasonEnum` |
+| `TokenEnvironment` | `Enums\TokenEnvironmentEnum` |
+| `TokenMatch` | `Enums\TokenMatchEnum` |
+| `Exceptions\ApiKeyRejection` | `Exceptions\ApiKeyRejectionException` |
+| `Events\LegacyTokenUsedEvent` | `Events\ApiKeyLegacyTokenUsedEvent` |
+| `Audit` | `ApiKeyAuditProperties` |
+| `Console\Commands\CheckApiKeysConfigurationCommand` | `Console\Commands\CheckApiKeysCommand` |
+
+All names are under `Qiick\ApiKeys\`. The Artisan signatures
+(`api-keys:check`, `api-keys:notify-expiring`) did not change. Drain queued
+jobs that hold an `ApiKeyLegacyTokenUsedEvent` under its previous name, or an
+`ApiKeyRejection`, before deploying. `RevocationReason` takes the `ApiKey`
+prefix because laravel-mcp-oauth has a revocation-reason enum of its own.
 
 ## Event names after 0.3.0-beta.3
 

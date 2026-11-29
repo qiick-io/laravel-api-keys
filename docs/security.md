@@ -1,7 +1,7 @@
 # Attempt limits: Laravel's RateLimiter on the product's cache store
 
 Decision of 2026-11-25 (#58, #59), by the maintainer: the per-key rate limits
-and the failed-attempt brake count with Laravel's own
+and the failed-attempt failed-attempt limiter count with Laravel's own
 `Illuminate\Cache\RateLimiter`, on whichever cache store the product picks
 (`api-keys.cache_store`, default store when null). The package adds no store
 code of its own: no Lua scripts, no Memcached calls, no attempt table. This
@@ -21,7 +21,7 @@ local runs admitted between 10 and 13 per burst, and a slow CI runner admitted
 19 over two bursts.
 
 Each extra attempt is one more guess at a key with at least 128 bits of
-entropy, so the brake's purpose (slow down guessing, refuse floods) still
+entropy, so the failed-attempt limiter's purpose (slow down guessing, refuse floods) still
 holds. The cross-process tests in
 `tests/Database/CacheAttemptLimiterConcurrencyTest.php` hold every store to:
 
@@ -60,7 +60,7 @@ holds. The cross-process tests in
 | Database on SQLite | Atomic only with `transaction_mode => 'IMMEDIATE'` (read by Laravel on PHP 8.4 and later) and a `busy_timeout` on the connection. Without them, parallel workers get `database is locked` and those requests answer 503 (fail closed). | Passes |
 | File | **Not atomic:** `FileStore::increment()` reads, adds and writes back without a lock, so parallel workers on one server can let more attempts through than the limits | Warns |
 | Array | Per process: tests only | Warns outside the `testing` environment |
-| Null | Keeps nothing: the limits and the brake would be off | **Fails** |
+| Null | Keeps nothing: the limits and the failed-attempt limiter would be off | **Fails** |
 
 For production, use Redis, Memcached, DynamoDB, or the database store on MySQL
 or PostgreSQL. The choice stays the product's: only the null store fails the

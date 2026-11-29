@@ -24,14 +24,11 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `CacheAttemptLimiter` (class)
 - `CacheLegacyFormatWarningGate` (class)
 - `ConfigLifetimePolicy` (class)
-- `CredentialKindEnum` (enum)
 - `ExpiryNoticeClaimSql` (class)
-- `ExpiryRecipientEnum` (enum)
 - `FailedAttemptLimiter` (class)
 - `GeneratedToken` (class)
 - `IpAllowlist` (class)
 - `KeyContext` (class)
-- `KeyRejectionCodeEnum` (enum)
 - `KeyRestrictions` (class)
 - `LegacyTokenMatcher` (interface)
 - `LifetimeAssertion` (class)
@@ -40,15 +37,12 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `RequestRestrictions` (class)
 - `ResourceRestriction` (class)
 - `ResourceRestrictions` (class)
-- `ApiKeyRevocationReasonEnum` (enum)
 - `Rotation` (class)
 - `RotationService` (class)
 - `Scope` (class)
 - `ScopeSet` (class)
 - `SystemClock` (class)
 - `TokenCodec` (class)
-- `TokenEnvironmentEnum` (enum)
-- `TokenMatchEnum` (enum)
 - `UsageRecorder` (class)
 
 ### `Qiick\ApiKeys\Console\Commands`
@@ -72,6 +66,15 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `RandomSourceContract` (interface)
 - `ScopeVocabularyContract` (interface)
 - `UsageSideEffectContract` (interface)
+
+### `Qiick\ApiKeys\Enums`
+
+- `ApiKeyRevocationReasonEnum` (enum)
+- `CredentialKindEnum` (enum)
+- `ExpiryRecipientEnum` (enum)
+- `KeyRejectionCodeEnum` (enum)
+- `TokenEnvironmentEnum` (enum)
+- `TokenMatchEnum` (enum)
 
 ### `Qiick\ApiKeys\Erasure`
 

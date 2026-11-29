@@ -34,6 +34,12 @@ final class TokenCodec
 
     public const int DEFAULT_TOKEN_VERSION = 2; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
+    /** Versions new tokens can be issued in: 1 canonical, 2 canonical with checksum. */
+    public const array ISSUABLE_TOKEN_VERSIONS = [1, 2]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** Versions a stored row may carry and still verify: 0 legacy, plus the issuable ones. */
+    public const array SUPPORTED_TOKEN_VERSIONS = [0, ...self::ISSUABLE_TOKEN_VERSIONS]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
     private const string KNOWN_HASH_ALGORITHM = 'sha256';
@@ -68,7 +74,7 @@ final class TokenCodec
             throw new \InvalidArgumentException('API key product prefix must be exactly three lowercase letters.');
         }
 
-        if ($this->defaultTokenVersion !== 1 && $this->defaultTokenVersion !== 2) {
+        if (! in_array($this->defaultTokenVersion, self::ISSUABLE_TOKEN_VERSIONS, true)) {
             throw new \InvalidArgumentException('API key default token version must be 1 or 2.');
         }
 
@@ -141,7 +147,7 @@ final class TokenCodec
 
     /**
      * Resolve the stored key_prefix for a presented token. `$now` is required so
-     * the package cut-off is never skipped (A13).
+     * the package cut-off is never skipped: a legacy matcher past `accept_until` no longer recognises a token.
      */
     public function prefixOf(
         #[\SensitiveParameter] string $presentedToken,
@@ -169,7 +175,7 @@ final class TokenCodec
     }
 
     /**
-     * First legacy matcher still accepting that recognises the token (A13).
+     * First legacy matcher still accepting that recognises the token.
      * Returns null for canonical tokens — products dispatch
      * {@see Events\ApiKeyLegacyTokenUsedEvent} only after successful authentication when
      * {@see AuthenticationResult::$legacyMatcherClass} is non-null.

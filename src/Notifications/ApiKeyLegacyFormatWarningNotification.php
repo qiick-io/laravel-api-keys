@@ -9,7 +9,7 @@ use Illuminate\Notifications\Notification;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 
 /**
- * @api Warns that a legacy-format key should be rotated before accept_until (N2).
+ * @api Warns that a legacy-format key should be rotated before accept_until.
  *
  * Never includes the plaintext secret. Products may replace the class via
  * `api-keys.legacy.warning_notification`.

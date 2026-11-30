@@ -156,15 +156,22 @@ the same reason.
 the same subject arguments and cover the same stores: `api_keys` and
 `cache:<store>` for the attempt store and the default store. The export
 returns `store => {basis: "provided"|"observed", rows: [...]}` with JSON
-scalars only:
+scalars only. A row may carry its own `basis`, which overrides the store's;
+a mixed store takes `observed`, the conservative floor (fleet F37).
 
-- `api_keys` (`provided`): one row per credential the subject owns, with
-  `is_owner`, `is_creator`, `is_revoker` and the reference columns except
-  `id`, `key_hash`, `previous_key_hash`, `created_by`, `revoked_by` and the
-  expiry claim columns; one row per other owner's key the subject created or
-  revoked for another user, as a reference only: the three flags, `public_id`,
-  `credential_kind`, `created_at` and `revoked_at`, never that key's values.
-  Timestamps are RFC 3339 UTC strings; JSON columns stay JSON strings.
+- `api_keys` (`observed`, rows override): for each credential the subject
+  owns now, a `provided` row (what the person set: `name`, `description`,
+  `scopes`, `ip_allowlist`, `restrictions`, the three rate limits,
+  `metadata`, `expires_at`) and an `observed` row (what the package
+  recorded: prefix, versions, kind, owner, usage, exposure, rotation and
+  revocation fields, `created_at`, `updated_at`). Both carry `is_owner`,
+  `is_creator`, `is_revoker` and `public_id`. `id`, `key_hash`,
+  `previous_key_hash`, `created_by`, `revoked_by` and the expiry claim
+  columns never leave. A key another principal owns now, which the subject
+  created or revoked, is one `observed` reference row: the three flags,
+  `public_id`, `credential_kind`, `created_at` and `revoked_at`, never that
+  key's values. Timestamps are RFC 3339 UTC strings; JSON columns stay JSON
+  strings.
 - `cache:<store>` (`observed`): `{public_id, entry, value}` per present entry;
   `entry` is `attempts_minute|day|month`, `attempts_<window>_resets_at` (RFC
   3339) or `legacy_format_warning`.

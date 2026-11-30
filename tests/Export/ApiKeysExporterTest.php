@@ -52,15 +52,13 @@ it('X2: returns exactly the stores the eraser reports, each with a basis and a l
     $report = app(ApiKeysEraser::class)->erase(...$subject->arguments('delete', isDryRun: true));
 
     expect(array_keys($export))->toBe(array_keys($report->stores))
-        ->and($export['api_keys']['basis'])->toBe(ApiKeysExporter::PROVIDED);
+        // A mixed store takes the conservative floor; its rows carry their own basis.
+        ->and(array_column($export['api_keys']['rows'], 'basis'))->toBe([ApiKeysExporter::PROVIDED, ApiKeysExporter::OBSERVED]);
 
-    foreach ($export as $store => $section) {
+    foreach ($export as $section) {
         expect(array_keys($section))->toBe(['basis', 'rows'])
+            ->and($section['basis'])->toBe(ApiKeysExporter::OBSERVED)
             ->and($section['rows'])->toBeList();
-
-        if ($store !== 'api_keys') {
-            expect($section['basis'])->toBe(ApiKeysExporter::OBSERVED);
-        }
     }
 })->with([
     'separate attempt store' => 'api-key-attempts',
@@ -123,20 +121,20 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
         'revocation_reason' => 'client',
     ]);
 
-    $rows = exportFor($subject)['api_keys']['rows'];
+    [$provided, $observed] = exportFor($subject)['api_keys']['rows'];
+    $relations = ['is_owner' => true, 'is_creator' => true, 'is_revoker' => true, 'public_id' => $subject->publicIds[1]];
 
-    expect($rows)->toHaveCount(1);
-    $row = $rows[0];
-    expect($row)->toMatchArray([
-        'is_owner' => true,
-        'is_creator' => true,
-        'is_revoker' => true,
-        'public_id' => $subject->publicIds[1],
+    expect($provided)->toMatchArray(['basis' => 'provided'] + $relations + [
         'name' => $subject->identifiers[2],
         'description' => $subject->identifiers[0],
+        'scopes' => json_encode([$subject->identifiers[1]], JSON_THROW_ON_ERROR),
+    ])->and(array_keys($provided))->toBe([
+        'basis', 'is_owner', 'is_creator', 'is_revoker', 'public_id',
+        'name', 'description', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
+        'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at',
+    ])->and($observed)->toMatchArray(['basis' => 'observed'] + $relations + [
         'owner_principal_id' => $subject->publicIds[0],
         'credential_kind' => 'oauth_grant',
-        'scopes' => json_encode([$subject->identifiers[1]], JSON_THROW_ON_ERROR),
         'last_used_ip' => $subject->otherPersonalValues[0],
         'last_used_user_agent' => $subject->otherPersonalValues[1],
         'revocation_note' => $subject->identifiers[0],
@@ -144,22 +142,20 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
         'last_used_at' => '2026-11-30T08:15:00+00:00',
         'expiry_notified_at' => '2026-11-20T09:00:00+00:00',
         'exposed_at' => '2026-11-21T10:00:00+00:00',
-    ])->and(array_keys($row))->toBe([
-        'is_owner', 'is_creator', 'is_revoker',
-        'public_id', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
-        'previous_key_prefix', 'previous_key_valid_until', 'credential_kind', 'oauth_client_id',
-        'owner_principal_id', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
-        'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at', 'expiry_notified_at',
-        'last_used_at', 'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at',
-        'exposure_source', 'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
+    ])->and(array_keys($observed))->toBe([
+        'basis', 'is_owner', 'is_creator', 'is_revoker', 'public_id',
+        'key_prefix', 'token_version', 'hash_algorithm', 'previous_key_prefix', 'previous_key_valid_until',
+        'credential_kind', 'oauth_client_id', 'owner_principal_id', 'expiry_notified_at', 'last_used_at',
+        'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at', 'exposure_source',
+        'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
     ]);
 
-    foreach ($row as $value) {
+    foreach ([...$provided, ...$observed] as $value) {
         expect($value === null || is_scalar($value))->toBeTrue();
     }
 
     foreach (['previous_key_valid_until', 'created_at', 'updated_at'] as $column) {
-        expect($row[$column])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/');
+        expect($observed[$column])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/');
     }
 });
 
@@ -176,13 +172,14 @@ it('X6: shows a credential the subject created or revoked for another user only 
     $export = exportFor($subject);
     $encoded = json_encode($export, JSON_THROW_ON_ERROR);
 
-    expect($export['api_keys']['rows'][1])->toBe([
+    expect($export['api_keys']['rows'][2])->toBe([
+        'basis' => 'observed',
         'is_owner' => false,
         'is_creator' => true,
         'is_revoker' => false,
         'public_id' => $other->publicIds[1],
         'credential_kind' => 'oauth_grant',
-        'created_at' => $export['api_keys']['rows'][1]['created_at'],
+        'created_at' => $export['api_keys']['rows'][2]['created_at'],
         'revoked_at' => '2026-11-29T10:00:00+00:00',
     ]);
 
@@ -237,6 +234,7 @@ it('X8: decides ownership on the current rows, never on snapshot UUIDs', functio
 
     expect($export['api_keys']['rows'])->toHaveCount(1)
         ->and($export['api_keys']['rows'][0])->toBe([
+            'basis' => 'observed',
             'is_owner' => false,
             'is_creator' => true,
             'is_revoker' => false,
@@ -374,17 +372,18 @@ it('normalises decoded product values and date objects to JSON scalars', functio
         }
     });
 
-    $row = app(ApiKeysExporter::class)->export('42', '0195d7a4-6bd6-7000-8000-000000000001')['api_keys']['rows'][0];
+    $rows = app(ApiKeysExporter::class)->export('42', '0195d7a4-6bd6-7000-8000-000000000001')['api_keys']['rows'];
+    $relations = ['is_owner' => true, 'is_creator' => true, 'is_revoker' => false, 'public_id' => '0195d7a4-6bd6-7000-8000-000000000007'];
 
-    expect($row)->toBe([
-        'is_owner' => true,
-        'is_creator' => true,
-        'is_revoker' => false,
-        'public_id' => '0195d7a4-6bd6-7000-8000-000000000007',
-        'scopes' => '["posts:read"]',
-        'expires_at' => '2027-01-01T00:00:00+00:00',
-        'last_used_at' => '2027-01-01T00:00:00+00:00',
-        'last_rotated_at' => '2027-01-01T00:00:00+00:00',
-        'revocation_reason' => 'security',
+    expect($rows)->toBe([
+        ['basis' => 'provided'] + $relations + [
+            'scopes' => '["posts:read"]',
+            'expires_at' => '2027-01-01T00:00:00+00:00',
+        ],
+        ['basis' => 'observed'] + $relations + [
+            'last_used_at' => '2027-01-01T00:00:00+00:00',
+            'last_rotated_at' => '2027-01-01T00:00:00+00:00',
+            'revocation_reason' => 'security',
+        ],
     ]);
 });

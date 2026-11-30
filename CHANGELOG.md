@@ -19,6 +19,8 @@ were added; see UPGRADING.md.
   the GDPR Art. 15 / 20 export of one person's credentials and cache entries
   (fleet F37). It mirrors `ApiKeysEraser` (same arguments, same stores),
   writes nothing and leaves out token hashes, claim tokens and internal IDs.
+  Ownership is read from the current rows, cache reads never delete expired
+  entries, and each owned key yields a `provided` and an `observed` row.
   `tests/Export` is its conformance suite (#125).
 - `ApiKeyRevocationReasonEnum::Client`, `Expired` and `Security`: the enum is
   now the superset of mcp-oauth's revocation reasons that grant rows need, and

@@ -24,7 +24,9 @@ use Throwable;
  * It mirrors `ApiKeysEraser`: the same arguments, the same matching, and the
  * same store names as the eraser's `ErasureReport`. It writes nothing, logs
  * nothing and dispatches nothing. Full rows only for credentials the person
- * owns; another owner's key they created or revoked is a reference. Internal
+ * owns, split into a `provided` row (what they set) and an `observed` row
+ * (what the package recorded); another owner's key they created or revoked
+ * is an `observed` reference. Internal
  * security digests (token hashes, the claim token) and internal IDs are left
  * out entirely: the person never set them. Timestamps are RFC 3339 UTC.
  */
@@ -90,17 +92,21 @@ final class ApiKeysExporter
 
             // The internal ID only addresses the cache buckets; it is not exported.
             $keyIdsByPublicId[$publicId] = $keyId;
-            $rows[] = $this->relations($credential, $userId, isOwner: true) + $this->columns($credential, $this->ownedColumns());
+            // Two rows per key: what the person set (portable) and what the package observed.
+            $relations = $this->relations($credential, $userId, isOwner: true) + ['public_id' => $publicId];
+            $rows[] = ['basis' => self::PROVIDED] + $relations + $this->columns($credential, $this->providedColumns());
+            $rows[] = ['basis' => self::OBSERVED] + $relations + $this->columns($credential, $this->observedColumns());
         }
 
         foreach ($attributedCredentials as $credential) {
             if ($this->isSubject($credential['created_by'] ?? null, $userId) || $this->isSubject($credential['revoked_by'] ?? null, $userId)) {
-                $rows[] = $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
+                $rows[] = ['basis' => self::OBSERVED] + $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
             }
         }
 
         return [
-            'api_keys' => ['basis' => self::PROVIDED, 'rows' => $rows],
+            // The store basis is the floor for a mixed store; each row's basis overrides it (F37).
+            'api_keys' => ['basis' => self::OBSERVED, 'rows' => $rows],
             // Only the keys the subject owns now: a snapshot UUID may name a key that changed owner.
             ...$this->cacheStores($keyIdsByPublicId),
         ];
@@ -269,19 +275,31 @@ final class ApiKeysExporter
     }
 
     /**
-     * Reference-schema columns of an owned credential; secrets and the internal ID are left out.
+     * What the person set on a key they own: portable (Art. 20).
      *
      * @return list<string>
      */
-    private function ownedColumns(): array
+    private function providedColumns(): array
     {
         return [
-            'public_id', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
-            'previous_key_prefix', 'previous_key_valid_until', 'credential_kind', 'oauth_client_id',
-            'owner_principal_id', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
-            'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at', 'expiry_notified_at',
-            'last_used_at', 'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at',
-            'exposure_source', 'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
+            'name', 'description', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
+            'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at',
+        ];
+    }
+
+    /**
+     * What the package recorded about a key the person owns: access only
+     * (Art. 15). Secrets and the internal ID are left out.
+     *
+     * @return list<string>
+     */
+    private function observedColumns(): array
+    {
+        return [
+            'key_prefix', 'token_version', 'hash_algorithm', 'previous_key_prefix', 'previous_key_valid_until',
+            'credential_kind', 'oauth_client_id', 'owner_principal_id', 'expiry_notified_at', 'last_used_at',
+            'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at', 'exposure_source',
+            'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
         ];
     }
 

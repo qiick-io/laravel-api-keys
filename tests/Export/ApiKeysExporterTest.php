@@ -167,6 +167,9 @@ it('X6: shows a credential the subject created or revoked for another user only 
         'created_by' => $subject->userId,
         'revoked_by' => null,
         'revoked_at' => '2026-11-29 10:00:00',
+        // Fixed values: the fixture's random IPs (one /24) can repeat between people.
+        'last_used_ip' => '198.51.100.250',
+        'last_used_user_agent' => 'other-person-agent',
     ]);
 
     $export = exportFor($subject);
@@ -193,7 +196,7 @@ it('X6: shows a credential the subject created or revoked for another user only 
         $exportedValues[] = (string) $value;
     });
 
-    foreach ([...$other->otherPersonalValues, $other->userId] as $otherValue) {
+    foreach (['198.51.100.250', 'other-person-agent', $other->userId] as $otherValue) {
         expect($exportedValues)->not->toContain($otherValue);
     }
 });

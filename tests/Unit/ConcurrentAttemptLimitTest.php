@@ -80,7 +80,7 @@ it('admits only maxAttempts requests when two requests race on one key bucket', 
     $firstOutcome = concurrentOutcome($authenticate);
 
     expect([$firstOutcome, $secondOutcome])->toEqualCanonicalizing(['authenticated', 'too_many_requests'])
-        ->and($limiter->inner->hitsFor('api-key:42'))->toBe(1);
+        ->and($limiter->inner->hitsFor('api-keys:v1:key:42'))->toBe(1);
 });
 
 it('evaluates only maxPerMinute guesses when two invalid guesses race from one IP', function (): void {
@@ -112,7 +112,7 @@ it('evaluates only maxPerMinute guesses when two invalid guesses race from one I
     $firstOutcome = concurrentOutcome($authenticate);
 
     expect([$firstOutcome, $secondOutcome])->toEqualCanonicalizing(['invalid_token', 'too_many_requests'])
-        ->and($failureLimiter->inner->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(1);
+        ->and($failureLimiter->inner->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(1);
 });
 
 it('never refuses a valid key because other valid requests from its IP are still being verified', function (): void {
@@ -146,7 +146,7 @@ it('never refuses a valid key because other valid requests from its IP are still
     $firstOutcome = concurrentOutcome($authenticate);
 
     expect([$firstOutcome, $secondOutcome])->toBe(['authenticated', 'authenticated'])
-        ->and($failures->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(0);
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
 });
 
 it('answers a correct key rate_limited when racing guesses fill its IP bucket while it is verified', function (): void {

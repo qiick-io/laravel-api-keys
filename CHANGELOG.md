@@ -13,6 +13,44 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Added
+
+- `Export\ApiKeysExporter` and `Contracts\ApiKeyExportRepositoryContract`:
+  the GDPR Art. 15 / 20 export of one person's credentials
+  (fleet F37). It mirrors `ApiKeysEraser` (same arguments, same stores),
+  writes nothing and leaves out token hashes, claim tokens and internal IDs.
+  Ownership is read from the current rows, each owned key yields a
+  `provided` and an `observed` row, and the cache is never touched: attempt
+  counters and warning markers are excluded as short-lived operational data
+  (the eraser still removes them).
+  `tests/Export` is its conformance suite (#125).
+- `ApiKeyRevocationReasonEnum::Client`, `Expired` and `Security`: the enum is
+  now the superset of mcp-oauth's revocation reasons that grant rows need, and
+  a test pins it (#125).
+- `docs/public-api.md` states the interface evolution policy: every contract
+  can be implemented by the app, so a new method or parameter is a major
+  change (#125).
+
+### Changed
+
+- **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and
+  `ExpiryNoticeClaimSql` matches on `public_id` (#125).
+- **Breaking:** the 429 translation key `api_keys.rate_limit_exceeded` is
+  `api_keys.too_many_requests`, named after its error code (#125).
+- **Breaking (reference schema):** `revoked_reason` is `revocation_reason`,
+  and `ApiKeyRecordContract::revokedReason()` is `revocationReason()` (#125).
+- **Breaking (reference schema):** every date column is `dateTime`, including
+  `created_at` and `updated_at` (no database default); case-exact columns use
+  `utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB. Engine tests
+  in `tests/Schema` prove both (#125).
+- Cache keys carry a version segment: `api-keys:v1:key:`,
+  `api-keys:v1:failures:` and `api-keys:v1:legacy-format-warning:` (#125).
+
+### Removed
+
+- `FakeKeyAuthorizer::withRateLimit()`, deprecated in favour of
+  `withRateLimits()` (#125).
+
 ### Security
 
 - Numbers and switches read from the environment are no longer cast in

@@ -45,19 +45,21 @@ and rollback before changing ownership, uniqueness or column types.
   the encrypted resumable request before principal cleanup. Call `ApiKeysEraser`
   from the fleet erasure orchestrator. Prove delete, anonymise, attribution-only
   cleanup and retry, including cache cleanup after commit and product conformance
-  C17. The [erasure contract](docs/reference-schema.md#personal-data-erasure)
+  C17. The [erasure contract](docs/reference-schema.md#personal-data-export-and-erasure)
   lists the row fields and compatibility stores the adapter must cover.
 
 ### Adopter-specific changes
 
 - **Excubia.** Replace the development alias. The create migration has the
   restrict/NOT NULL principal owner, version, grace and lease columns. Give
-  the prefix and hash columns binary collation on MySQL and MariaDB, and make
+  the prefix and hash columns NO PAD binary collation on MySQL
+  and MariaDB (`utf8mb4_0900_bin` / `utf8mb4_nopad_bin`), and make
   `created_at` and `updated_at` non-null. Add `whereNull('revoked_at')` to
   `ApiKeyRepositoryService::claimExpiryNotice()` in the atomic claim update.
 - **Signaculum.** Update the beta pin. Keep its required expiry and existing
   principal owner, grant, version, grace and lease columns. Give the prefix
-  and hash columns binary collation on MySQL and MariaDB. Its repository
+  and hash columns NO PAD binary collation on MySQL
+  and MariaDB (`utf8mb4_0900_bin` / `utf8mb4_nopad_bin`). Its repository
   already calls `ExpiryNoticeClaimSql::claim()`, which now checks revocation.
 - **Instituta.** Add the missing reference columns to the `api_keys` block in
   `2026_11_12_220000_create_instituta_tenancy_and_index_tables.php`. Keep the
@@ -84,6 +86,81 @@ and rollback before changing ownership, uniqueness or column types.
 For Excubia and the second adopter, run product CI on the tagged version and
 record at least one week of real use, or one product release cycle, before
 the stable package release.
+
+## Pre-RC freeze (unreleased)
+
+The last schema and contract changes before the 1.0 release candidates. The
+products that adopted a beta (Excubia, Signaculum, Instituta) have unfrozen
+schemas: fold the changes below into the migration that creates `api_keys`
+and recreate the table (`migrate:fresh --seed` locally; a beta install with
+data needs a fresh database or a hand-written conversion). Externa adopts
+after stable through forward migrations.
+
+- **Rename `uuid` to `public_id`**, the fleet name (F8) for an id that leaves
+  the database. `ExpiryNoticeClaimSql` now matches `WHERE public_id = ?`; the
+  export rows carry `public_id`. Externa keeps `uuid` as a declared divergence
+  and binds its own claim statements or a view until it migrates.
+- **Rename `revoked_reason` to `revocation_reason`**, the name mcp-oauth uses
+  for the same value on the same grant rows.
+- **Every date column is `dateTime`**, never MySQL `TIMESTAMP` (2038 limit and
+  session time zone conversion): `expiry_notified_at`,
+  `expiry_notice_claimed_at`, `last_used_at`, `last_rotated_at`,
+  `exposed_at`, `revoked_at`, `created_at` and `updated_at` join
+  `expires_at` and `previous_key_valid_until`. Use `$table->dateTime(...)`
+  with no database default: Eloquent writes them from the UTC app clock.
+  Declare `created_at` and `updated_at` explicitly as non-null
+  (`$table->dateTime('created_at'); $table->dateTime('updated_at');`), not
+  with `$table->datetimes()`, which makes them nullable.
+- **NO PAD binary collation** on MySQL and MariaDB for `key_prefix`,
+  `key_hash`, `previous_key_prefix`, `previous_key_hash` and
+  `expiry_notice_claim_token`: `utf8mb4_0900_bin` (MySQL) and
+  `utf8mb4_nopad_bin` (MariaDB). `utf8mb4_bin` pads trailing spaces.
+- **`ApiKeyRevocationReasonEnum` gains `client`, `expired` and `security`**,
+  so it is the superset of mcp-oauth's reasons it always claimed to be. A
+  `match` over the enum needs arms (or a default) for them.
+- **Cache keys carry a version segment**: `api-key:{id}` is now
+  `api-keys:v1:key:{id}`, `api-key-failures:` is `api-keys:v1:failures:` and
+  `api-keys:legacy-format-warning:` is `api-keys:v1:legacy-format-warning:`.
+  Attempt counters restart once at the deploy. The legacy-format warning
+  markers are permanent, so retire the beta ones: before deploying, copy
+  each `api-keys:legacy-format-warning:{uuid}:{cutoff}` value to
+  `api-keys:v1:legacy-format-warning:{uuid}:{cutoff}` on the default cache
+  store, then delete the old key (a store without key listing, such as
+  Memcached, can skip the copy and accept one repeated warning per key).
+  Without the copy, a warning already sent is sent once more. Until 2.0 the
+  eraser also covers the old key, so an unretired marker is
+  still erased. A product `KeyAuthorizerContract` that builds its own
+  buckets from `RateLimitDecision::API_KEY_BUCKET_PREFIX` follows
+  automatically; one that hard-codes `api-key:` must update it.
+- **GDPR export (fleet F37):** `Export\ApiKeysExporter` mirrors
+  `ApiKeysEraser`. Bind `Contracts\ApiKeyExportRepositoryContract` (usually
+  on the erasure adapter) and call the exporter from the product's export
+  orchestrator. See the
+  [export contract](docs/reference-schema.md#export-gdpr-art-15--20).
+- **Translation key `api_keys.rate_limit_exceeded` is `api_keys.too_many_requests`**,
+  named after the error code like every other refusal key. A product that
+  overrides the 429 message renames its translation.
+- `FakeKeyAuthorizer::withRateLimit()`, deprecated since 0.2, is gone: use
+  `withRateLimits([$decision])`.
+
+### Renames from the betas to 1.0
+
+| Beta name | 1.0 name |
+| --- | --- |
+| column `api_keys.uuid` | column `api_keys.public_id` |
+| column `api_keys.revoked_reason` | column `api_keys.revocation_reason` |
+| `ApiKeyRecordContract::revokedReason()` | `ApiKeyRecordContract::revocationReason()` |
+| `InMemoryApiKeyRecord` argument `revokedReason` (constructor, `withRevocation()`) | `revocationReason` |
+| `FakeKeyAuthorizer::withRateLimit($decision)` | `FakeKeyAuthorizer::withRateLimits([$decision])` |
+| translation key `api_keys.rate_limit_exceeded` | `api_keys.too_many_requests` (the F11 error code) |
+| cache key `api-key:{id}` | `api-keys:v1:key:{id}` |
+| cache key `api-key-failures:{tier}:{network}` | `api-keys:v1:failures:{tier}:{network}` |
+| cache key `api-keys:legacy-format-warning:{uuid}:{cutoff}` | `api-keys:v1:legacy-format-warning:{uuid}:{cutoff}` |
+
+The role-suffix class renames of the betas are in the table under
+[Role suffixes and clearer names](#role-suffixes-and-clearer-names-unreleased).
+The package has no class aliases, old config keys or old environment names to
+remove.
 
 ## Strict settings and the bound authenticator (unreleased)
 

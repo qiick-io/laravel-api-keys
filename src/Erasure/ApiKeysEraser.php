@@ -11,7 +11,6 @@ use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
 use Qiick\ApiKeys\LegacyCutoff;
-use Qiick\ApiKeys\RateLimitDecision;
 use RuntimeException;
 use Throwable;
 
@@ -52,7 +51,7 @@ final class ApiKeysEraser
             return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun): ErasureReport {
                 $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun);
                 $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId);
-                $cacheKeys = $this->cacheKeys($keyIdsByPublicId, $publicIds);
+                $cacheKeys = SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds);
                 $stores = [
                     'api_keys' => $this->counts($result['deleted'], $result['anonymised']),
                     ...$this->cacheCounts($cacheKeys),
@@ -100,37 +99,6 @@ final class ApiKeysEraser
                 throw new InvalidArgumentException('Erasure identifiers must be non-empty strings.');
             }
         }
-    }
-
-    /**
-     * @param  array<string, int|string>  $keyIdsByPublicId
-     * @param  list<string>  $publicIds
-     * @return array<string, list<string>> Store names to unique cache keys.
-     */
-    private function cacheKeys(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
-    {
-        $defaultStore = Cache::getDefaultDriver();
-        $configuredStore = config('api-keys.cache_store');
-        $attemptStore = is_string($configuredStore) ? $configuredStore : $defaultStore;
-        $keysByStore = [$attemptStore => [], $defaultStore => []];
-
-        foreach ($keyIdsByPublicId as $keyId) {
-            foreach (['', RateLimitDecision::DAY_BUCKET_SUFFIX, RateLimitDecision::MONTH_BUCKET_SUFFIX] as $suffix) {
-                $bucket = RateLimitDecision::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
-                $keysByStore[$attemptStore][] = $bucket;
-                $keysByStore[$attemptStore][] = $bucket.':timer';
-            }
-        }
-
-        $legacyCutoff = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
-
-        if ($legacyCutoff !== null) {
-            foreach (array_unique([...array_keys($keyIdsByPublicId), ...$publicIds]) as $publicId) {
-                $keysByStore[$defaultStore][] = LegacyCutoff::warningKey($publicId, $legacyCutoff);
-            }
-        }
-
-        return $keysByStore;
     }
 
     /**

@@ -14,7 +14,14 @@ namespace Qiick\ApiKeys;
  */
 final class LegacyCutoff
 {
-    public const string WARNING_KEY_PREFIX = 'api-keys:legacy-format-warning:';
+    /** `v1` versions the marker's shape, like the attempt buckets. */
+    public const string WARNING_KEY_PREFIX = 'api-keys:v1:legacy-format-warning:';
+
+    /**
+     * The beta markers' prefix. They are permanent, so the eraser still
+     * covers them; UPGRADING tells products to retire them.
+     */
+    public const string BETA_WARNING_KEY_PREFIX = 'api-keys:legacy-format-warning:';
 
     public const string WARNING_LEASE_SUFFIX = ':lease';
 

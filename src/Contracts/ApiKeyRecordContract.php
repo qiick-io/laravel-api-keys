@@ -96,7 +96,7 @@ interface ApiKeyRecordContract
 
     public function revokedByIdentifier(): string|int|null;
 
-    public function revokedReason(): ?ApiKeyRevocationReasonEnum;
+    public function revocationReason(): ?ApiKeyRevocationReasonEnum;
 
     public function revocationNote(): ?string;
 

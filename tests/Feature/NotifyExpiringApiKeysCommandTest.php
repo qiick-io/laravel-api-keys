@@ -197,7 +197,7 @@ it('warns every active legacy key inside the window, skipping the others without
         commandRecord('d4', tokenVersion: 0),
     ];
     $gate = new FakeLegacyFormatWarningGate;
-    $gate->sentKeys['api-keys:legacy-format-warning:'.$legacy[1]->publicId().':2026-12-01T00:00:00+00:00'] = true;
+    $gate->sentKeys['api-keys:v1:legacy-format-warning:'.$legacy[1]->publicId().':2026-12-01T00:00:00+00:00'] = true;
     $recipients = array_fill_keys(array_map(fn ($record) => $record->publicId(), array_slice($legacy, 1)), [$first]);
     bindCommand(new ScriptedApiKeyRepository(activeLegacy: $legacy), new RecordingRecipientResolver($recipients), $gate);
     enableLegacyWarning();
@@ -210,9 +210,9 @@ it('warns every active legacy key inside the window, skipping the others without
         ->assertSuccessful();
 
     expect(array_keys($gate->sentKeys))->toBe([
-        'api-keys:legacy-format-warning:'.$legacy[1]->publicId().':2026-12-01T00:00:00+00:00',
-        'api-keys:legacy-format-warning:'.$legacy[2]->publicId().':2026-12-01T00:00:00+00:00',
-        'api-keys:legacy-format-warning:'.$legacy[4]->publicId().':2026-12-01T00:00:00+00:00',
+        'api-keys:v1:legacy-format-warning:'.$legacy[1]->publicId().':2026-12-01T00:00:00+00:00',
+        'api-keys:v1:legacy-format-warning:'.$legacy[2]->publicId().':2026-12-01T00:00:00+00:00',
+        'api-keys:v1:legacy-format-warning:'.$legacy[4]->publicId().':2026-12-01T00:00:00+00:00',
     ])
         ->and($gate->leaseOwnersByKey)->toBe([]);
     Event::assertDispatchedTimes(ApiKeyLegacyFormatWarningSentEvent::class, 2);

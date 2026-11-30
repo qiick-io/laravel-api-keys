@@ -31,10 +31,10 @@ it('clears owned credential caches quietly at the outer commit and preserves thi
     $fixture->seed($subject, null);
     $fixture->seed($other, null);
 
-    $otherKey = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $otherKey = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $otherKey->update(['created_by' => $subject->userId, 'revoked_by' => $subject->userId, 'revocation_note' => $subject->identifiers[0]]);
 
-    $leaseKey = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
+    $leaseKey = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
     expect(Cache::lock($leaseKey, 900)->get())->toBeTrue();
 
     Event::fake([SubjectErasedEvent::class, CacheHit::class, CacheMissed::class, KeyForgotten::class]);
@@ -82,7 +82,7 @@ it('uses the default attempt store when none is configured and counts cache valu
     $fixture = require __DIR__.'/fixture.php';
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
-    $marker = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     $store->shouldReceive('forget')->with($marker)->once()->passthru();
 
     $eraser = app(ApiKeysEraser::class);
@@ -103,7 +103,7 @@ it('scrubs the subject from third-party free text without an attribution match',
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
     [$email, $username, $displayName] = $subject->identifiers;
-    $key = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $key = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $key->update([
         'name' => "Proxy for {$displayName}",
         'description' => 'Contact '.strtoupper($email),
@@ -135,7 +135,7 @@ it('scrubs the subject from third-party free text without an attribution match',
 
 it('finds warning markers by snapshot UUID even after the credential row has gone', function (): void {
     $keyPublicId = (string) Str::uuid();
-    $marker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
     Cache::forever($marker, 'sent');
 
     $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
@@ -161,9 +161,9 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
     $keyPublicId = $subject->publicIds[1];
-    $key = DB::table('api_keys')->where('uuid', $keyPublicId);
+    $key = DB::table('api_keys')->where('public_id', $keyPublicId);
     $keyId = $key->value('id');
-    $monthBucket = 'api-key:'.$keyId.':month';
+    $monthBucket = 'api-keys:v1:key:'.$keyId.':month';
     $store->shouldReceive('forget')->with($monthBucket)->once()->andReturnFalse();
     $store->shouldReceive('forget')->with($monthBucket)->passthru();
     Event::fake([SubjectErasedEvent::class]);
@@ -212,5 +212,19 @@ it('redacts database and cache read failures before returning them to the produc
 
     expect($erase)->toThrow(function (RuntimeException $exception) use ($message): void {
         expect($exception->getMessage())->toBe($message)->and($exception->getPrevious())->toBeNull();
-    })->and(DB::table('api_keys')->where('uuid', $subject->publicIds[1])->exists())->toBeTrue();
+    })->and(DB::table('api_keys')->where('public_id', $subject->publicIds[1])->exists())->toBeTrue();
 })->with([true, false]);
+
+it('also erases the permanent beta-prefix warning marker', function (): void {
+    $keyPublicId = (string) Str::uuid();
+    $betaMarker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    Cache::forever($betaMarker, 'sent');
+    Cache::forever($marker, 'sent');
+
+    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
+
+    expect($report->changed())->toBe(2)
+        ->and(Cache::has($betaMarker))->toBeFalse()
+        ->and(Cache::has($marker))->toBeFalse();
+});

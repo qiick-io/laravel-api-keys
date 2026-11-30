@@ -12,9 +12,9 @@ use Qiick\Standards\Erasure\Support\ErasureFixture;
 use Qiick\Standards\Erasure\Support\ErasurePerson;
 
 /**
- * Seeds the configured attempt store's api-key:{id} minute, :day and :month
+ * Seeds the configured attempt store's api-keys:v1:key:{id} minute, :day and :month
  * counters with their :timer entries through the package limiter. The default
- * array store holds the sent marker api-keys:legacy-format-warning:{uuid}:{cutoff}
+ * array store holds the sent marker api-keys:v1:legacy-format-warning:{uuid}:{cutoff}
  * through the package warning gate. The IP-only 60-second failure brake has no
  * association to a user or credential.
  */
@@ -38,7 +38,7 @@ return new class implements ErasureFixture
     public function tables(): array
     {
         return ['api_keys' => array_fill_keys([
-            'uuid', 'name', 'description', 'key_prefix', 'key_hash',
+            'public_id', 'name', 'description', 'key_prefix', 'key_hash',
             'previous_key_prefix', 'previous_key_hash', 'oauth_client_id', 'owner_principal_id',
             'created_by', 'scopes', 'ip_allowlist', 'restrictions', 'metadata',
             'expiry_notice_claim_token', 'last_used_ip', 'last_used_user_agent', 'revoked_by', 'revocation_note',
@@ -46,7 +46,7 @@ return new class implements ErasureFixture
             'id', 'token_version', 'hash_algorithm', 'previous_key_valid_until',
             'credential_kind', 'rate_limit_per_minute', 'rate_limit_per_day', 'rate_limit_per_month',
             'expires_at', 'expiry_notified_at', 'expiry_notice_claimed_at', 'last_used_at',
-            'last_rotated_at', 'exposed_at', 'exposure_source', 'revoked_at', 'revoked_reason',
+            'last_rotated_at', 'exposed_at', 'exposure_source', 'revoked_at', 'revocation_reason',
             'created_at', 'updated_at',
         ], 'other')];
     }
@@ -78,7 +78,7 @@ return new class implements ErasureFixture
     {
         DB::table('api_keys')->insert([
             'id' => $this->keyId($person),
-            'uuid' => $person->publicIds[1],
+            'public_id' => $person->publicIds[1],
             'name' => $person->identifiers[2],
             'description' => $person->identifiers[0],
             'key_prefix' => Str::random(32),
@@ -145,7 +145,7 @@ return new class implements ErasureFixture
     /** @return list<string> */
     private function attemptKeys(ErasurePerson $person): array
     {
-        $base = 'api-key:'.$this->keyId($person);
+        $base = 'api-keys:v1:key:'.$this->keyId($person);
 
         return [$base, $base.':day', $base.':month'];
     }
@@ -157,6 +157,6 @@ return new class implements ErasureFixture
 
     private function warningKey(ErasurePerson $person): string
     {
-        return 'api-keys:legacy-format-warning:'.$person->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
+        return 'api-keys:v1:legacy-format-warning:'.$person->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     }
 };

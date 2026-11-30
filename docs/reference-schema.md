@@ -14,16 +14,16 @@ through additive migrations after the package is stable. See the product steps i
 | Column | Type | Null | Default | Index | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `id` | bigint unsigned, auto | no | — | PK | Internal only; never leave the database |
-| `uuid` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit. The reference uses the adopters' established `uuid` column. |
+| `public_id` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit; the fleet name (F8) for an id that leaves the database. Externa keeps its established `uuid` column as a declared divergence. |
 | `name` | string(255) | no | — | — | Display name |
 | `description` | text | yes | null | — | Optional longer copy |
-| `key_prefix` | string(32) | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
-| `key_hash` | string(64) | no | — | unique | Digest of the full presented token |
+| `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
+| `key_hash` | string(64), case-exact | no | — | unique | Digest of the full presented token |
 | `token_version` | unsignedSmallInteger | no | `1` | — | `0` product legacy, `1` canonical, `2` checksum (default for new issuance) |
 | `hash_algorithm` | string(16) | no | `'sha256'` | — | Verifier after lookup; unknown → fail closed |
-| `previous_key_prefix` | string(32) | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
-| `previous_key_hash` | string(64) | yes | null | — | Grace secret after rotation |
-| `previous_key_valid_until` | **dateTime** | yes | null | — | Future-dated: never MySQL `TIMESTAMP` |
+| `previous_key_prefix` | string(32), case-exact | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
+| `previous_key_hash` | string(64), case-exact | yes | null | — | Grace secret after rotation |
+| `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |
 | `credential_kind` | string(16) | no | `'api_key'` | index (`credential_kind`, `revoked_at`) | `api_key` or `oauth_grant` |
 | `oauth_client_id` | uuid | yes | null | index | Set iff `credential_kind = oauth_grant` |
 | `owner_principal_id` | FK principals (uuid) | no\* | — | index | `restrictOnDelete`; reassign or erase referencing keys before deleting a principal |
@@ -35,21 +35,21 @@ through additive migrations after the package is stable. See the product steps i
 | `rate_limit_per_day` | unsignedInteger | yes | null | — | Null → no day bucket (rolling 86_400 s, not calendar) |
 | `rate_limit_per_month` | unsignedInteger | yes | null | — | Null → no month bucket (rolling 2_592_000 s, not calendar) |
 | `metadata` | json | yes | null | — | Labels under `metadata.labels`; never secrets |
-| `expires_at` | **dateTime** | yes | null | index | Future-dated; index serves the expiry command |
-| `expiry_notified_at` | timestamp | yes | null | — | Final success stamp for expiry notices |
-| `expiry_notice_claimed_at` | timestamp | yes | null | — | In-flight claim lease (app clock); only non-revoked keys can be claimed. Reclaimable after `api-keys.expiry.claim_lease_seconds` (keep above send latency; NTP-sync workers) |
-| `expiry_notice_claim_token` | string(64) | yes | null | — | Token of the in-flight claim (random, from the command). Mark and release match it and the selected `expires_at`, so a run whose lease expired cannot touch the next run's claim and a rotation is never stamped as notified |
-| `last_used_at` | timestamp | yes | null | — | Written via `saveQuietly` |
+| `expires_at` | dateTime | yes | null | index | Future-dated; index serves the expiry command |
+| `expiry_notified_at` | dateTime | yes | null | — | Final success stamp for expiry notices |
+| `expiry_notice_claimed_at` | dateTime | yes | null | — | In-flight claim lease (app clock); only non-revoked keys can be claimed. Reclaimable after `api-keys.expiry.claim_lease_seconds` (keep above send latency; NTP-sync workers) |
+| `expiry_notice_claim_token` | string(64), case-exact | yes | null | — | Token of the in-flight claim (random, from the command). Mark and release match it and the selected `expires_at`, so a run whose lease expired cannot touch the next run's claim and a rotation is never stamped as notified |
+| `last_used_at` | dateTime | yes | null | — | Written via `saveQuietly` |
 | `last_used_ip` | string(45) | yes | null | — | |
 | `last_used_user_agent` | string(512) | yes | null | — | Package truncates to 512 |
-| `last_rotated_at` | timestamp | yes | null | — | Rotation-age policy |
-| `exposed_at` | timestamp | yes | null | index | Secret-scanning / manual exposure |
+| `last_rotated_at` | dateTime | yes | null | — | Rotation-age policy |
+| `exposed_at` | dateTime | yes | null | index | Secret-scanning / manual exposure |
 | `exposure_source` | string(64) | yes | null | — | e.g. `github_secret_scanning`, `manual` |
-| `revoked_at` | timestamp | yes | null | index | Past-event stamp |
+| `revoked_at` | dateTime | yes | null | index | Past-event stamp |
 | `revoked_by` | FK users | yes | null | index | `nullOnDelete` |
-| `revoked_reason` | string(32) | yes | null | — | Package enum values (below) |
+| `revocation_reason` | string(32) | yes | null | — | Package enum values (below); the same name as mcp-oauth's `revocation_reason` |
 | `revocation_note` | text | yes | null | — | Free text; never secret material |
-| `created_at`, `updated_at` | timestamp | no | Laravel | — | |
+| `created_at`, `updated_at` | dateTime | no | — | — | Written by Eloquent from the app clock (UTC); no database default, whose time zone differs per engine |
 
 \* Existing products without principals can keep a nullable owner column behind
 their own authorization and revocation adapter. Historic ownerless keys may use
@@ -57,9 +57,12 @@ their product's established policy. Deleting an owner must never silently turn
 an owned key into an authorized ownerless key. Instituta may map its UUID primary
 key to `publicId()` as a declared divergence.
 
-Use case-sensitive comparison for current and previous prefixes and hashes,
-including binary collation on MySQL and MariaDB. Keep the owner and attribution
-indexes explicit so PostgreSQL and SQLite use them too.
+**Case-exact** columns compare byte for byte: a NO PAD binary collation,
+`utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB. MySQL's
+`utf8mb4_bin` is a PAD SPACE collation, so `abc ` would still find `abc`.
+PostgreSQL and SQLite compare text byte for byte by default. Keep the owner
+and attribution indexes explicit so PostgreSQL and SQLite use them too.
+`tests/Schema/ReferenceSchemaTest.php` proves both on every engine.
 
 ### Value sets (package-backed; products do not invent values)
 
@@ -70,8 +73,10 @@ indexes explicit so PostgreSQL and SQLite use them too.
   accepted.
 - **`hash_algorithm`:** `sha256` (SHA-256 of the whole presented token), the only algorithm in 1.x; changing it needs a major release (`docs/decisions/2026-11-24-sha-256-only.md`).
 - **`credential_kind`:** `api_key`, `oauth_grant`.
-- **`revoked_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
-  `reconsent`, `system` (superset of the mcp-oauth revocation reasons).
+- **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
+  `reconsent`, `system`, `client`, `expired`, `security`: a superset of
+  mcp-oauth's `RevocationReasonEnum`, because grant rows carry its values
+  (`tests/Unit/RevocationReasonSupersetTest.php`).
 
 ### Reading the JSON columns
 
@@ -97,7 +102,7 @@ the `raw*()` accessors must return `getRawOriginal()`.
 `collection_slugs`, `role_id`, `read_only`, tenancy columns, `owner_kind`,
 `oauth_grant_uuid`, `max_lifetime_days`, and a separate `labels` column. Product
 content stays on the product; labels live under `metadata.labels`. The grant id
-**is** `api_keys.uuid`. Owner kind is read from the principal.
+**is** `api_keys.public_id`. Owner kind is read from the principal.
 
 ## `restrictions` JSON (version 1)
 
@@ -160,10 +165,13 @@ Every activity written under a key **must** carry `api_key_id` set to the key's
 ## Timestamps
 
 Store in UTC. Products assert `app.timezone = UTC` in a conformance check. Wire
-format is RFC 3339. Future-dated columns (`expires_at`,
-`previous_key_valid_until`) use `dateTime`, not MySQL `TIMESTAMP`.
+format is RFC 3339. Every date column is `dateTime`, never MySQL `TIMESTAMP`:
+`TIMESTAMP` ends in 2038 and converts through the session time zone, and
+future-dated columns (`expires_at`, `previous_key_valid_until`) can pass 2038.
+Past-event and bookkeeping stamps follow the same rule, so one column type
+covers the table.
 
-## Personal data erasure
+## Personal data export and erasure
 
 The product's erasure orchestrator resolves `Qiick\ApiKeys\Erasure\ApiKeysEraser`
 from the container. Bind `ApiKeyErasureRepositoryContract` to the product's
@@ -214,3 +222,26 @@ After the outermost commit, the eraser clears the cache entries and dispatches
 If the cache fails after the database commits, retry from the encrypted
 snapshot. Mark the step done only after the commit and cleanup return. A dry
 run reports prospective counts without erasing or dispatching.
+
+### Export (GDPR Art. 15 / 20)
+
+The product's export orchestrator resolves `Qiick\ApiKeys\Export\ApiKeysExporter`
+and calls `export($userId, $userPublicId, $publicIds)` with the same trusted
+snapshot it gives the eraser. Bind `ApiKeyExportRepositoryContract` to the
+product adapter: `exportForUser()` returns, in one consistent read, the keys
+the subject owns now (`owned`) and other owners' keys the subject created or
+revoked (`attributed`), read-only. The exporter keeps only the documented
+columns (see `docs/public-api.md`), so token hashes, claim tokens, internal IDs
+and product columns never leave. An organisation scope throws
+`OrganisationScopeUnsupportedException`, as for erasure.
+
+**Excluded from the export: the cache.** The per-key attempt counters (minute,
+day and month windows, with their timers) and the legacy-format warning markers
+are short-lived operational data: the counters expire within their window
+(at most 30 days) and a marker only records that a warning was sent. The
+exporter never reads the cache, because a read can itself expire or delete an
+entry, and lists the `cache:<store>` stores with no rows so its store names
+match the eraser's. The eraser still removes these entries. Products copy this
+note into their privacy page (F29 / F37): the export leaves out rate-limit
+counters and warning markers, which expire on their own and are erased with
+the person.

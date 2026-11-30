@@ -17,7 +17,7 @@ final class ExpiryNoticeClaimSchema
     {
         return <<<'SQL'
             CREATE TABLE api_keys (
-                uuid TEXT PRIMARY KEY NOT NULL,
+                public_id TEXT PRIMARY KEY NOT NULL,
                 expires_at TEXT NULL,
                 revoked_at TEXT NULL,
                 expiry_notified_at TEXT NULL,
@@ -31,7 +31,7 @@ final class ExpiryNoticeClaimSchema
     {
         return <<<'SQL'
             CREATE TABLE api_keys (
-                uuid CHAR(36) PRIMARY KEY NOT NULL,
+                public_id CHAR(36) PRIMARY KEY NOT NULL,
                 expires_at DATETIME NULL,
                 revoked_at DATETIME NULL,
                 expiry_notified_at DATETIME NULL,
@@ -45,7 +45,7 @@ final class ExpiryNoticeClaimSchema
     {
         return <<<'SQL'
             CREATE TABLE api_keys (
-                uuid UUID PRIMARY KEY NOT NULL,
+                public_id UUID PRIMARY KEY NOT NULL,
                 expires_at TIMESTAMPTZ NULL,
                 revoked_at TIMESTAMPTZ NULL,
                 expiry_notified_at TIMESTAMPTZ NULL,

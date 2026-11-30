@@ -46,7 +46,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         private ?\DateTimeImmutable $expiryNoticeClaimedAt = null,
         private ?\DateTimeImmutable $revokedAt = null,
         private string|int|null $revokedByIdentifier = null,
-        private ?ApiKeyRevocationReasonEnum $revokedReason = null,
+        private ?ApiKeyRevocationReasonEnum $revocationReason = null,
         private ?string $revocationNote = null,
         private ?\DateTimeImmutable $exposedAt = null,
         private ?string $exposureSource = null,
@@ -183,9 +183,9 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         return $this->revokedByIdentifier;
     }
 
-    public function revokedReason(): ?ApiKeyRevocationReasonEnum
+    public function revocationReason(): ?ApiKeyRevocationReasonEnum
     {
-        return $this->revokedReason;
+        return $this->revocationReason;
     }
 
     public function revocationNote(): ?string
@@ -339,13 +339,13 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
     public function withRevocation(
         ?\DateTimeImmutable $revokedAt,
         string|int|null $revokedByIdentifier,
-        ?ApiKeyRevocationReasonEnum $revokedReason,
+        ?ApiKeyRevocationReasonEnum $revocationReason,
         ?string $revocationNote = null,
     ): self {
         $clone = clone $this;
         $clone->revokedAt = $revokedAt;
         $clone->revokedByIdentifier = $revokedByIdentifier;
-        $clone->revokedReason = $revokedReason;
+        $clone->revocationReason = $revocationReason;
         $clone->revocationNote = $revocationNote;
 
         return $clone;

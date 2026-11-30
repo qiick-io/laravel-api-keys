@@ -230,11 +230,11 @@ it('L1/L2: day and month buckets are enforced and rateLimit returns a list', fun
     );
 
     $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
-    expect($limiter->hitsFor('api-key:quota-1:day'))->toBe(1)
-        ->and($limiter->hitsFor('api-key:quota-1:month'))->toBe(1)
+    expect($limiter->hitsFor('api-keys:v1:key:quota-1:day'))->toBe(1)
+        ->and($limiter->hitsFor('api-keys:v1:key:quota-1:month'))->toBe(1)
         ->and($limiter->lastDecaySeconds)->toBe([
-            'api-key:quota-1:day' => 86_400,
-            'api-key:quota-1:month' => 2_592_000,
+            'api-keys:v1:key:quota-1:day' => 86_400,
+            'api-keys:v1:key:quota-1:month' => 2_592_000,
         ]);
 
     $authorizer = (new FakeKeyAuthorizer)->withRateLimits([
@@ -255,7 +255,7 @@ it('F3/F4: revocation attribution and last_used_user_agent are on the record con
         ->withMetadata(['labels' => ['env' => 'test']]);
 
     expect($record->revokedByIdentifier())->toBe(7)
-        ->and($record->revokedReason())->toBe(ApiKeyRevocationReasonEnum::Exposure)
+        ->and($record->revocationReason())->toBe(ApiKeyRevocationReasonEnum::Exposure)
         ->and($record->revocationNote())->toBe('scanner hit')
         ->and($record->lastUsedUserAgent())->toBe('PestAgent/1.0')
         ->and($record->metadata()['labels']['env'])->toBe('test');
@@ -361,7 +361,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
             expect($rejection->errorCode())->toBe('invalid_token');
         }
 
-        expect($limiter->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe($index + 1);
+        expect($limiter->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe($index + 1);
     }
 });
 

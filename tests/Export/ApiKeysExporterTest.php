@@ -185,8 +185,18 @@ it('X6: shows a credential the subject created or revoked for another user only 
         'revoked_at' => '2026-11-29T10:00:00+00:00',
     ]);
 
-    foreach ([...$other->identifiers, ...$other->otherPersonalValues, $other->publicIds[0], $other->userId] as $otherValue) {
+    foreach ([...$other->identifiers, $other->publicIds[0]] as $otherValue) {
         expect($encoded)->not->toContain($otherValue);
+    }
+
+    // Short values (a random IP, a user ID) can be substrings of the subject's own: compare whole values.
+    $exportedValues = [];
+    array_walk_recursive($export, static function (mixed $value) use (&$exportedValues): void {
+        $exportedValues[] = (string) $value;
+    });
+
+    foreach ([...$other->otherPersonalValues, $other->userId] as $otherValue) {
+        expect($exportedValues)->not->toContain($otherValue);
     }
 });
 

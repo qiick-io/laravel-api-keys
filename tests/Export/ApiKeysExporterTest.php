@@ -107,6 +107,8 @@ it('X4: leaves out token hashes, the claim token and internal IDs', function ():
     expect($encoded)->not->toContain('"id"')
         ->not->toContain('"created_by"')
         ->not->toContain('"revoked_by"')
+        ->not->toContain('"key_hash"')
+        ->not->toContain('"previous_key_hash"')
         ->not->toContain('"expiry_notice_claim')
         ->not->toContain((string) $stored->id);
 });
@@ -160,7 +162,7 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
     }
 });
 
-it('X6: shows another owner\'s credential only as created or revoked by the subject', function (): void {
+it('X6: shows a credential the subject created or revoked for another user only as a reference', function (): void {
     [$fixture, $subject] = seededExportSubject();
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
@@ -178,6 +180,7 @@ it('X6: shows another owner\'s credential only as created or revoked by the subj
         'is_creator' => true,
         'is_revoker' => false,
         'uuid' => $other->publicIds[1],
+        'credential_kind' => 'oauth_grant',
         'created_at' => $export['api_keys']['rows'][1]['created_at'],
         'revoked_at' => '2026-11-29T10:00:00+00:00',
     ]);

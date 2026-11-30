@@ -19,9 +19,10 @@ use Throwable;
  *
  * It mirrors `ApiKeysEraser`: the same arguments, the same matching, and the
  * same store names as the eraser's `ErasureReport`. It writes nothing, logs
- * nothing and dispatches nothing. Token hashes, claim tokens and internal IDs
- * never leave: each row carries only the columns listed below, and timestamps
- * are RFC 3339 UTC strings.
+ * nothing and dispatches nothing. Full rows only for credentials the person
+ * owns; another owner's key they created or revoked is a reference. Internal
+ * security digests (token hashes, the claim token) and internal IDs are left
+ * out entirely: the person never set them. Timestamps are RFC 3339 UTC.
  */
 final class ApiKeysExporter
 {
@@ -221,13 +222,14 @@ final class ApiKeysExporter
     }
 
     /**
-     * Another owner's credential only shows that the subject created or revoked it, and when.
+     * Another owner's credential is a reference only: its type and public ID,
+     * whether the subject created or revoked it, and when. Never its values.
      *
      * @return list<string>
      */
     private function attributedColumns(): array
     {
-        return ['uuid', 'created_at', 'revoked_at'];
+        return ['uuid', 'credential_kind', 'created_at', 'revoked_at'];
     }
 
     /** @return list<string> */

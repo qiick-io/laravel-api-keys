@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\DB;
 use Qiick\ApiKeys\Contracts\ApiKeyExportRepositoryContract;
 
 /**
- * A product export adapter over the reference schema. It matches credentials
- * exactly as ReferenceErasureRepository does.
+ * A product export adapter over the reference schema. Unlike erasure, which
+ * acts on the snapshot, export reads ownership from the current rows.
  */
 final class ReferenceExportRepository implements ApiKeyExportRepositoryContract
 {
@@ -18,21 +18,23 @@ final class ReferenceExportRepository implements ApiKeyExportRepositoryContract
         #[\SensitiveParameter] string $userPublicId,
         #[\SensitiveParameter] array $publicIds,
     ): array {
-        $connection = DB::connection('api_keys_erasure');
-        $owned = $connection->table('api_keys')
-            ->whereIn('owner_principal_id', [$userPublicId, ...$publicIds])
-            ->orWhereIn('public_id', $publicIds)
+        $subjectPublicIds = [$userPublicId, ...$publicIds];
+        // One read decides ownership on the current rows: a key UUID from the
+        // snapshot does not make a reassigned key the subject's.
+        $credentials = DB::connection('api_keys_erasure')->table('api_keys')
+            ->where(fn ($query) => $query->whereIn('owner_principal_id', $subjectPublicIds)
+                ->orWhere('created_by', $userId)
+                ->orWhere('revoked_by', $userId))
             ->orderBy('id')
-            ->get();
-        $attributed = $connection->table('api_keys')
-            ->whereNotIn('id', $owned->pluck('id')->all())
-            ->where(fn ($query) => $query->where('created_by', $userId)->orWhere('revoked_by', $userId))
-            ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(static fn (object $row): array => (array) $row);
+        [$owned, $attributed] = $credentials->partition(
+            static fn (array $row): bool => in_array($row['owner_principal_id'], $subjectPublicIds, true),
+        );
 
         return [
-            'owned' => $owned->map(static fn (object $row): array => (array) $row)->values()->all(),
-            'attributed' => $attributed->map(static fn (object $row): array => (array) $row)->values()->all(),
+            'owned' => $owned->values()->all(),
+            'attributed' => $attributed->values()->all(),
         ];
     }
 }

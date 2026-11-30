@@ -214,3 +214,17 @@ it('redacts database and cache read failures before returning them to the produc
         expect($exception->getMessage())->toBe($message)->and($exception->getPrevious())->toBeNull();
     })->and(DB::table('api_keys')->where('public_id', $subject->publicIds[1])->exists())->toBeTrue();
 })->with([true, false]);
+
+it('also erases the permanent beta-prefix warning marker', function (): void {
+    $keyPublicId = (string) Str::uuid();
+    $betaMarker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    Cache::forever($betaMarker, 'sent');
+    Cache::forever($marker, 'sent');
+
+    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
+
+    expect($report->changed())->toBe(2)
+        ->and(Cache::has($betaMarker))->toBeFalse()
+        ->and(Cache::has($marker))->toBeFalse();
+});

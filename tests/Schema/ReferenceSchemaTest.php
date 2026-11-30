@@ -74,3 +74,10 @@ it('finds a key prefix only by its exact bytes', function (): void {
     expect(DB::table('api_keys')->where('key_prefix', 'ppp_live_AbCdEfGh')->value('id'))->toBe($stored->id)
         ->and(DB::table('api_keys')->where('key_hash', strtoupper($stored->key_hash))->exists())->toBeFalse();
 });
+
+it('keeps created_at and updated_at non-null', function (): void {
+    $nullableByColumn = array_column(Schema::getColumns('api_keys'), 'nullable', 'name');
+
+    expect($nullableByColumn['created_at'])->toBeFalse()
+        ->and($nullableByColumn['updated_at'])->toBeFalse();
+});

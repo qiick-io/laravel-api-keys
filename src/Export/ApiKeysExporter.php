@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Export;
 
+use Illuminate\Cache\DatabaseStore;
+use Illuminate\Cache\FileStore;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -67,6 +71,7 @@ final class ApiKeysExporter
 
         $keyIdsByPublicId = [];
         $rows = [];
+        $attributedCredentials = $credentials['attributed'];
 
         foreach ($credentials['owned'] as $credential) {
             $keyId = $credential['id'] ?? null;
@@ -76,18 +81,28 @@ final class ApiKeysExporter
                 throw new RuntimeException('API key export rows need their id and public_id columns.');
             }
 
+            // A key reassigned after the snapshot belongs to its current owner: the subject sees a reference at most.
+            if (! $this->isOwnedBySubject($credential, [$userPublicId, ...$publicIds])) {
+                $attributedCredentials[] = $credential;
+
+                continue;
+            }
+
             // The internal ID only addresses the cache buckets; it is not exported.
             $keyIdsByPublicId[$publicId] = $keyId;
             $rows[] = $this->relations($credential, $userId, isOwner: true) + $this->columns($credential, $this->ownedColumns());
         }
 
-        foreach ($credentials['attributed'] as $credential) {
-            $rows[] = $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
+        foreach ($attributedCredentials as $credential) {
+            if ($this->isSubject($credential['created_by'] ?? null, $userId) || $this->isSubject($credential['revoked_by'] ?? null, $userId)) {
+                $rows[] = $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
+            }
         }
 
         return [
             'api_keys' => ['basis' => self::PROVIDED, 'rows' => $rows],
-            ...$this->cacheStores($keyIdsByPublicId, $publicIds),
+            // Only the keys the subject owns now: a snapshot UUID may name a key that changed owner.
+            ...$this->cacheStores($keyIdsByPublicId),
         ];
     }
 
@@ -105,6 +120,21 @@ final class ApiKeysExporter
             'is_creator' => $this->isSubject($credential['created_by'] ?? null, $userId),
             'is_revoker' => $this->isSubject($credential['revoked_by'] ?? null, $userId),
         ];
+    }
+
+    /**
+     * Ownership is the row's current owner principal, never the snapshot's
+     * key UUIDs. A product without principals leaves the column out or null,
+     * and its repository's match stands.
+     *
+     * @param  array<string, mixed>  $credential
+     * @param  list<string>  $subjectPublicIds
+     */
+    private function isOwnedBySubject(#[\SensitiveParameter] array $credential, #[\SensitiveParameter] array $subjectPublicIds): bool
+    {
+        $ownerPrincipalId = $credential['owner_principal_id'] ?? null;
+
+        return ! is_string($ownerPrincipalId) || in_array(strtolower($ownerPrincipalId), array_map(strtolower(...), $subjectPublicIds), true);
     }
 
     private function isSubject(mixed $storedUserId, string $userId): bool
@@ -170,17 +200,16 @@ final class ApiKeysExporter
 
     /**
      * @param  array<string, int|string>  $keyIdsByPublicId
-     * @param  list<string>  $publicIds
      * @return array<string, array{basis: 'observed', rows: list<array<string, scalar|null>>}>
      */
-    private function cacheStores(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
+    private function cacheStores(#[\SensitiveParameter] array $keyIdsByPublicId): array
     {
         $stores = [];
 
         try {
-            foreach (SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds) as $store => $entries) {
+            foreach (SubjectCacheEntries::byStore($keyIdsByPublicId, []) as $store => $entries) {
                 // Reading the store itself dispatches no cache hit/miss events with the subject's keys.
-                $values = Cache::store($store)->getStore()->many(array_keys($entries));
+                $values = $this->readWithoutWriting(Cache::store($store)->getStore(), array_keys($entries));
                 $rows = [];
 
                 foreach ($entries as $cacheKey => $entry) {
@@ -202,6 +231,41 @@ final class ApiKeysExporter
         }
 
         return $stores;
+    }
+
+    /**
+     * Laravel's database and file stores delete an expired entry when they read
+     * it. The export must not write: the database read runs in a transaction
+     * that is rolled back, and expired files are skipped before the read.
+     * Redis and Memcached expire entries themselves; the array store lives in
+     * the process only.
+     *
+     * @param  list<string>  $cacheKeys
+     * @return array<mixed> Cache key => value, null when absent.
+     */
+    private function readWithoutWriting(Store $store, array $cacheKeys): array
+    {
+        if ($store instanceof DatabaseStore) {
+            $connection = $store->getConnection();
+            $connection->beginTransaction();
+
+            try {
+                return $store->many($cacheKeys);
+            } finally {
+                $connection->rollBack();
+            }
+        }
+
+        if ($store instanceof FileStore) {
+            // The store's own clock, so a travelled test clock and the store agree.
+            $cacheKeys = array_filter($cacheKeys, static function (string $cacheKey) use ($store): bool {
+                $path = $store->path($cacheKey);
+
+                return is_file($path) && Carbon::now()->getTimestamp() < (int) file_get_contents($path, length: 10);
+            });
+        }
+
+        return $store->many($cacheKeys);
     }
 
     /**

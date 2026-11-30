@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\DatabaseStore;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -203,6 +204,8 @@ it('X6: shows a credential the subject created or revoked for another user only 
 it('X7: exports the subject\'s cache entries with their key and kind, never the bucket names', function (): void {
     [, $subject] = seededExportSubject();
     $keyPublicId = $subject->publicIds[1];
+    // A permanent marker from the betas, before the key prefix was versioned.
+    Cache::forever('api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF, 'sent');
 
     $export = exportFor($subject);
     $attemptRows = $export['cache:'.config('api-keys.cache_store')]['rows'];
@@ -216,20 +219,90 @@ it('X7: exports the subject\'s cache entries with their key and kind, never the 
         ->and($attemptRows[1]['value'])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/')
         ->and($export['cache:array']['rows'])->toBe([
             ['public_id' => $keyPublicId, 'entry' => 'legacy_format_warning', 'value' => 'sent'],
+            ['public_id' => $keyPublicId, 'entry' => 'legacy_format_warning', 'value' => 'sent'],
         ])
-        ->and(json_encode($export, JSON_THROW_ON_ERROR))->not->toContain('api-keys:v1:');
+        ->and(json_encode($export, JSON_THROW_ON_ERROR))->not->toContain('api-keys:');
 });
 
-it('X8: finds warning markers by snapshot UUID even when the credential row has gone', function (): void {
-    $keyPublicId = (string) Str::uuid();
-    Cache::forever('api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF, 'sent');
+it('X8: decides ownership on the current rows, never on snapshot UUIDs', function (): void {
+    [$fixture, $subject] = seededExportSubject();
+    $newOwner = $fixture->makePerson();
+    $keyPublicId = $subject->publicIds[1];
+    // The key moved to another principal after the snapshot; the subject still created it.
+    DB::table('api_keys')->where('public_id', $keyPublicId)->update(['owner_principal_id' => $newOwner->publicIds[0], 'revoked_by' => null]);
+    $staleMarker = 'api-keys:v1:legacy-format-warning:'.(string) Str::uuid().':'.ErasureTestCase::LEGACY_CUTOFF;
+    Cache::forever($staleMarker, 'sent');
 
-    $export = app(ApiKeysExporter::class)->export('987654321', (string) Str::uuid(), [(string) Str::uuid(), $keyPublicId]);
+    $export = exportFor($subject);
 
-    expect($export['api_keys']['rows'])->toBe([])
+    expect($export['api_keys']['rows'])->toHaveCount(1)
+        ->and($export['api_keys']['rows'][0])->toBe([
+            'is_owner' => false,
+            'is_creator' => true,
+            'is_revoker' => false,
+            'public_id' => $keyPublicId,
+            'credential_kind' => 'oauth_grant',
+            'created_at' => $export['api_keys']['rows'][0]['created_at'],
+            'revoked_at' => null,
+        ])
         ->and($export['cache:'.config('api-keys.cache_store')]['rows'])->toBe([])
-        ->and($export['cache:array']['rows'])->toBe([['public_id' => $keyPublicId, 'entry' => 'legacy_format_warning', 'value' => 'sent']]);
+        ->and($export['cache:array']['rows'])->toBe([])
+        ->and(json_encode($export, JSON_THROW_ON_ERROR))->not->toContain($subject->otherPersonalValues[0]);
 });
+
+it('treats a row the repository calls owned but another principal owns as a reference', function (): void {
+    app()->instance(ApiKeyExportRepositoryContract::class, new class implements ApiKeyExportRepositoryContract
+    {
+        public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
+        {
+            return ['owned' => [
+                ['id' => 1, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000a', 'owner_principal_id' => '0195d7a4-6bd6-7000-8000-0000000000ff', 'created_by' => null, 'last_used_ip' => '198.51.100.7'],
+                ['id' => 2, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000b', 'owner_principal_id' => '0195d7a4-6bd6-7000-8000-0000000000ff', 'created_by' => $userId, 'last_used_ip' => '198.51.100.8'],
+                ['id' => 3, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000c', 'owner_principal_id' => strtoupper($publicIds[0]), 'last_used_ip' => '198.51.100.9'],
+                ['id' => 4, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000d', 'owner_principal_id' => strtolower($publicIds[1]), 'last_used_ip' => '198.51.100.10'],
+                ['id' => 5, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000e', 'owner_principal_id' => $userPublicId, 'last_used_ip' => '198.51.100.11'],
+                ['id' => 6, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000f', 'owner_principal_id' => '0195d7a4-6bd6-7000-8000-0000000000ff', 'revoked_by' => (int) $userId, 'last_used_ip' => '198.51.100.12'],
+            ], 'attributed' => []];
+        }
+    });
+
+    // UUIDs compare case-insensitively on both sides.
+    $rows = app(ApiKeysExporter::class)->export('42', '0195d7a4-6bd6-7000-8000-000000000001', [
+        '0195d7a4-6bd6-7000-8000-0000000000aa',
+        '0195D7A4-6BD6-7000-8000-0000000000BB',
+    ])['api_keys']['rows'];
+
+    expect(array_column($rows, 'is_owner', 'public_id'))->toBe([
+        '0195d7a4-6bd6-7000-8000-00000000000c' => true,
+        '0195d7a4-6bd6-7000-8000-00000000000d' => true,
+        '0195d7a4-6bd6-7000-8000-00000000000e' => true,
+        '0195d7a4-6bd6-7000-8000-00000000000b' => false,
+        '0195d7a4-6bd6-7000-8000-00000000000f' => false,
+    ])->and(array_column($rows, 'last_used_ip'))->toBe(['198.51.100.9', '198.51.100.10', '198.51.100.11']);
+});
+
+it('leaves expired database and file cache entries in place', function (string $attemptStore): void {
+    config()->set('api-keys.cache_store', $attemptStore);
+    [, $subject] = seededExportSubject();
+    $keyId = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->value('id');
+    $bucket = 'api-keys:v1:key:'.$keyId.':day';
+    $store = Cache::store($attemptStore)->getStore();
+    $store->put($bucket, 5, 1);
+    // Exactly at the expiry second: the store already treats the entry as expired.
+    $this->travel(1)->seconds();
+
+    if ($store instanceof DatabaseStore) {
+        $rowCount = fn (): int => $store->getConnection()->table('cache')->count();
+    } else {
+        $rowCount = fn (): int => (int) is_file($store->path($bucket));
+    }
+    $before = $rowCount();
+
+    $rows = exportFor($subject)['cache:'.$attemptStore]['rows'];
+
+    expect(array_column($rows, 'entry'))->not->toContain('attempts_day')
+        ->and($rowCount())->toBe($before)->toBeGreaterThan(0);
+})->with(['database', 'api-key-attempts']);
 
 it('X9: refuses invalid input and organisation scopes without echoing them', function (array $arguments, string $exception, string $message): void {
     expect(fn () => app(ApiKeysExporter::class)->export(...$arguments))->toThrow($exception, $message);

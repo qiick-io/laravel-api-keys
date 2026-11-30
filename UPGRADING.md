@@ -107,8 +107,10 @@ after stable through forward migrations.
   `expiry_notice_claimed_at`, `last_used_at`, `last_rotated_at`,
   `exposed_at`, `revoked_at`, `created_at` and `updated_at` join
   `expires_at` and `previous_key_valid_until`. Use `$table->dateTime(...)`
-  (or `$table->datetimes()` for the pair) with no database default:
-  Eloquent writes them from the UTC app clock.
+  with no database default: Eloquent writes them from the UTC app clock.
+  Declare `created_at` and `updated_at` explicitly as non-null
+  (`$table->dateTime('created_at'); $table->dateTime('updated_at');`), not
+  with `$table->datetimes()`, which makes them nullable.
 - **NO PAD binary collation** on MySQL and MariaDB for `key_prefix`,
   `key_hash`, `previous_key_prefix`, `previous_key_hash` and
   `expiry_notice_claim_token`: `utf8mb4_0900_bin` (MySQL) and
@@ -119,9 +121,15 @@ after stable through forward migrations.
 - **Cache keys carry a version segment**: `api-key:{id}` is now
   `api-keys:v1:key:{id}`, `api-key-failures:` is `api-keys:v1:failures:` and
   `api-keys:legacy-format-warning:` is `api-keys:v1:legacy-format-warning:`.
-  Attempt counters restart once at the deploy. A legacy-format warning
-  already sent is sent once more unless the product copies its markers to
-  the new keys first. A product `KeyAuthorizerContract` that builds its own
+  Attempt counters restart once at the deploy. The legacy-format warning
+  markers are permanent, so retire the beta ones: before deploying, copy
+  each `api-keys:legacy-format-warning:{uuid}:{cutoff}` value to
+  `api-keys:v1:legacy-format-warning:{uuid}:{cutoff}` on the default cache
+  store, then delete the old key (a store without key listing, such as
+  Memcached, can skip the copy and accept one repeated warning per key).
+  Without the copy, a warning already sent is sent once more. Until 2.0 the
+  eraser and exporter also cover the old key, so an unretired marker is
+  still erased. A product `KeyAuthorizerContract` that builds its own
   buckets from `RateLimitDecision::API_KEY_BUCKET_PREFIX` follows
   automatically; one that hard-codes `api-key:` must update it.
 - **GDPR export (fleet F37):** `Export\ApiKeysExporter` mirrors

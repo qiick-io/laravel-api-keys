@@ -48,6 +48,8 @@ final class SubjectCacheEntries
             foreach ([...array_keys($keyIdsByPublicId), ...$publicIds] as $publicId) {
                 $marker = LegacyCutoff::warningKey($publicId, $legacyCutoff);
                 $entriesByStore[$defaultStore][$marker] = ['publicId' => $publicId, 'entry' => 'legacy_format_warning'];
+                $betaMarker = LegacyCutoff::BETA_WARNING_KEY_PREFIX.substr($marker, strlen(LegacyCutoff::WARNING_KEY_PREFIX));
+                $entriesByStore[$defaultStore][$betaMarker] = ['publicId' => $publicId, 'entry' => 'legacy_format_warning'];
             }
         }
 

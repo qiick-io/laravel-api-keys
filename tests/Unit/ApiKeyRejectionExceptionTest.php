@@ -165,6 +165,7 @@ it('translates messages via the translator hook but never the error code', funct
         return match ($key) {
             'api_keys.invalid_token' => 'Chiave non valida.',
             'api_keys.insufficient_scope' => 'Manca lo scope :scope.',
+            'api_keys.too_many_requests' => 'Troppe richieste.',
             default => $key,
         };
     });
@@ -177,7 +178,9 @@ it('translates messages via the translator hook but never the error code', funct
             ->and($invalid->errorCode())->toBe('invalid_token')
             ->and($scope->getMessage())->toBe('Manca lo scope items:read.')
             ->and($scope->errorCode())->toBe('insufficient_scope')
-            ->and($scope->render()->getData(true)['error'])->toBe('insufficient_scope');
+            ->and($scope->render()->getData(true)['error'])->toBe('insufficient_scope')
+            // The key carries the F11 code name, like the other refusals.
+            ->and(ApiKeyRejectionException::rateLimited(1)->getMessage())->toBe('Troppe richieste.');
     } finally {
         ApiKeyRejectionException::setTranslator(null);
     }

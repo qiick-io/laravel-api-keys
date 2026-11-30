@@ -20,7 +20,7 @@ interface ApiKeyExportRepositoryContract
      * owner column. `attributed` holds other owners' keys whose `created_by` or
      * `revoked_by` is the subject. Each row is the stored `api_keys` row as an
      * array (cast a query builder `stdClass` with `(array)`), with at least
-     * `id`, `uuid`, `created_by` and `revoked_by`. The exporter picks the
+     * `id`, `public_id`, `created_by` and `revoked_by`. The exporter picks the
      * columns it returns, so extra product columns and secrets never leave.
      *
      * @param  list<string>  $publicIds  Trusted snapshot of principal and key UUIDs.

@@ -31,7 +31,7 @@ it('clears owned credential caches quietly at the outer commit and preserves thi
     $fixture->seed($subject, null);
     $fixture->seed($other, null);
 
-    $otherKey = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $otherKey = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $otherKey->update(['created_by' => $subject->userId, 'revoked_by' => $subject->userId, 'revocation_note' => $subject->identifiers[0]]);
 
     $leaseKey = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
@@ -103,7 +103,7 @@ it('scrubs the subject from third-party free text without an attribution match',
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
     [$email, $username, $displayName] = $subject->identifiers;
-    $key = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $key = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $key->update([
         'name' => "Proxy for {$displayName}",
         'description' => 'Contact '.strtoupper($email),
@@ -161,7 +161,7 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
     $keyPublicId = $subject->publicIds[1];
-    $key = DB::table('api_keys')->where('uuid', $keyPublicId);
+    $key = DB::table('api_keys')->where('public_id', $keyPublicId);
     $keyId = $key->value('id');
     $monthBucket = 'api-keys:v1:key:'.$keyId.':month';
     $store->shouldReceive('forget')->with($monthBucket)->once()->andReturnFalse();
@@ -212,5 +212,5 @@ it('redacts database and cache read failures before returning them to the produc
 
     expect($erase)->toThrow(function (RuntimeException $exception) use ($message): void {
         expect($exception->getMessage())->toBe($message)->and($exception->getPrevious())->toBeNull();
-    })->and(DB::table('api_keys')->where('uuid', $subject->publicIds[1])->exists())->toBeTrue();
+    })->and(DB::table('api_keys')->where('public_id', $subject->publicIds[1])->exists())->toBeTrue();
 })->with([true, false]);

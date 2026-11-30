@@ -64,7 +64,7 @@ it('finds a key prefix only by its exact bytes', function (): void {
     $fixture = require __DIR__.'/../Erasure/fixture.php';
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
-    $stored = DB::table('api_keys')->where('uuid', $subject->publicIds[1])->sole();
+    $stored = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->sole();
     DB::table('api_keys')->where('id', $stored->id)->update(['key_prefix' => 'ppp_live_AbCdEfGh']);
 
     foreach (['ppp_live_abcdefgh', 'PPP_LIVE_ABCDEFGH', 'ppp_live_AbCdEfGh '] as $nearMiss) {

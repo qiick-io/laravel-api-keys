@@ -96,7 +96,7 @@ it('X3: writes nothing, dispatches nothing and leaves the cache as it was', func
 
 it('X4: leaves out token hashes, the claim token and internal IDs', function (): void {
     [, $subject] = seededExportSubject();
-    $stored = DB::table('api_keys')->where('uuid', $subject->publicIds[1])->sole();
+    $stored = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->sole();
 
     $encoded = json_encode(exportFor($subject), JSON_THROW_ON_ERROR);
 
@@ -115,7 +115,7 @@ it('X4: leaves out token hashes, the claim token and internal IDs', function ():
 
 it('X5: returns the subject\'s credential with every exported column, as JSON scalars and RFC 3339 UTC timestamps', function (): void {
     [, $subject] = seededExportSubject();
-    DB::table('api_keys')->where('uuid', $subject->publicIds[1])->update([
+    DB::table('api_keys')->where('public_id', $subject->publicIds[1])->update([
         'last_used_at' => '2026-11-30 08:15:00',
         'expiry_notified_at' => '2026-11-20 09:00:00',
         'exposed_at' => '2026-11-21 10:00:00',
@@ -130,7 +130,7 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
         'is_owner' => true,
         'is_creator' => true,
         'is_revoker' => true,
-        'uuid' => $subject->publicIds[1],
+        'public_id' => $subject->publicIds[1],
         'name' => $subject->identifiers[2],
         'description' => $subject->identifiers[0],
         'owner_principal_id' => $subject->publicIds[0],
@@ -145,7 +145,7 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
         'exposed_at' => '2026-11-21T10:00:00+00:00',
     ])->and(array_keys($row))->toBe([
         'is_owner', 'is_creator', 'is_revoker',
-        'uuid', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
+        'public_id', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
         'previous_key_prefix', 'previous_key_valid_until', 'credential_kind', 'oauth_client_id',
         'owner_principal_id', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
         'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at', 'expiry_notified_at',
@@ -166,7 +166,7 @@ it('X6: shows a credential the subject created or revoked for another user only 
     [$fixture, $subject] = seededExportSubject();
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
-    DB::table('api_keys')->where('uuid', $other->publicIds[1])->update([
+    DB::table('api_keys')->where('public_id', $other->publicIds[1])->update([
         'created_by' => $subject->userId,
         'revoked_by' => null,
         'revoked_at' => '2026-11-29 10:00:00',
@@ -179,7 +179,7 @@ it('X6: shows a credential the subject created or revoked for another user only 
         'is_owner' => false,
         'is_creator' => true,
         'is_revoker' => false,
-        'uuid' => $other->publicIds[1],
+        'public_id' => $other->publicIds[1],
         'credential_kind' => 'oauth_grant',
         'created_at' => $export['api_keys']['rows'][1]['created_at'],
         'revoked_at' => '2026-11-29T10:00:00+00:00',
@@ -257,14 +257,14 @@ it('redacts database, cache and row-shape failures', function (string $failure, 
 
             public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
             {
-                return ['owned' => [['id' => 1, 'uuid' => $userPublicId, 'last_used_at' => $this->personalValue]], 'attributed' => []];
+                return ['owned' => [['id' => 1, 'public_id' => $userPublicId, 'last_used_at' => $this->personalValue]], 'attributed' => []];
             }
         }),
         'row' => app()->instance(ApiKeyExportRepositoryContract::class, new class implements ApiKeyExportRepositoryContract
         {
             public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
             {
-                return ['owned' => [['uuid' => $userPublicId]], 'attributed' => []];
+                return ['owned' => [['public_id' => $userPublicId]], 'attributed' => []];
             }
         }),
     };
@@ -278,7 +278,7 @@ it('redacts database, cache and row-shape failures', function (string $failure, 
     'database' => ['database', 'API key export could not read its database rows.'],
     'cache' => ['cache', 'API key export could not read its cache entries.'],
     'timestamp' => ['timestamp', 'API key export found a malformed timestamp.'],
-    'row' => ['row', 'API key export rows need their id and uuid columns.'],
+    'row' => ['row', 'API key export rows need their id and public_id columns.'],
 ]);
 
 it('normalises decoded product values and date objects to JSON scalars', function (): void {
@@ -288,7 +288,7 @@ it('normalises decoded product values and date objects to JSON scalars', functio
         {
             return ['owned' => [[
                 'id' => 7,
-                'uuid' => '0195d7a4-6bd6-7000-8000-000000000007',
+                'public_id' => '0195d7a4-6bd6-7000-8000-000000000007',
                 'created_by' => (int) $userId,
                 'revoked_by' => [$userId],
                 'scopes' => ['posts:read'],
@@ -307,7 +307,7 @@ it('normalises decoded product values and date objects to JSON scalars', functio
         'is_owner' => true,
         'is_creator' => true,
         'is_revoker' => false,
-        'uuid' => '0195d7a4-6bd6-7000-8000-000000000007',
+        'public_id' => '0195d7a4-6bd6-7000-8000-000000000007',
         'scopes' => '["posts:read"]',
         'expires_at' => '2027-01-01T00:00:00+00:00',
         'last_used_at' => '2027-01-01T00:00:00+00:00',

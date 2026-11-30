@@ -21,7 +21,7 @@ final class ReferenceExportRepository implements ApiKeyExportRepositoryContract
         $connection = DB::connection('api_keys_erasure');
         $owned = $connection->table('api_keys')
             ->whereIn('owner_principal_id', [$userPublicId, ...$publicIds])
-            ->orWhereIn('uuid', $publicIds)
+            ->orWhereIn('public_id', $publicIds)
             ->orderBy('id')
             ->get();
         $attributed = $connection->table('api_keys')

@@ -29,6 +29,10 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and
+  `ExpiryNoticeClaimSql` matches on `public_id` (#125).
+- **Breaking:** the 429 translation key `api_keys.rate_limit_exceeded` is
+  `api_keys.too_many_requests`, named after its error code (#125).
 - **Breaking (reference schema):** `revoked_reason` is `revocation_reason`,
   and `ApiKeyRecordContract::revokedReason()` is `revocationReason()` (#125).
 - **Breaking (reference schema):** every date column is `dateTime`, including

@@ -43,8 +43,8 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
         $connection = $this->connection();
         $owned = $connection->table('api_keys')
             ->whereIn('owner_principal_id', [$userPublicId, ...$publicIds])
-            ->orWhereIn('uuid', $publicIds);
-        $keyIdsByPublicId = $owned->lockForUpdate()->pluck('id', 'uuid')->all();
+            ->orWhereIn('public_id', $publicIds);
+        $keyIdsByPublicId = $owned->lockForUpdate()->pluck('id', 'public_id')->all();
         // ponytail: the fixture is small enough to scan third-party rows.
         // A product with a large key table should stream its own candidates.
         $otherKeys = $connection->table('api_keys')
@@ -163,7 +163,7 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
     private function tombstoneValues(): array
     {
         return [
-            'uuid' => (string) Str::uuid(),
+            'public_id' => (string) Str::uuid(),
             'name' => 'Erased credential',
             'description' => null,
             'key_prefix' => Str::random(32),

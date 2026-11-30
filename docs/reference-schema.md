@@ -14,7 +14,7 @@ through additive migrations after the package is stable. See the product steps i
 | Column | Type | Null | Default | Index | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `id` | bigint unsigned, auto | no | — | PK | Internal only; never leave the database |
-| `uuid` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit. The reference uses the adopters' established `uuid` column. |
+| `public_id` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit; the fleet name (F8) for an id that leaves the database. Externa keeps its established `uuid` column as a declared divergence. |
 | `name` | string(255) | no | — | — | Display name |
 | `description` | text | yes | null | — | Optional longer copy |
 | `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
@@ -102,7 +102,7 @@ the `raw*()` accessors must return `getRawOriginal()`.
 `collection_slugs`, `role_id`, `read_only`, tenancy columns, `owner_kind`,
 `oauth_grant_uuid`, `max_lifetime_days`, and a separate `labels` column. Product
 content stays on the product; labels live under `metadata.labels`. The grant id
-**is** `api_keys.uuid`. Owner kind is read from the principal.
+**is** `api_keys.public_id`. Owner kind is read from the principal.
 
 ## `restrictions` JSON (version 1)
 

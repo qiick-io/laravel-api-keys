@@ -96,6 +96,10 @@ and recreate the table (`migrate:fresh --seed` locally; a beta install with
 data needs a fresh database or a hand-written conversion). Externa adopts
 after stable through forward migrations.
 
+- **Rename `uuid` to `public_id`**, the fleet name (F8) for an id that leaves
+  the database. `ExpiryNoticeClaimSql` now matches `WHERE public_id = ?`; the
+  export rows carry `public_id`. Externa keeps `uuid` as a declared divergence
+  and binds its own claim statements or a view until it migrates.
 - **Rename `revoked_reason` to `revocation_reason`**, the name mcp-oauth uses
   for the same value on the same grant rows.
 - **Every date column is `dateTime`**, never MySQL `TIMESTAMP` (2038 limit and
@@ -125,6 +129,9 @@ after stable through forward migrations.
   on the erasure adapter) and call the exporter from the product's export
   orchestrator. See the
   [export contract](docs/reference-schema.md#export-gdpr-art-15--20).
+- **Translation key `api_keys.rate_limit_exceeded` is `api_keys.too_many_requests`**,
+  named after the error code like every other refusal key. A product that
+  overrides the 429 message renames its translation.
 - `FakeKeyAuthorizer::withRateLimit()`, deprecated since 0.2, is gone: use
   `withRateLimits([$decision])`.
 
@@ -132,10 +139,12 @@ after stable through forward migrations.
 
 | Beta name | 1.0 name |
 | --- | --- |
+| column `api_keys.uuid` | column `api_keys.public_id` |
 | column `api_keys.revoked_reason` | column `api_keys.revocation_reason` |
 | `ApiKeyRecordContract::revokedReason()` | `ApiKeyRecordContract::revocationReason()` |
 | `InMemoryApiKeyRecord` argument `revokedReason` (constructor, `withRevocation()`) | `revocationReason` |
 | `FakeKeyAuthorizer::withRateLimit($decision)` | `FakeKeyAuthorizer::withRateLimits([$decision])` |
+| translation key `api_keys.rate_limit_exceeded` | `api_keys.too_many_requests` (the F11 error code) |
 | cache key `api-key:{id}` | `api-keys:v1:key:{id}` |
 | cache key `api-key-failures:{tier}:{network}` | `api-keys:v1:failures:{tier}:{network}` |
 | cache key `api-keys:legacy-format-warning:{uuid}:{cutoff}` | `api-keys:v1:legacy-format-warning:{uuid}:{cutoff}` |

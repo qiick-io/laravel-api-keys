@@ -35,7 +35,7 @@ final class ReferenceApiKeysSchema
     public static function define(Blueprint $table, string $driver): void
     {
         $table->id();
-        $table->uuid('uuid')->unique();
+        $table->uuid('public_id')->unique();
         $table->string('name');
         $table->text('description')->nullable();
         self::caseExact($table->string('key_prefix', 32)->unique(), $driver);

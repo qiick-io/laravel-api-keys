@@ -70,10 +70,10 @@ final class ApiKeysExporter
 
         foreach ($credentials['owned'] as $credential) {
             $keyId = $credential['id'] ?? null;
-            $publicId = $credential['uuid'] ?? null;
+            $publicId = $credential['public_id'] ?? null;
 
             if (! is_string($publicId) || (! is_int($keyId) && ! is_string($keyId))) {
-                throw new RuntimeException('API key export rows need their id and uuid columns.');
+                throw new RuntimeException('API key export rows need their id and public_id columns.');
             }
 
             // The internal ID only addresses the cache buckets; it is not exported.
@@ -212,7 +212,7 @@ final class ApiKeysExporter
     private function ownedColumns(): array
     {
         return [
-            'uuid', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
+            'public_id', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
             'previous_key_prefix', 'previous_key_valid_until', 'credential_kind', 'oauth_client_id',
             'owner_principal_id', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
             'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at', 'expiry_notified_at',
@@ -229,7 +229,7 @@ final class ApiKeysExporter
      */
     private function attributedColumns(): array
     {
-        return ['uuid', 'credential_kind', 'created_at', 'revoked_at'];
+        return ['public_id', 'credential_kind', 'created_at', 'revoked_at'];
     }
 
     /** @return list<string> */

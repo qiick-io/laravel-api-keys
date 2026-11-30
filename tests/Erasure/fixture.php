@@ -38,7 +38,7 @@ return new class implements ErasureFixture
     public function tables(): array
     {
         return ['api_keys' => array_fill_keys([
-            'uuid', 'name', 'description', 'key_prefix', 'key_hash',
+            'public_id', 'name', 'description', 'key_prefix', 'key_hash',
             'previous_key_prefix', 'previous_key_hash', 'oauth_client_id', 'owner_principal_id',
             'created_by', 'scopes', 'ip_allowlist', 'restrictions', 'metadata',
             'expiry_notice_claim_token', 'last_used_ip', 'last_used_user_agent', 'revoked_by', 'revocation_note',
@@ -78,7 +78,7 @@ return new class implements ErasureFixture
     {
         DB::table('api_keys')->insert([
             'id' => $this->keyId($person),
-            'uuid' => $person->publicIds[1],
+            'public_id' => $person->publicIds[1],
             'name' => $person->identifiers[2],
             'description' => $person->identifiers[0],
             'key_prefix' => Str::random(32),

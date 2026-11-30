@@ -46,7 +46,7 @@ final class ExpiryNoticeClaimSql
     }
 
     /**
-     * Bindings: claimed_at, claim_token, uuid, expires_from, expires_until
+     * Bindings: claimed_at, claim_token, public_id, expires_from, expires_until
      * ({@see expiryWindow()} of the selected expiry), lease_cutoff
      * (claimed_at - lease). Win when rowCount() === 1.
      */
@@ -55,7 +55,7 @@ final class ExpiryNoticeClaimSql
         return <<<'SQL'
             UPDATE api_keys
             SET expiry_notice_claimed_at = ?, expiry_notice_claim_token = ?
-            WHERE uuid = ?
+            WHERE public_id = ?
               AND expires_at >= ? AND expires_at <= ?
               AND revoked_at IS NULL
               AND expiry_notified_at IS NULL
@@ -67,7 +67,7 @@ final class ExpiryNoticeClaimSql
     }
 
     /**
-     * Bindings: notified_at, uuid, expires_from, expires_until, claim_token.
+     * Bindings: notified_at, public_id, expires_from, expires_until, claim_token.
      * rowCount() === 0 means the claim was lost: nothing was stamped.
      */
     public static function markNotified(): string
@@ -75,7 +75,7 @@ final class ExpiryNoticeClaimSql
         return <<<'SQL'
             UPDATE api_keys
             SET expiry_notified_at = ?, expiry_notice_claimed_at = NULL, expiry_notice_claim_token = NULL
-            WHERE uuid = ?
+            WHERE public_id = ?
               AND expires_at >= ? AND expires_at <= ?
               AND expiry_notice_claim_token = ?
               AND expiry_notified_at IS NULL
@@ -83,7 +83,7 @@ final class ExpiryNoticeClaimSql
     }
 
     /**
-     * Bindings: uuid, expires_from, expires_until, claim_token. A rotation
+     * Bindings: public_id, expires_from, expires_until, claim_token. A rotation
      * during the send leaves the claim in place until its lease expires.
      */
     public static function release(): string
@@ -91,7 +91,7 @@ final class ExpiryNoticeClaimSql
         return <<<'SQL'
             UPDATE api_keys
             SET expiry_notice_claimed_at = NULL, expiry_notice_claim_token = NULL
-            WHERE uuid = ?
+            WHERE public_id = ?
               AND expires_at >= ? AND expires_at <= ?
               AND expiry_notice_claim_token = ?
               AND expiry_notified_at IS NULL

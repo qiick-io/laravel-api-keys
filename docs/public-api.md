@@ -162,7 +162,7 @@ scalars only:
   `is_owner`, `is_creator`, `is_revoker` and the reference columns except
   `id`, `key_hash`, `previous_key_hash`, `created_by`, `revoked_by` and the
   expiry claim columns; one row per other owner's key the subject created or
-  revoked for another user, as a reference only: the three flags, `uuid`,
+  revoked for another user, as a reference only: the three flags, `public_id`,
   `credential_kind`, `created_at` and `revoked_at`, never that key's values.
   Timestamps are RFC 3339 UTC strings; JSON columns stay JSON strings.
 - `cache:<store>` (`observed`): `{public_id, entry, value}` per present entry;
@@ -238,7 +238,7 @@ claim statements for each engine.
 
 Products may define these keys; each refusal falls back to an English message:
 `api_keys.invalid_token`, `api_keys.insufficient_scope`, `api_keys.ip_not_allowed`,
-`api_keys.no_usable_scopes`, `api_keys.rate_limit_exceeded`, `api_keys.service_unavailable`,
+`api_keys.no_usable_scopes`, `api_keys.too_many_requests`, `api_keys.service_unavailable`,
 `api_keys.request_not_allowed`.
 
 ## Wire and storage formats

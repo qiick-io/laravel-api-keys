@@ -238,7 +238,7 @@ final class ApiKeyRejectionException extends HttpException
 
         return new self(
             429,
-            self::translate('api_keys.rate_limit_exceeded', 'Too many requests.'),
+            self::translate('api_keys.too_many_requests', 'Too many requests.'),
             KeyRejectionCodeEnum::RateLimitExceeded,
             null,
             $headers,

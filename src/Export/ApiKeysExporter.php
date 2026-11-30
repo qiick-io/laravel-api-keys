@@ -4,12 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Export;
 
-use Illuminate\Cache\DatabaseStore;
-use Illuminate\Cache\FileStore;
-use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyExportRepositoryContract;
@@ -23,7 +18,8 @@ use Throwable;
  *
  * It mirrors `ApiKeysEraser`: the same arguments, the same matching, and the
  * same store names as the eraser's `ErasureReport`. It writes nothing, logs
- * nothing and dispatches nothing. Full rows only for credentials the person
+ * nothing, dispatches nothing and never touches the cache: the `cache:*`
+ * stores are listed empty (their counters and markers are short-lived). Full rows only for credentials the person
  * owns, split into a `provided` row (what they set) and an `observed` row
  * (what the package recorded); another owner's key they created or revoked
  * is an `observed` reference. Internal
@@ -46,7 +42,7 @@ final class ApiKeysExporter
      *
      * @throws InvalidArgumentException when a public ID is not a UUID
      * @throws OrganisationScopeUnsupportedException when an organisation is given: the schema has no organisation column
-     * @throws RuntimeException when the database or cache read fails; the message carries no personal data
+     * @throws RuntimeException when the database read fails or a row is malformed; the message carries no personal data
      */
     public function export(
         #[\SensitiveParameter] string $userId,
@@ -71,16 +67,14 @@ final class ApiKeysExporter
             throw new RuntimeException('API key export could not read its database rows.');
         }
 
-        $keyIdsByPublicId = [];
         $rows = [];
         $attributedCredentials = $credentials['attributed'];
 
         foreach ($credentials['owned'] as $credential) {
-            $keyId = $credential['id'] ?? null;
             $publicId = $credential['public_id'] ?? null;
 
-            if (! is_string($publicId) || (! is_int($keyId) && ! is_string($keyId))) {
-                throw new RuntimeException('API key export rows need their id and public_id columns.');
+            if (! is_string($publicId)) {
+                throw new RuntimeException('API key export rows need their public_id column.');
             }
 
             // A key reassigned after the snapshot belongs to its current owner: the subject sees a reference at most.
@@ -90,8 +84,6 @@ final class ApiKeysExporter
                 continue;
             }
 
-            // The internal ID only addresses the cache buckets; it is not exported.
-            $keyIdsByPublicId[$publicId] = $keyId;
             // Two rows per key: what the person set (portable) and what the package observed.
             $relations = $this->relations($credential, $userId, isOwner: true) + ['public_id' => $publicId];
             $rows[] = ['basis' => self::PROVIDED] + $relations + $this->columns($credential, $this->providedColumns());
@@ -104,12 +96,18 @@ final class ApiKeysExporter
             }
         }
 
-        return [
-            // The store basis is the floor for a mixed store; each row's basis overrides it (F37).
-            'api_keys' => ['basis' => self::OBSERVED, 'rows' => $rows],
-            // Only the keys the subject owns now: a snapshot UUID may name a key that changed owner.
-            ...$this->cacheStores($keyIdsByPublicId),
-        ];
+        // The store basis is the floor for a mixed store; each row's basis overrides it (F37).
+        $stores = ['api_keys' => ['basis' => self::OBSERVED, 'rows' => $rows]];
+
+        // Attempt counters and warning markers are short-lived operational data that
+        // expire on their own: the export never touches the cache (a read can expire
+        // or delete an entry) and lists those stores empty, so its store names stay
+        // the eraser's (F37). The eraser still removes the entries.
+        foreach (array_keys(SubjectCacheEntries::byStore([], [])) as $cacheStore) {
+            $stores['cache:'.$cacheStore] = ['basis' => self::OBSERVED, 'rows' => []];
+        }
+
+        return $stores;
     }
 
     /**
@@ -170,7 +168,7 @@ final class ApiKeysExporter
 
     /**
      * Stored timestamps are UTC (reference schema), so a naive `Y-m-d H:i:s`
-     * string is read as UTC; the cache timers hold Unix seconds.
+     * string is read as UTC, and digits are Unix seconds.
      */
     private function timestamp(#[\SensitiveParameter] mixed $value): ?string
     {
@@ -181,7 +179,6 @@ final class ApiKeysExporter
         try {
             $instant = match (true) {
                 $value instanceof \DateTimeInterface => \DateTimeImmutable::createFromInterface($value),
-                // Redis and Memcached hand numbers back as digit strings.
                 is_int($value), is_string($value) && ctype_digit($value) => new \DateTimeImmutable('@'.$value),
                 is_string($value) => new \DateTimeImmutable($value, new \DateTimeZone('UTC')),
                 default => throw new RuntimeException,
@@ -202,76 +199,6 @@ final class ApiKeysExporter
             $value instanceof \BackedEnum => $value->value,
             default => json_encode($value, JSON_THROW_ON_ERROR),
         };
-    }
-
-    /**
-     * @param  array<string, int|string>  $keyIdsByPublicId
-     * @return array<string, array{basis: 'observed', rows: list<array<string, scalar|null>>}>
-     */
-    private function cacheStores(#[\SensitiveParameter] array $keyIdsByPublicId): array
-    {
-        $stores = [];
-
-        try {
-            foreach (SubjectCacheEntries::byStore($keyIdsByPublicId, []) as $store => $entries) {
-                // Reading the store itself dispatches no cache hit/miss events with the subject's keys.
-                $values = $this->readWithoutWriting(Cache::store($store)->getStore(), array_keys($entries));
-                $rows = [];
-
-                foreach ($entries as $cacheKey => $entry) {
-                    $value = $values[$cacheKey] ?? null;
-
-                    if ($value !== null) {
-                        $rows[] = [
-                            'public_id' => $entry['publicId'],
-                            'entry' => $entry['entry'],
-                            'value' => str_ends_with($entry['entry'], '_resets_at') ? $this->timestamp($value) : $this->scalar($value),
-                        ];
-                    }
-                }
-
-                $stores['cache:'.$store] = ['basis' => self::OBSERVED, 'rows' => $rows];
-            }
-        } catch (Throwable) {
-            throw new RuntimeException('API key export could not read its cache entries.');
-        }
-
-        return $stores;
-    }
-
-    /**
-     * Laravel's database and file stores delete an expired entry when they read
-     * it. The export must not write: the database read runs in a transaction
-     * that is rolled back, and expired files are skipped before the read.
-     * Redis and Memcached expire entries themselves; the array store lives in
-     * the process only.
-     *
-     * @param  list<string>  $cacheKeys
-     * @return array<mixed> Cache key => value, null when absent.
-     */
-    private function readWithoutWriting(Store $store, array $cacheKeys): array
-    {
-        if ($store instanceof DatabaseStore) {
-            $connection = $store->getConnection();
-            $connection->beginTransaction();
-
-            try {
-                return $store->many($cacheKeys);
-            } finally {
-                $connection->rollBack();
-            }
-        }
-
-        if ($store instanceof FileStore) {
-            // The store's own clock, so a travelled test clock and the store agree.
-            $cacheKeys = array_filter($cacheKeys, static function (string $cacheKey) use ($store): bool {
-                $path = $store->path($cacheKey);
-
-                return is_file($path) && Carbon::now()->getTimestamp() < (int) file_get_contents($path, length: 10);
-            });
-        }
-
-        return $store->many($cacheKeys);
     }
 
     /**

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Illuminate\Cache\DatabaseStore;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -201,27 +201,22 @@ it('X6: shows a credential the subject created or revoked for another user only 
     }
 });
 
-it('X7: exports the subject\'s cache entries with their key and kind, never the bucket names', function (): void {
+it('X7: never touches the cache and lists the cache stores empty', function (): void {
     [, $subject] = seededExportSubject();
-    $keyPublicId = $subject->publicIds[1];
-    // A permanent marker from the betas, before the key prefix was versioned.
-    Cache::forever('api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF, 'sent');
+    // Any call on this store fails the test: the export must not read, expire or delete entries.
+    $untouchable = Mockery::mock(Store::class);
+    Cache::extend('export-untouchable', fn () => Cache::repository($untouchable));
+    config()->set('cache.stores.export-untouchable', ['driver' => 'export-untouchable']);
+    config()->set('cache.default', 'export-untouchable');
+    config()->set('api-keys.cache_store', 'export-untouchable');
+    Event::fake();
 
     $export = exportFor($subject);
-    $attemptRows = $export['cache:'.config('api-keys.cache_store')]['rows'];
 
-    expect(array_column($attemptRows, 'entry'))->toBe([
-        'attempts_minute', 'attempts_minute_resets_at',
-        'attempts_day', 'attempts_day_resets_at',
-        'attempts_month', 'attempts_month_resets_at',
-    ])->and(array_unique(array_column($attemptRows, 'public_id')))->toBe([$keyPublicId])
-        ->and($attemptRows[0]['value'])->toBe(1)
-        ->and($attemptRows[1]['value'])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/')
-        ->and($export['cache:array']['rows'])->toBe([
-            ['public_id' => $keyPublicId, 'entry' => 'legacy_format_warning', 'value' => 'sent'],
-            ['public_id' => $keyPublicId, 'entry' => 'legacy_format_warning', 'value' => 'sent'],
-        ])
-        ->and(json_encode($export, JSON_THROW_ON_ERROR))->not->toContain('api-keys:');
+    expect(array_keys($export))->toBe(['api_keys', 'cache:export-untouchable'])
+        ->and($export['cache:export-untouchable'])->toBe(['basis' => ApiKeysExporter::OBSERVED, 'rows' => []])
+        ->and($export['api_keys']['rows'])->toHaveCount(2);
+    Event::assertNothingDispatched();
 });
 
 it('X8: decides ownership on the current rows, never on snapshot UUIDs', function (): void {
@@ -282,29 +277,6 @@ it('treats a row the repository calls owned but another principal owns as a refe
     ])->and(array_column($rows, 'last_used_ip'))->toBe(['198.51.100.9', '198.51.100.10', '198.51.100.11']);
 });
 
-it('leaves expired database and file cache entries in place', function (string $attemptStore): void {
-    config()->set('api-keys.cache_store', $attemptStore);
-    [, $subject] = seededExportSubject();
-    $keyId = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->value('id');
-    $bucket = 'api-keys:v1:key:'.$keyId.':day';
-    $store = Cache::store($attemptStore)->getStore();
-    $store->put($bucket, 5, 1);
-    // Exactly at the expiry second: the store already treats the entry as expired.
-    $this->travel(1)->seconds();
-
-    if ($store instanceof DatabaseStore) {
-        $rowCount = fn (): int => $store->getConnection()->table('cache')->count();
-    } else {
-        $rowCount = fn (): int => (int) is_file($store->path($bucket));
-    }
-    $before = $rowCount();
-
-    $rows = exportFor($subject)['cache:'.$attemptStore]['rows'];
-
-    expect(array_column($rows, 'entry'))->not->toContain('attempts_day')
-        ->and($rowCount())->toBe($before)->toBeGreaterThan(0);
-})->with(['database', 'api-key-attempts']);
-
 it('X9: refuses invalid input and organisation scopes without echoing them', function (array $arguments, string $exception, string $message): void {
     expect(fn () => app(ApiKeysExporter::class)->export(...$arguments))->toThrow($exception, $message);
 })->with([
@@ -313,7 +285,7 @@ it('X9: refuses invalid input and organisation scopes without echoing them', fun
     'organisation' => [['export-user', '0195d7a4-6bd6-7000-8000-000000000001', [], '0195d7a4-6bd6-7000-8000-000000000002'], OrganisationScopeUnsupportedException::class, 'The API key schema cannot filter exports by organisation.'],
 ]);
 
-it('redacts database, cache and row-shape failures', function (string $failure, string $message): void {
+it('redacts database and row-shape failures', function (string $failure, string $message): void {
     [, $subject] = seededExportSubject();
 
     match ($failure) {
@@ -324,7 +296,6 @@ it('redacts database, cache and row-shape failures', function (string $failure, 
 
             throw new QueryException('api_keys_erasure', $query, [$subject->userId], new RuntimeException($subject->identifiers[0]));
         }),
-        'cache' => config()->set('api-keys.cache_store', 'missing-store'),
         'timestamp' => app()->instance(ApiKeyExportRepositoryContract::class, new class($subject->identifiers[0]) implements ApiKeyExportRepositoryContract
         {
             public function __construct(private readonly string $personalValue) {}
@@ -338,7 +309,7 @@ it('redacts database, cache and row-shape failures', function (string $failure, 
         {
             public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
             {
-                return ['owned' => [['public_id' => $userPublicId]], 'attributed' => []];
+                return ['owned' => [['id' => 1, 'owner_principal_id' => $userPublicId]], 'attributed' => []];
             }
         }),
     };
@@ -350,9 +321,8 @@ it('redacts database, cache and row-shape failures', function (string $failure, 
     });
 })->with([
     'database' => ['database', 'API key export could not read its database rows.'],
-    'cache' => ['cache', 'API key export could not read its cache entries.'],
     'timestamp' => ['timestamp', 'API key export found a malformed timestamp.'],
-    'row' => ['row', 'API key export rows need their id and public_id columns.'],
+    'row' => ['row', 'API key export rows need their public_id column.'],
 ]);
 
 it('normalises decoded product values and date objects to JSON scalars', function (): void {

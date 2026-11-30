@@ -228,10 +228,20 @@ run reports prospective counts without erasing or dispatching.
 The product's export orchestrator resolves `Qiick\ApiKeys\Export\ApiKeysExporter`
 and calls `export($userId, $userPublicId, $publicIds)` with the same trusted
 snapshot it gives the eraser. Bind `ApiKeyExportRepositoryContract` to the
-product adapter: `exportForUser()` returns the rows `eraseForUser()` would
-delete or anonymise (`owned`) and other owners' keys the subject created or
+product adapter: `exportForUser()` returns, in one consistent read, the keys
+the subject owns now (`owned`) and other owners' keys the subject created or
 revoked (`attributed`), read-only. The exporter keeps only the documented
 columns (see `docs/public-api.md`), so token hashes, claim tokens, internal IDs
-and product columns never leave, and adds the subject's attempt counters and
-legacy warning markers from the cache. An organisation scope throws
+and product columns never leave. An organisation scope throws
 `OrganisationScopeUnsupportedException`, as for erasure.
+
+**Excluded from the export: the cache.** The per-key attempt counters (minute,
+day and month windows, with their timers) and the legacy-format warning markers
+are short-lived operational data: the counters expire within their window
+(at most 30 days) and a marker only records that a warning was sent. The
+exporter never reads the cache, because a read can itself expire or delete an
+entry, and lists the `cache:<store>` stores with no rows so its store names
+match the eraser's. The eraser still removes these entries. Products copy this
+note into their privacy page (F29 / F37): the export leaves out rate-limit
+counters and warning markers, which expire on their own and are erased with
+the person.

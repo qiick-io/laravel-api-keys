@@ -11,8 +11,8 @@ use Qiick\ApiKeys\RateLimitDecision;
 /**
  * @internal The package cache entries one person's credentials own.
  *
- * The eraser forgets them and the exporter reads them, so both cover the same
- * stores and keys (fleet F37: the export mirrors the erasure).
+ * The eraser forgets them. The exporter only names their stores: it never
+ * reads the cache (these entries are short-lived and excluded from export).
  */
 final class SubjectCacheEntries
 {
@@ -23,36 +23,33 @@ final class SubjectCacheEntries
      *
      * @param  array<string, int|string>  $keyIdsByPublicId  Credential UUID => internal key ID.
      * @param  list<string>  $publicIds  Trusted principal and key UUIDs.
-     * @return array<string, array<string, array{publicId: string, entry: string}>> Store => cache key => what it holds.
+     * @return array<string, list<string>> Store => cache keys.
      */
     public static function byStore(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
     {
         $defaultStore = Cache::getDefaultDriver();
         $configuredStore = config('api-keys.cache_store');
         $attemptStore = is_string($configuredStore) ? $configuredStore : $defaultStore;
-        $entriesByStore = [$attemptStore => [], $defaultStore => []];
-        // Bucket suffix => the rolling window it counts.
-        $attemptWindows = ['' => 'minute', RateLimitDecision::DAY_BUCKET_SUFFIX => 'day', RateLimitDecision::MONTH_BUCKET_SUFFIX => 'month'];
+        $keysByStore = [$attemptStore => [], $defaultStore => []];
 
-        foreach ($keyIdsByPublicId as $publicId => $keyId) {
-            foreach ($attemptWindows as $suffix => $window) {
+        foreach ($keyIdsByPublicId as $keyId) {
+            foreach (['', RateLimitDecision::DAY_BUCKET_SUFFIX, RateLimitDecision::MONTH_BUCKET_SUFFIX] as $suffix) {
                 $bucket = RateLimitDecision::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
-                $entriesByStore[$attemptStore][$bucket] = ['publicId' => $publicId, 'entry' => 'attempts_'.$window];
-                $entriesByStore[$attemptStore][$bucket.':timer'] = ['publicId' => $publicId, 'entry' => 'attempts_'.$window.'_resets_at'];
+                $keysByStore[$attemptStore][] = $bucket;
+                $keysByStore[$attemptStore][] = $bucket.':timer';
             }
         }
 
         $legacyCutoff = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
 
         if ($legacyCutoff !== null) {
-            foreach ([...array_keys($keyIdsByPublicId), ...$publicIds] as $publicId) {
+            foreach (array_unique([...array_keys($keyIdsByPublicId), ...$publicIds]) as $publicId) {
                 $marker = LegacyCutoff::warningKey($publicId, $legacyCutoff);
-                $entriesByStore[$defaultStore][$marker] = ['publicId' => $publicId, 'entry' => 'legacy_format_warning'];
-                $betaMarker = LegacyCutoff::BETA_WARNING_KEY_PREFIX.substr($marker, strlen(LegacyCutoff::WARNING_KEY_PREFIX));
-                $entriesByStore[$defaultStore][$betaMarker] = ['publicId' => $publicId, 'entry' => 'legacy_format_warning'];
+                $keysByStore[$defaultStore][] = $marker;
+                $keysByStore[$defaultStore][] = LegacyCutoff::BETA_WARNING_KEY_PREFIX.substr($marker, strlen(LegacyCutoff::WARNING_KEY_PREFIX));
             }
         }
 
-        return $entriesByStore;
+        return $keysByStore;
     }
 }

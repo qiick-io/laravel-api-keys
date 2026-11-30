@@ -172,9 +172,12 @@ a mixed store takes `observed`, the conservative floor (fleet F37).
   `public_id`, `credential_kind`, `created_at` and `revoked_at`, never that
   key's values. Timestamps are RFC 3339 UTC strings; JSON columns stay JSON
   strings.
-- `cache:<store>` (`observed`): `{public_id, entry, value}` per present entry;
-  `entry` is `attempts_minute|day|month`, `attempts_<window>_resets_at` (RFC
-  3339) or `legacy_format_warning`.
+- `cache:<store>` (`observed`): always empty. Attempt counters and
+  legacy-format warning markers are short-lived operational data, excluded
+  from the export: they expire on their own, the eraser still removes them,
+  and the exporter never touches the cache (a read can expire or delete an
+  entry). The stores are listed so the export's store names stay the
+  eraser's.
 
 ## Config keys
 

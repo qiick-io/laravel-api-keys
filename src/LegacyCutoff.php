@@ -18,8 +18,8 @@ final class LegacyCutoff
     public const string WARNING_KEY_PREFIX = 'api-keys:v1:legacy-format-warning:';
 
     /**
-     * The beta markers' prefix. They are permanent, so the eraser and exporter
-     * still cover them; UPGRADING tells products to retire them.
+     * The beta markers' prefix. They are permanent, so the eraser still
+     * covers them; UPGRADING tells products to retire them.
      */
     public const string BETA_WARNING_KEY_PREFIX = 'api-keys:legacy-format-warning:';
 

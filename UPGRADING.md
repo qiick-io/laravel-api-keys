@@ -128,7 +128,7 @@ after stable through forward migrations.
   store, then delete the old key (a store without key listing, such as
   Memcached, can skip the copy and accept one repeated warning per key).
   Without the copy, a warning already sent is sent once more. Until 2.0 the
-  eraser and exporter also cover the old key, so an unretired marker is
+  eraser also covers the old key, so an unretired marker is
   still erased. A product `KeyAuthorizerContract` that builds its own
   buckets from `RateLimitDecision::API_KEY_BUCKET_PREFIX` follows
   automatically; one that hard-codes `api-key:` must update it.

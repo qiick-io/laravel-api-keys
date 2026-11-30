@@ -51,7 +51,7 @@ final class ApiKeysEraser
             return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun): ErasureReport {
                 $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun);
                 $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId);
-                $cacheKeys = $this->cacheKeys($keyIdsByPublicId, $publicIds);
+                $cacheKeys = SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds);
                 $stores = [
                     'api_keys' => $this->counts($result['deleted'], $result['anonymised']),
                     ...$this->cacheCounts($cacheKeys),
@@ -99,19 +99,6 @@ final class ApiKeysEraser
                 throw new InvalidArgumentException('Erasure identifiers must be non-empty strings.');
             }
         }
-    }
-
-    /**
-     * @param  array<string, int|string>  $keyIdsByPublicId
-     * @param  list<string>  $publicIds
-     * @return array<string, list<string>> Store names to unique cache keys.
-     */
-    private function cacheKeys(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
-    {
-        return array_map(
-            static fn (array $entries): array => array_keys($entries),
-            SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds),
-        );
     }
 
     /**

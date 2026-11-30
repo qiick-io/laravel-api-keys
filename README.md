@@ -186,7 +186,7 @@ final class RevokeExposedKey implements CompromisedKeyRevokerContract
             'exposed_at' => $exposedAt,
             'exposure_source' => $exposureSource,
             'revoked_at' => $exposedAt,
-            'revoked_reason' => ApiKeyRevocationReasonEnum::Exposure->value,
+            'revocation_reason' => ApiKeyRevocationReasonEnum::Exposure->value,
         ]);
 
         event(new ApiKeyExposedEvent($record->publicId(), $exposureSource, $exposedAt));

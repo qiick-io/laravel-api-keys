@@ -12,9 +12,9 @@ use Qiick\Standards\Erasure\Support\ErasureFixture;
 use Qiick\Standards\Erasure\Support\ErasurePerson;
 
 /**
- * Seeds the configured attempt store's api-key:{id} minute, :day and :month
+ * Seeds the configured attempt store's api-keys:v1:key:{id} minute, :day and :month
  * counters with their :timer entries through the package limiter. The default
- * array store holds the sent marker api-keys:legacy-format-warning:{uuid}:{cutoff}
+ * array store holds the sent marker api-keys:v1:legacy-format-warning:{uuid}:{cutoff}
  * through the package warning gate. The IP-only 60-second failure brake has no
  * association to a user or credential.
  */
@@ -46,7 +46,7 @@ return new class implements ErasureFixture
             'id', 'token_version', 'hash_algorithm', 'previous_key_valid_until',
             'credential_kind', 'rate_limit_per_minute', 'rate_limit_per_day', 'rate_limit_per_month',
             'expires_at', 'expiry_notified_at', 'expiry_notice_claimed_at', 'last_used_at',
-            'last_rotated_at', 'exposed_at', 'exposure_source', 'revoked_at', 'revoked_reason',
+            'last_rotated_at', 'exposed_at', 'exposure_source', 'revoked_at', 'revocation_reason',
             'created_at', 'updated_at',
         ], 'other')];
     }
@@ -145,7 +145,7 @@ return new class implements ErasureFixture
     /** @return list<string> */
     private function attemptKeys(ErasurePerson $person): array
     {
-        $base = 'api-key:'.$this->keyId($person);
+        $base = 'api-keys:v1:key:'.$this->keyId($person);
 
         return [$base, $base.':day', $base.':month'];
     }
@@ -157,6 +157,6 @@ return new class implements ErasureFixture
 
     private function warningKey(ErasurePerson $person): string
     {
-        return 'api-keys:legacy-format-warning:'.$person->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
+        return 'api-keys:v1:legacy-format-warning:'.$person->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     }
 };

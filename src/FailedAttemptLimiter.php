@@ -137,6 +137,6 @@ final class FailedAttemptLimiter
     {
         $network = substr($binary, 0, $networkBytes).str_repeat("\0", strlen($binary) - $networkBytes);
 
-        return 'api-key-failures:'.$tier.':'.inet_ntop($network);
+        return 'api-keys:v1:failures:'.$tier.':'.inet_ntop($network);
     }
 }

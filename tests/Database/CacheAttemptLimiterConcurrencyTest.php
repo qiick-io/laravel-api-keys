@@ -65,7 +65,7 @@ beforeEach(function (): void {
         limiterWorker('setup', 'cache');
     }
 
-    limiterWorker('forget', 'api-key-failures:v4:203.0.113.10');
+    limiterWorker('forget', 'api-keys:v1:failures:v4:203.0.113.10');
     limiterWorker('forget', 'race:key');
 });
 
@@ -96,7 +96,7 @@ it('admits less than twice the limit per window when guesses from one IP race', 
 
     expect($admitted)->toBeGreaterThanOrEqual(10)->toBeLessThan(20)
         ->and(raceLimiterWorkers([['guess', '203.0.113.10']], 10)[0])->toBe('0')
-        ->and((int) limiterWorker('count', 'api-key-failures:v4:203.0.113.10'))->toBeGreaterThanOrEqual(10);
+        ->and((int) limiterWorker('count', 'api-keys:v1:failures:v4:203.0.113.10'))->toBeGreaterThanOrEqual(10);
 });
 
 it('caps visible guesses when valid requests from the same IP race them', function (): void {
@@ -120,7 +120,7 @@ it('caps visible guesses when valid requests from the same IP race them', functi
 
     expect($admittedGuesses)->toBeGreaterThanOrEqual(10)->toBeLessThan(20)
         ->and(raceLimiterWorkers([['guess', '203.0.113.10']], 10)[0])->toBe('0')
-        ->and((int) limiterWorker('count', 'api-key-failures:v4:203.0.113.10'))->toBeGreaterThanOrEqual(10);
+        ->and((int) limiterWorker('count', 'api-keys:v1:failures:v4:203.0.113.10'))->toBeGreaterThanOrEqual(10);
 });
 
 it('admits every valid request from one IP however many are verified at once', function (): void {

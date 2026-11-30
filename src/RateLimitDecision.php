@@ -10,8 +10,12 @@ namespace Qiick\ApiKeys;
  */
 final readonly class RateLimitDecision
 {
-    /** @internal The authenticator and eraser must name the same cache buckets. */
-    public const string API_KEY_BUCKET_PREFIX = 'api-key:';
+    /**
+     * @internal The authenticator and eraser must name the same cache buckets.
+     * `v1` versions the stored shape: a new shape takes a new segment, so old
+     * code in a rolling deploy never reads it.
+     */
+    public const string API_KEY_BUCKET_PREFIX = 'api-keys:v1:key:';
 
     /** @internal The rolling daily window. */
     public const string DAY_BUCKET_SUFFIX = ':day';

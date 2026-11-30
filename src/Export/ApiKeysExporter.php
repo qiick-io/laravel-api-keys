@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\ApiKeys\Export;
+
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Qiick\ApiKeys\Contracts\ApiKeyExportRepositoryContract;
+use Qiick\ApiKeys\Erasure\OrganisationScopeUnsupportedException;
+use Qiick\ApiKeys\Erasure\SubjectCacheEntries;
+use RuntimeException;
+use Throwable;
+
+/**
+ * @api GDPR Art. 15 / 20 export of one person's data held by this package (fleet F37).
+ *
+ * It mirrors `ApiKeysEraser`: the same arguments, the same matching, and the
+ * same store names as the eraser's `ErasureReport`. It writes nothing, logs
+ * nothing and dispatches nothing. Token hashes, claim tokens and internal IDs
+ * never leave: each row carries only the columns listed below, and timestamps
+ * are RFC 3339 UTC strings.
+ */
+final class ApiKeysExporter
+{
+    /** Data the person gave: portable (Art. 20) and accessible (Art. 15). */
+    public const string PROVIDED = 'provided';
+
+    /** Data the package observed: accessible (Art. 15) only. */
+    public const string OBSERVED = 'observed';
+
+    public function __construct(private readonly ApiKeyExportRepositoryContract $repository) {}
+
+    /**
+     * @param  list<string>  $publicIds  Trusted snapshot of principal and key UUIDs, as for the eraser.
+     * @return array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> Store => rows.
+     *
+     * @throws InvalidArgumentException when a public ID is not a UUID
+     * @throws OrganisationScopeUnsupportedException when an organisation is given: the schema has no organisation column
+     * @throws RuntimeException when the database or cache read fails; the message carries no personal data
+     */
+    public function export(
+        #[\SensitiveParameter] string $userId,
+        #[\SensitiveParameter] string $userPublicId,
+        #[\SensitiveParameter] array $publicIds = [],
+        #[\SensitiveParameter] ?string $organisationId = null,
+    ): array {
+        foreach ([$userPublicId, ...$publicIds] as $publicId) {
+            if (! Str::isUuid($publicId)) {
+                throw new InvalidArgumentException('Export public IDs must be UUIDs.');
+            }
+        }
+
+        if ($organisationId !== null) {
+            throw new OrganisationScopeUnsupportedException('The API key schema cannot filter exports by organisation.');
+        }
+
+        try {
+            $credentials = $this->repository->exportForUser($userId, $userPublicId, $publicIds);
+        } catch (QueryException) {
+            // Laravel query errors can include bound personal values.
+            throw new RuntimeException('API key export could not read its database rows.');
+        }
+
+        $keyIdsByPublicId = [];
+        $rows = [];
+
+        foreach ($credentials['owned'] as $credential) {
+            $keyId = $credential['id'] ?? null;
+            $publicId = $credential['uuid'] ?? null;
+
+            if (! is_string($publicId) || (! is_int($keyId) && ! is_string($keyId))) {
+                throw new RuntimeException('API key export rows need their id and uuid columns.');
+            }
+
+            // The internal ID only addresses the cache buckets; it is not exported.
+            $keyIdsByPublicId[$publicId] = $keyId;
+            $rows[] = $this->relations($credential, $userId, isOwner: true) + $this->columns($credential, $this->ownedColumns());
+        }
+
+        foreach ($credentials['attributed'] as $credential) {
+            $rows[] = $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
+        }
+
+        return [
+            'api_keys' => ['basis' => self::PROVIDED, 'rows' => $rows],
+            ...$this->cacheStores($keyIdsByPublicId, $publicIds),
+        ];
+    }
+
+    /**
+     * Whether the subject owns, created or revoked the credential, without
+     * the internal user IDs of anyone involved.
+     *
+     * @param  array<string, mixed>  $credential
+     * @return array{is_owner: bool, is_creator: bool, is_revoker: bool}
+     */
+    private function relations(#[\SensitiveParameter] array $credential, #[\SensitiveParameter] string $userId, bool $isOwner): array
+    {
+        return [
+            'is_owner' => $isOwner,
+            'is_creator' => $this->isSubject($credential['created_by'] ?? null, $userId),
+            'is_revoker' => $this->isSubject($credential['revoked_by'] ?? null, $userId),
+        ];
+    }
+
+    private function isSubject(mixed $storedUserId, string $userId): bool
+    {
+        return is_scalar($storedUserId) && (string) $storedUserId === $userId;
+    }
+
+    /**
+     * @param  array<string, mixed>  $credential
+     * @param  list<string>  $columns
+     * @return array<string, scalar|null>
+     */
+    private function columns(#[\SensitiveParameter] array $credential, array $columns): array
+    {
+        $exported = [];
+
+        foreach ($columns as $column) {
+            if (array_key_exists($column, $credential)) {
+                $exported[$column] = in_array($column, $this->timestampColumns(), true)
+                    ? $this->timestamp($credential[$column])
+                    : $this->scalar($credential[$column]);
+            }
+        }
+
+        return $exported;
+    }
+
+    /**
+     * Stored timestamps are UTC (reference schema), so a naive `Y-m-d H:i:s`
+     * string is read as UTC; the cache timers hold Unix seconds.
+     */
+    private function timestamp(#[\SensitiveParameter] mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        try {
+            $instant = match (true) {
+                $value instanceof \DateTimeInterface => \DateTimeImmutable::createFromInterface($value),
+                // Redis and Memcached hand numbers back as digit strings.
+                is_int($value), is_string($value) && ctype_digit($value) => new \DateTimeImmutable('@'.$value),
+                is_string($value) => new \DateTimeImmutable($value, new \DateTimeZone('UTC')),
+                default => throw new RuntimeException,
+            };
+        } catch (Throwable) {
+            // The parser's message would quote the stored value.
+            throw new RuntimeException('API key export found a malformed timestamp.');
+        }
+
+        return $instant->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::RFC3339);
+    }
+
+    /** JSON columns arrive as stored strings; a product that decodes them gets them re-encoded. */
+    private function scalar(#[\SensitiveParameter] mixed $value): string|int|float|bool|null
+    {
+        return match (true) {
+            $value === null, is_scalar($value) => $value,
+            $value instanceof \BackedEnum => $value->value,
+            default => json_encode($value, JSON_THROW_ON_ERROR),
+        };
+    }
+
+    /**
+     * @param  array<string, int|string>  $keyIdsByPublicId
+     * @param  list<string>  $publicIds
+     * @return array<string, array{basis: 'observed', rows: list<array<string, scalar|null>>}>
+     */
+    private function cacheStores(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
+    {
+        $stores = [];
+
+        try {
+            foreach (SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds) as $store => $entries) {
+                // Reading the store itself dispatches no cache hit/miss events with the subject's keys.
+                $values = Cache::store($store)->getStore()->many(array_keys($entries));
+                $rows = [];
+
+                foreach ($entries as $cacheKey => $entry) {
+                    $value = $values[$cacheKey] ?? null;
+
+                    if ($value !== null) {
+                        $rows[] = [
+                            'public_id' => $entry['publicId'],
+                            'entry' => $entry['entry'],
+                            'value' => str_ends_with($entry['entry'], '_resets_at') ? $this->timestamp($value) : $this->scalar($value),
+                        ];
+                    }
+                }
+
+                $stores['cache:'.$store] = ['basis' => self::OBSERVED, 'rows' => $rows];
+            }
+        } catch (Throwable) {
+            throw new RuntimeException('API key export could not read its cache entries.');
+        }
+
+        return $stores;
+    }
+
+    /**
+     * Reference-schema columns of an owned credential; secrets and the internal ID are left out.
+     *
+     * @return list<string>
+     */
+    private function ownedColumns(): array
+    {
+        return [
+            'uuid', 'name', 'description', 'key_prefix', 'token_version', 'hash_algorithm',
+            'previous_key_prefix', 'previous_key_valid_until', 'credential_kind', 'oauth_client_id',
+            'owner_principal_id', 'scopes', 'ip_allowlist', 'restrictions', 'rate_limit_per_minute',
+            'rate_limit_per_day', 'rate_limit_per_month', 'metadata', 'expires_at', 'expiry_notified_at',
+            'last_used_at', 'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at',
+            'exposure_source', 'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
+        ];
+    }
+
+    /**
+     * Another owner's credential only shows that the subject created or revoked it, and when.
+     *
+     * @return list<string>
+     */
+    private function attributedColumns(): array
+    {
+        return ['uuid', 'created_at', 'revoked_at'];
+    }
+
+    /** @return list<string> */
+    private function timestampColumns(): array
+    {
+        return [
+            'previous_key_valid_until', 'expires_at', 'expiry_notified_at', 'last_used_at', 'last_rotated_at',
+            'exposed_at', 'revoked_at', 'created_at', 'updated_at',
+        ];
+    }
+}

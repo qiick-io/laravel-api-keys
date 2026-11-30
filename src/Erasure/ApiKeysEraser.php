@@ -11,7 +11,6 @@ use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
 use Qiick\ApiKeys\LegacyCutoff;
-use Qiick\ApiKeys\RateLimitDecision;
 use RuntimeException;
 use Throwable;
 
@@ -109,28 +108,10 @@ final class ApiKeysEraser
      */
     private function cacheKeys(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
     {
-        $defaultStore = Cache::getDefaultDriver();
-        $configuredStore = config('api-keys.cache_store');
-        $attemptStore = is_string($configuredStore) ? $configuredStore : $defaultStore;
-        $keysByStore = [$attemptStore => [], $defaultStore => []];
-
-        foreach ($keyIdsByPublicId as $keyId) {
-            foreach (['', RateLimitDecision::DAY_BUCKET_SUFFIX, RateLimitDecision::MONTH_BUCKET_SUFFIX] as $suffix) {
-                $bucket = RateLimitDecision::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
-                $keysByStore[$attemptStore][] = $bucket;
-                $keysByStore[$attemptStore][] = $bucket.':timer';
-            }
-        }
-
-        $legacyCutoff = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
-
-        if ($legacyCutoff !== null) {
-            foreach (array_unique([...array_keys($keyIdsByPublicId), ...$publicIds]) as $publicId) {
-                $keysByStore[$defaultStore][] = LegacyCutoff::warningKey($publicId, $legacyCutoff);
-            }
-        }
-
-        return $keysByStore;
+        return array_map(
+            static fn (array $entries): array => array_keys($entries),
+            SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds),
+        );
     }
 
     /**

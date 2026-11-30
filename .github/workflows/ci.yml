@@ -67,7 +67,8 @@ jobs:
             fi
             if ! git diff --quiet "$comparison" -- .github/workflows/ci.yml \
                 composer.json composer.lock src/ExpiryNoticeClaimSql.php src/CacheAttemptLimiter.php \
-                src/Erasure tests/Database tests/Erasure; then
+                src/Erasure src/Export tests/Database tests/Erasure tests/Export tests/Schema \
+                tests/Support; then
               run_databases=true
             fi
             # Tests can exercise classes outside the PR's changed source list.
@@ -411,6 +412,14 @@ jobs:
           echo "API_KEYS_ERASURE_DB_DATABASE=$ERASURE_DATABASE" >> "$GITHUB_ENV"
 
       - run: node tests/Erasure/run.mjs
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
+        env:
+          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_ERASURE_DB_PASSWORD: password
+
+      # Reference schema types and NO PAD collations, and the GDPR export, on the same private database.
+      - name: Reference schema and export (${{ matrix.database.connection }})
+        run: vendor/bin/pest tests/Schema tests/Export
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
           API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.connection }}

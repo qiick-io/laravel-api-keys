@@ -13,6 +13,36 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Added
+
+- `Export\ApiKeysExporter` and `Contracts\ApiKeyExportRepositoryContract`:
+  the GDPR Art. 15 / 20 export of one person's credentials and cache entries
+  (fleet F37). It mirrors `ApiKeysEraser` (same arguments, same stores),
+  writes nothing and leaves out token hashes, claim tokens and internal IDs.
+  `tests/Export` is its conformance suite (#125).
+- `ApiKeyRevocationReasonEnum::Client`, `Expired` and `Security`: the enum is
+  now the superset of mcp-oauth's revocation reasons that grant rows need, and
+  a test pins it (#125).
+- `docs/public-api.md` states the interface evolution policy: every contract
+  can be implemented by the app, so a new method or parameter is a major
+  change (#125).
+
+### Changed
+
+- **Breaking (reference schema):** `revoked_reason` is `revocation_reason`,
+  and `ApiKeyRecordContract::revokedReason()` is `revocationReason()` (#125).
+- **Breaking (reference schema):** every date column is `dateTime`, including
+  `created_at` and `updated_at` (no database default); case-exact columns use
+  `utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB. Engine tests
+  in `tests/Schema` prove both (#125).
+- Cache keys carry a version segment: `api-keys:v1:key:`,
+  `api-keys:v1:failures:` and `api-keys:v1:legacy-format-warning:` (#125).
+
+### Removed
+
+- `FakeKeyAuthorizer::withRateLimit()`, deprecated in favour of
+  `withRateLimits()` (#125).
+
 ### Security
 
 - Numbers and switches read from the environment are no longer cast in

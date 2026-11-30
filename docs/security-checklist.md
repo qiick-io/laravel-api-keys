@@ -23,6 +23,8 @@ that each item has a named test. The paths are relative to `tests/`.
 | Stored scopes, allowlists and restrictions deny malformed values | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/KeyRestrictionsTest.php` |
 | Expiry claims match the selected expiry and prevent stale claims across four SQL engines | `Database/ExpiryNoticeClaimCasTest.php`, `Feature/ExpiryNoticeIdempotencyTest.php` |
 | Erasure covers both modes, dry-run and retries, and clears the applicable cache entries after commit | `Erasure/ErasureConformanceTest.php` |
+| The export reads the eraser's stores without writing and leaves out token hashes, claim tokens and internal IDs | `Export/ApiKeysExporterTest.php` |
+| Case-exact columns use NO PAD binary collations and no date column is a MySQL `TIMESTAMP`, on four SQL engines | `Schema/ReferenceSchemaTest.php` |
 | Composer and runtime configuration validation | `Feature/ServiceProviderTest.php` and the CI Composer audit |
 
 See [attempt limits](security.md) for the measured window-start race and

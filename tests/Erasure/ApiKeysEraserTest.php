@@ -34,7 +34,7 @@ it('clears owned credential caches quietly at the outer commit and preserves thi
     $otherKey = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
     $otherKey->update(['created_by' => $subject->userId, 'revoked_by' => $subject->userId, 'revocation_note' => $subject->identifiers[0]]);
 
-    $leaseKey = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
+    $leaseKey = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
     expect(Cache::lock($leaseKey, 900)->get())->toBeTrue();
 
     Event::fake([SubjectErasedEvent::class, CacheHit::class, CacheMissed::class, KeyForgotten::class]);
@@ -82,7 +82,7 @@ it('uses the default attempt store when none is configured and counts cache valu
     $fixture = require __DIR__.'/fixture.php';
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
-    $marker = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     $store->shouldReceive('forget')->with($marker)->once()->passthru();
 
     $eraser = app(ApiKeysEraser::class);
@@ -135,7 +135,7 @@ it('scrubs the subject from third-party free text without an attribution match',
 
 it('finds warning markers by snapshot UUID even after the credential row has gone', function (): void {
     $keyPublicId = (string) Str::uuid();
-    $marker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
     Cache::forever($marker, 'sent');
 
     $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
@@ -163,7 +163,7 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $keyPublicId = $subject->publicIds[1];
     $key = DB::table('api_keys')->where('uuid', $keyPublicId);
     $keyId = $key->value('id');
-    $monthBucket = 'api-key:'.$keyId.':month';
+    $monthBucket = 'api-keys:v1:key:'.$keyId.':month';
     $store->shouldReceive('forget')->with($monthBucket)->once()->andReturnFalse();
     $store->shouldReceive('forget')->with($monthBucket)->passthru();
     Event::fake([SubjectErasedEvent::class]);

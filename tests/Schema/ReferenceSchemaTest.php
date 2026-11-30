@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
+
+require_once __DIR__.'/../Erasure/Support/ErasureFixture.php';
+require_once __DIR__.'/../Erasure/Support/ErasurePerson.php';
+
+/**
+ * The reference `api_keys` schema on the engine of the erasure matrix
+ * (API_KEYS_ERASURE_DB_ENGINE; SQLite by default): no MySQL TIMESTAMP column,
+ * which ends in 2038 and converts through the session time zone, and NO PAD
+ * binary comparison for the case-exact identifiers.
+ */
+it('declares every date column as dateTime, never timestamp', function (): void {
+    $blueprint = new Blueprint(Schema::getConnection(), 'api_keys');
+    ReferenceApiKeysSchema::define($blueprint, 'mysql');
+    $types = array_map(static fn ($column): string => $column->get('type'), $blueprint->getColumns());
+
+    expect($types)->not->toContain('timestamp')->not->toContain('timestampTz')
+        ->and(array_count_values($types)['dateTime'])->toBe(10);
+});
+
+it('documents no timestamp column type in docs/reference-schema.md', function (): void {
+    $schemaRows = array_filter(
+        file(__DIR__.'/../../docs/reference-schema.md', FILE_IGNORE_NEW_LINES) ?: [],
+        static fn (string $line): bool => str_starts_with($line, '| `'),
+    );
+    $types = array_map(static fn (string $line): string => trim(explode('|', $line)[2]), $schemaRows);
+
+    expect($types)->not->toBeEmpty();
+
+    foreach ($types as $type) {
+        expect(strtolower($type))->not->toContain('timestamp');
+    }
+});
+
+it('stores no date column as a MySQL or MariaDB TIMESTAMP', function (): void {
+    $driver = DB::connection()->getDriverName();
+
+    if (! isset(ReferenceApiKeysSchema::BINARY_COLLATIONS_BY_DRIVER[$driver])) {
+        expect($driver)->toBeIn(['sqlite', 'pgsql']);
+
+        return;
+    }
+
+    expect(array_column(Schema::getColumns('api_keys'), 'type_name'))->not->toContain('timestamp');
+});
+
+it('gives the case-exact identifiers a NO PAD binary collation', function (): void {
+    $driver = DB::connection()->getDriverName();
+    $collationsByColumn = array_column(Schema::getColumns('api_keys'), 'collation', 'name');
+
+    foreach (ReferenceApiKeysSchema::CASE_EXACT_COLUMNS as $column) {
+        expect($collationsByColumn[$column])->toBe(ReferenceApiKeysSchema::BINARY_COLLATIONS_BY_DRIVER[$driver] ?? $collationsByColumn[$column]);
+    }
+});
+
+it('finds a key prefix only by its exact bytes', function (): void {
+    $fixture = require __DIR__.'/../Erasure/fixture.php';
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, null);
+    $stored = DB::table('api_keys')->where('uuid', $subject->publicIds[1])->sole();
+    DB::table('api_keys')->where('id', $stored->id)->update(['key_prefix' => 'ppp_live_AbCdEfGh']);
+
+    foreach (['ppp_live_abcdefgh', 'PPP_LIVE_ABCDEFGH', 'ppp_live_AbCdEfGh '] as $nearMiss) {
+        expect(DB::table('api_keys')->where('key_prefix', $nearMiss)->exists())->toBeFalse();
+    }
+
+    expect(DB::table('api_keys')->where('key_prefix', 'ppp_live_AbCdEfGh')->value('id'))->toBe($stored->id)
+        ->and(DB::table('api_keys')->where('key_hash', strtoupper($stored->key_hash))->exists())->toBeFalse();
+});

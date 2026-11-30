@@ -122,14 +122,6 @@ final class FakeKeyAuthorizer implements KeyAuthorizerContract
     }
 
     /**
-     * @deprecated Use {@see withRateLimits()}; kept for short test rewrites.
-     */
-    public function withRateLimit(?RateLimitDecision $rateLimit): self
-    {
-        return $this->withRateLimits($rateLimit === null ? [] : [$rateLimit]);
-    }
-
-    /**
      * @param  list<string>  $creatorMayGrant
      */
     public function withCreatorMayGrant(array $creatorMayGrant): self

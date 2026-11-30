@@ -186,7 +186,7 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
             'last_used_user_agent' => null,
             'revoked_at' => now(),
             'revoked_by' => null,
-            'revoked_reason' => 'owner',
+            'revocation_reason' => 'owner',
             'revocation_note' => null,
         ];
     }

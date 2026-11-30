@@ -51,7 +51,7 @@ function legacyWarningNotifiable(): object
 
 function legacyWarningIdempotencyKey(): string
 {
-    return 'api-keys:legacy-format-warning:'.LEGACY_WARNING_PUBLIC_ID.':'.LEGACY_WARNING_ACCEPT_UNTIL;
+    return 'api-keys:v1:legacy-format-warning:'.LEGACY_WARNING_PUBLIC_ID.':'.LEGACY_WARNING_ACCEPT_UNTIL;
 }
 
 /**

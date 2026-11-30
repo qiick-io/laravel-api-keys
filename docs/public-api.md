@@ -53,6 +53,7 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 ### `Qiick\ApiKeys\Contracts`
 
 - `ApiKeyErasureRepositoryContract` (interface)
+- `ApiKeyExportRepositoryContract` (interface)
 - `ApiKeyRecordContract` (interface)
 - `ApiKeyRepositoryContract` (interface)
 - `AttemptLimiterContract` (interface)
@@ -81,6 +82,10 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `ApiKeysEraser` (class)
 - `ErasureReport` (class)
 - `OrganisationScopeUnsupportedException` (class)
+
+### `Qiick\ApiKeys\Export`
+
+- `ApiKeysExporter` (class)
 
 ### `Qiick\ApiKeys\Events`
 
@@ -130,6 +135,38 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `assertInsufficientScope()`
 - `assertIpNotAllowed()`
 - `assertLegacyTokenUsed()`
+
+## Interface evolution
+
+Every interface above (`Contracts\*` and `LegacyTokenMatcher`) can be
+implemented by the app: the product implements the record, repository,
+authorizer, revoker, recipient resolver, matcher, vocabulary, usage side
+effect, erasure and export adapters, and may rebind the clock, environment,
+random source, lifetime policy, attempt limiter and warning gate that the
+package ships defaults for. Adding a method, or a parameter (even an optional
+one), to any of them breaks every implementer, so it is a **breaking change**
+and waits for a major release. A new capability ships as a new, optional
+interface that the package detects with `instanceof`; the existing interface
+stays unchanged. Removing a method or narrowing a return type is breaking for
+the same reason.
+
+## Personal data export and erasure
+
+`Erasure\ApiKeysEraser::erase()` and `Export\ApiKeysExporter::export()` take
+the same subject arguments and cover the same stores: `api_keys` and
+`cache:<store>` for the attempt store and the default store. The export
+returns `store => {basis: "provided"|"observed", rows: [...]}` with JSON
+scalars only:
+
+- `api_keys` (`provided`): one row per credential the subject owns, with
+  `is_owner`, `is_creator`, `is_revoker` and the reference columns except
+  `id`, `key_hash`, `previous_key_hash`, `created_by`, `revoked_by` and the
+  expiry claim columns; one row per other owner's key the subject created or
+  revoked, with only the three flags, `uuid`, `created_at` and `revoked_at`.
+  Timestamps are RFC 3339 UTC strings; JSON columns stay JSON strings.
+- `cache:<store>` (`observed`): `{public_id, entry, value}` per present entry;
+  `entry` is `attempts_minute|day|month`, `attempts_<window>_resets_at` (RFC
+  3339) or `legacy_format_warning`.
 
 ## Config keys
 

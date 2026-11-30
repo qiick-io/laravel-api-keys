@@ -194,7 +194,7 @@ it('authenticates a valid current secret and records usage', function (): void {
         ->and($result->legacyMatcherClass)->toBeNull()
         ->and($result->grantedScopes->allows(Scope::tryFromString('items:read')))->toBeTrue()
         ->and($repository->recordedUsages)->toHaveCount(1)
-        ->and($limiter->hitsFor('api-key:42'))->toBe(1)
+        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1)
         ->and($sideEffect->wasFirstUse)->toBeTrue();
 });
 
@@ -289,7 +289,7 @@ it('challenges a request without credentials without a Bearer error and still co
         ->and($missing->headers->get('WWW-Authenticate'))->toBe('Bearer realm="api-keys"')
         ->and($missing->getData(true))->toBe($malformed->getData(true))
         ->and($malformed->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
-        ->and($failures->hitsFor('api-key-failures:v4:'.$ip))->toBe(2);
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:'.$ip))->toBe(2);
 });
 
 it('returns identical invalid_token for format-miss and hash-miss (A2b)', function (): void {
@@ -493,7 +493,7 @@ it('enforces required scope and authorizer ceiling (A6)', function (): void {
     }
 });
 
-it('rate-limits with default api-key:{id} bucket and rejects over limit (A17)', function (): void {
+it('rate-limits with default api-keys:v1:key:{id} bucket and rejects over limit (A17)', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
@@ -503,7 +503,7 @@ it('rate-limits with default api-key:{id} bucket and rejects over limit (A17)', 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(2);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(2);
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
@@ -519,15 +519,15 @@ it('uses the authorizer rate-limit decision when provided', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
-        'authorizer' => (new FakeKeyAuthorizer)->withRateLimit(
+        'authorizer' => (new FakeKeyAuthorizer)->withRateLimits([
             new RateLimitDecision('custom-bucket', 1, 30),
-        ),
+        ]),
     ]);
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
     expect($limiter->hitsFor('custom-bucket'))->toBe(1)
-        ->and($limiter->hitsFor('api-key:42'))->toBe(0);
+        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
 });
 
 it('skips rate limiting when default is 0 and authorizer returns null', function (): void {
@@ -539,7 +539,7 @@ it('skips rate limiting when default is 0 and authorizer returns null', function
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(0);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
 });
 
 it('throttles usage writes and bypasses on IP change (A12)', function (): void {
@@ -706,7 +706,7 @@ it('prefers the record rate_limit_per_minute over the package default', function
     ]);
 
     $auth['auth']->authenticate($fixture['token'], keyContext());
-    expect($limiter->hitsFor('api-key:99'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:99'))->toBe(1);
 
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
@@ -1023,7 +1023,7 @@ it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function ()
     } catch (ApiKeyRejectionException) {
     }
 
-    expect($limiter->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(2);
+    expect($limiter->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(2);
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext('203.0.113.10'));
@@ -1035,7 +1035,7 @@ it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function ()
 });
 
 it('hits the failed-attempt brake on every 401 path', function (): void {
-    $bucket = 'api-key-failures:v4:203.0.113.10';
+    $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $now = new DateTimeImmutable('2026-01-15 12:00:00');
 
     $assertHit = function (callable $build) use ($bucket): void {
@@ -1173,7 +1173,7 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     // Default throttle 60: 59s elapsed, same IP → no usage write (kills Decrement 60→59).
     $auth->authenticate($issued->plainText, keyContext('203.0.113.10'));
     expect($repository->recordedUsages)->toHaveCount(0)
-        ->and($limiter->lastDecaySeconds['api-key:42'])->toBe(60);
+        ->and($limiter->lastDecaySeconds['api-keys:v1:key:42'])->toBe(60);
 
     // Exactly 60s elapsed must record under default 60 (kills Increment 60→61).
     $boundaryRecord = (new InMemoryApiKeyRecord(
@@ -1216,7 +1216,7 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     for ($i = 0; $i < 60; $i++) {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
     }
-    expect($rateLimiter->hitsFor('api-key:42'))->toBe(60);
+    expect($rateLimiter->hitsFor('api-keys:v1:key:42'))->toBe(60);
 
     try {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
@@ -1443,12 +1443,12 @@ it('does not count repository exceptions as failed attempts', function (): void 
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected repository boom');
     } catch (RuntimeException) {
-        expect($limiter->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(0);
+        expect($limiter->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
     }
 });
 
 it('hands the brake slot back when the key authenticates or is refused for a non-credential reason', function (): void {
-    $bucket = 'api-key-failures:v4:203.0.113.10';
+    $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'failedLimiter' => new FailedAttemptLimiter($limiter, maxPerMinute: 1),
@@ -1486,7 +1486,7 @@ it('does not count a request refused by the per-key limit against that limit', f
             ->toThrow(ApiKeyRejectionException::class);
     }
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1);
 });
 
 it('accepts exactly the token versions it can verify', function (int $tokenVersion, bool $isAccepted): void {
@@ -1572,7 +1572,7 @@ it('answers rate_limited, never the real outcome, once the failed-attempt bucket
         ->and($outcome('bad-3'))->toBe('too_many_requests')
         // A correct key is not revealed while the bucket is full.
         ->and($outcome($fixture['token']))->toBe('too_many_requests')
-        ->and($failures->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(2);
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(2);
 });
 
 it('refuses a rate-limit window shorter than one second', function (int $decaySeconds): void {

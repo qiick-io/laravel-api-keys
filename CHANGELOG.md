@@ -55,6 +55,15 @@ were added; see UPGRADING.md.
 
 ### Security
 
+- `key_hash` and `previous_key_hash` carry their algorithm and format version:
+  `TokenCodec::hash()` returns `$sha256$v=1$<hex>`, and `TokenCodec::match()`
+  verifies each slot by its own stored format, so a grace digest keeps
+  verifying after the current one moves to a new format. A bare 64-hex
+  digest still verifies as legacy SHA-256; any other value fails closed.
+  `TokenCodec::lookupDigests()` returns both stored forms for a product
+  query by digest (`whereIn('key_hash', ...)`).
+- **Breaking (reference schema):** `key_hash` and `previous_key_hash` are
+  `string(255)`; widen them before deploying (see UPGRADING.md).
 - Numbers and switches read from the environment are no longer cast in
   `config/api-keys.php`: `token_version`, `rotation_grace_hours`,
   `rotation_max_grace_hours`, `usage_throttle_seconds`,

@@ -96,6 +96,39 @@ and recreate the table (`migrate:fresh --seed` locally; a beta install with
 data needs a fresh database or a hand-written conversion). Externa adopts
 after stable through forward migrations.
 
+- **Widen `key_hash` and `previous_key_hash` to `string(255)`** (case-exact,
+  `key_hash` still unique) **before deploying this version.** New keys and
+  rotations now store a self-describing digest, `$sha256$v=1$<hex>` (76
+  characters), which does not fit the old `string(64)`: PostgreSQL and strict
+  MySQL refuse the write, and non-strict MySQL would truncate it into a key
+  that never verifies. Existing bare 64-hex digests keep verifying as legacy
+  SHA-256 and need no backfill; they are replaced at each key's next rotation.
+  Code that compared `TokenCodec::hash()` with a stored value, or wrote
+  `hash('sha256', $token)` itself, writes `TokenCodec::hash()` instead and lets
+  `TokenCodec::match()` compare. Any other stored value (uppercase hex, an
+  unknown tag) now fails closed. How a later algorithm moves in without a
+  migration: `docs/decisions/2026-12-01-self-describing-key-digests.md`.
+  - **Readers before writers.** A reader from before this version refuses a
+    tagged digest (`invalid_token`). On a multi-instance rollout, widen the
+    columns, then pause or drain key issuance and rotation until every
+    instance (web, queue, scheduler) runs this version, then resume. Otherwise
+    a key issued or rotated on an upgraded instance fails on an old one.
+  - **Rollback.** Once tagged digests exist, rolling the application back to a
+    reader from before this version refuses every key issued or rotated since
+    the upgrade, in both the current and the grace slot. Roll back only to a
+    tag-aware version, or, with issuance and rotation paused, convert both
+    slots to bare hex first (`key_hash` and `previous_key_hash`: strip the
+    `$sha256$v=1$` prefix from values that start with it). Do not convert
+    while this version keeps writing.
+  - **Product queries by digest.** The package looks keys up by
+    `key_prefix` and verifies with `TokenCodec::match()`; prefer that path. A
+    product query of the form `where('key_hash', $codec->hash($token))` misses
+    every row written before the upgrade, whose value is bare hex. Use
+    `whereIn('key_hash', $codec->lookupDigests($token))` (one indexed query
+    over both forms), then verify the row with `TokenCodec::match()`. Import
+    deduplication by digest uses the same two forms: the unique index rejects
+    identical strings only, so a tagged and a bare copy of one digest can
+    coexist under different prefixes.
 - **Rename `uuid` to `public_id`**, the fleet name (F8) for an id that leaves
   the database. `ExpiryNoticeClaimSql` now matches `WHERE public_id = ?`; the
   export rows carry `public_id`. Externa keeps `uuid` as a declared divergence

@@ -39,11 +39,11 @@ final class ReferenceApiKeysSchema
         $table->string('name');
         $table->text('description')->nullable();
         self::caseExact($table->string('key_prefix', 32)->unique(), $driver);
-        self::caseExact($table->string('key_hash', 64)->unique(), $driver);
+        self::caseExact($table->string('key_hash', 255)->unique(), $driver);
         $table->unsignedSmallInteger('token_version')->default(1);
         $table->string('hash_algorithm', 16)->default('sha256');
         self::caseExact($table->string('previous_key_prefix', 32)->nullable()->index(), $driver);
-        self::caseExact($table->string('previous_key_hash', 64)->nullable(), $driver);
+        self::caseExact($table->string('previous_key_hash', 255)->nullable(), $driver);
         $table->dateTime('previous_key_valid_until')->nullable();
         $table->string('credential_kind', 16)->default('api_key');
         $table->uuid('oauth_client_id')->nullable()->index();

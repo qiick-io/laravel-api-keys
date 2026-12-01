@@ -33,6 +33,8 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- Require PHP 8.4 or later.
+
 - **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and
   `ExpiryNoticeClaimSql` matches on `public_id` (#125).
 - **Breaking:** the 429 translation key `api_keys.rate_limit_exceeded` is

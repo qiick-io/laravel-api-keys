@@ -64,7 +64,11 @@ Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
 public id, 32-character secret (A–Za–z0–9). **Version 2** (default) appends a
 6-character base62 CRC32 checksum (GitHub construction); version 1 stays
 accepted. The row stores SHA-256 of the **full** plaintext (including checksum)
-and records `token_version` / `hash_algorithm`.
+as a self-describing digest, `$sha256$v=1$<hex>`, and records `token_version` /
+`hash_algorithm`. Each digest slot (current and grace) is verified by its own
+tag, and a bare 64-hex digest from before the tag still verifies as SHA-256, so
+a later algorithm or format change needs no table migration
+([decision](docs/decisions/2026-12-01-self-describing-key-digests.md)).
 
 Scanner regex (product prefix `ppp`):
 

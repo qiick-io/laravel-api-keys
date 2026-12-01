@@ -61,7 +61,7 @@ it('issues a token with the fleet shape and hashes the full plaintext', function
         ->and(strlen($token->plainText) - strlen($token->keyPrefix))->toBe(38)
         ->and(strlen($token->keyPrefix))->toBe(17)
         ->and($token->tokenVersion)->toBe(2)
-        ->and($token->keyHash)->toBe(hash('sha256', $token->plainText))
+        ->and($token->keyHash)->toBe('$sha256$v=1$'.hash('sha256', $token->plainText))
         ->and($codec->parse($token->plainText))->not->toBeNull()
         ->and($codec->prefixOf($token->plainText, codecNow()))->toBe($token->keyPrefix);
 });
@@ -416,3 +416,41 @@ it('keeps a 20-character secret floor even when a matcher declares a shorter sec
     expect($codec->prefixOf('ek_SHORT'.str_repeat('y', 19), codecNow()))->toBeNull()
         ->and($codec->prefixOf('ek_SHORT'.str_repeat('y', 20), codecNow()))->toBe('ek_SHORT');
 });
+
+it('verifies tagged and legacy bare SHA-256 digests side by side, in either slot', function (): void {
+    $codec = codec();
+    $old = $codec->issue();
+    $new = $codec->reissueForPrefix($old->keyPrefix);
+    $now = codecNow();
+    $graceUntil = $now->modify('+1 hour');
+    $legacyOldDigest = hash('sha256', $old->plainText);
+    $legacyNewDigest = hash('sha256', $new->plainText);
+
+    expect($new->keyHash)->toBe(TokenCodec::DIGEST_TAG.$legacyNewDigest)
+        ->and($codec->match($new->plainText, $new->keyHash, null, null, $now))->toBe(TokenMatchEnum::Current)
+        ->and($codec->match($new->plainText, $legacyNewDigest, null, null, $now))->toBe(TokenMatchEnum::Current)
+        // A legacy grace digest beside a tagged current digest, and the reverse.
+        ->and($codec->match($old->plainText, $new->keyHash, $legacyOldDigest, $graceUntil, $now))->toBe(TokenMatchEnum::Previous)
+        ->and($codec->match($old->plainText, $legacyNewDigest, $old->keyHash, $graceUntil, $now))->toBe(TokenMatchEnum::Previous)
+        // A digest of the other token never matches, whatever its format.
+        ->and($codec->match($old->plainText, $new->keyHash, null, null, $now))->toBe(TokenMatchEnum::None)
+        ->and($codec->match($old->plainText, $legacyNewDigest, null, null, $now))->toBe(TokenMatchEnum::None);
+});
+
+it('fails closed on an unknown digest tag, version or encoding', function (Closure $storedDigestFor): void {
+    $codec = codec();
+    $token = $codec->issue();
+    $now = codecNow();
+    $storedDigest = $storedDigestFor(hash('sha256', $token->plainText, true));
+
+    expect($codec->match($token->plainText, $storedDigest, null, null, $now))->toBe(TokenMatchEnum::None)
+        ->and($codec->match($token->plainText, 'unused', $storedDigest, $now->modify('+1 hour'), $now))->toBe(TokenMatchEnum::None);
+})->with([
+    'unknown format version' => [fn (string $raw): string => '$sha256$v=2$'.bin2hex($raw)],
+    'unknown algorithm tag' => [fn (string $raw): string => '$sha512$v=1$'.bin2hex($raw)],
+    'uppercase tagged hex' => [fn (string $raw): string => '$sha256$v=1$'.strtoupper(bin2hex($raw))],
+    'uppercase legacy hex' => [fn (string $raw): string => strtoupper(bin2hex($raw))],
+    'truncated legacy hex' => [fn (string $raw): string => substr(bin2hex($raw), 0, 63)],
+    'base64 encoding' => [fn (string $raw): string => base64_encode($raw)],
+    'tag without digest' => [fn (string $raw): string => '$sha256$v=1$'],
+]);

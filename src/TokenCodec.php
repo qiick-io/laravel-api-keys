@@ -19,7 +19,12 @@ use Qiick\ApiKeys\Enums\TokenMatchEnum;
  * - version 1: `{product}_{live|test}_{id}{secret}` (id 8, secret 32, A–Za–z0–9)
  * - version 2 (default): same plus a 6-character base62 CRC32 checksum (GitHub construction)
  *
- * The stored digest is SHA-256 of the full presented token (including checksum).
+ * The stored digest is SHA-256 of the full presented token (including checksum),
+ * written self-describing as `$sha256$v=1$<64 lowercase hex>` so a later
+ * algorithm or encoding is a new tag, not a table migration. A bare 64-character
+ * lowercase hex digest (written before the tag existed) still verifies as SHA-256.
+ * Each slot (current, previous) is verified by its own stored format; an unknown
+ * tag or version fails closed.
  * Parsing is shape-based; the row's `token_version` is known only after prefix lookup.
  */
 final class TokenCodec
@@ -43,6 +48,12 @@ final class TokenCodec
     private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
     private const string KNOWN_HASH_ALGORITHM = 'sha256';
+
+    /** Tag of the digest format new keys are written in: algorithm, then format version. */
+    public const string DIGEST_TAG = '$sha256$v=1$';
+
+    /** Untagged SHA-256 digest written before {@see self::DIGEST_TAG}; verified as legacy. */
+    private const string LEGACY_DIGEST_PATTERN = '/^[0-9a-f]{64}$/D';
 
     /**
      * Fixed miss digest so "no candidate" and "hash miss" spend comparable compare work.
@@ -268,9 +279,12 @@ final class TokenCodec
         );
     }
 
+    /**
+     * The value to store in `key_hash`: the tagged SHA-256 digest of the whole token.
+     */
     public function hash(#[\SensitiveParameter] string $presentedToken): string
     {
-        return hash('sha256', $presentedToken);
+        return self::DIGEST_TAG.hash('sha256', $presentedToken);
     }
 
     /**
@@ -278,6 +292,9 @@ final class TokenCodec
      * so "no candidate" and "hash miss" spend comparable compare work.
      *
      * Unknown `$hashAlgorithm` fails closed (TokenMatchEnum::None) after a dummy compare.
+     * The row's `hash_algorithm` names the current slot's algorithm; each slot's
+     * digest is then verified by its own stored format, so a grace digest
+     * written in an older format keeps verifying after the current one moves on.
      */
     public function match(
         #[\SensitiveParameter] string $presentedToken,
@@ -287,16 +304,16 @@ final class TokenCodec
         \DateTimeImmutable $now,
         string $hashAlgorithm = self::KNOWN_HASH_ALGORITHM,
     ): TokenMatchEnum {
+        $presentedSha256 = hash('sha256', $presentedToken);
+
         if ($hashAlgorithm !== self::KNOWN_HASH_ALGORITHM) {
             // Timing-only (equivalent mutant): the compare evens out response time, no result depends on it.
-            $this->spendCompare($this->hash($presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
+            $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
 
             return TokenMatchEnum::None;
         }
 
-        $presentedHash = $this->hash($presentedToken);
-
-        if (hash_equals($keyHash, $presentedHash)) {
+        if ($this->digestMatches($keyHash, $presentedSha256)) {
             return TokenMatchEnum::Current;
         }
 
@@ -304,15 +321,37 @@ final class TokenCodec
             $previousKeyHash !== null
             && $previousKeyValidUntil !== null
             && $now < $previousKeyValidUntil
-            && hash_equals($previousKeyHash, $presentedHash)
+            && $this->digestMatches($previousKeyHash, $presentedSha256)
         ) {
             return TokenMatchEnum::Previous;
         }
 
         // Timing-only (equivalent mutant): evens out the miss path against a previous-hash hit.
-        $this->spendCompare($presentedHash); // @pest-mutate-ignore: RemoveMethodCall
+        $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
 
         return TokenMatchEnum::None;
+    }
+
+    /**
+     * Compares one stored slot in its own format: the current tag, or a bare
+     * legacy SHA-256 hex digest. Any other value (an unknown algorithm or
+     * version tag, uppercase hex, a truncated digest) never matches, after a
+     * dummy compare so the refusal costs the same as a miss.
+     */
+    private function digestMatches(string $storedDigest, string $presentedSha256): bool
+    {
+        if (str_starts_with($storedDigest, self::DIGEST_TAG)) {
+            return hash_equals($storedDigest, self::DIGEST_TAG.$presentedSha256);
+        }
+
+        if (preg_match(self::LEGACY_DIGEST_PATTERN, $storedDigest) === 1) {
+            return hash_equals($storedDigest, $presentedSha256);
+        }
+
+        // Timing-only (equivalent mutant): an unknown format is refused either way.
+        $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
+
+        return false;
     }
 
     /**
@@ -325,7 +364,7 @@ final class TokenCodec
         }
 
         // Timing-only (equivalent mutant): the onDummyMatch probe above is what tests observe.
-        $this->spendCompare($this->hash($presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
+        $this->spendCompare(hash('sha256', $presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
     }
 
     private function spendCompare(string $presentedHash): void

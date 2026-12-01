@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Rotation;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FixedClock;
@@ -69,7 +70,7 @@ it('rotates with a grace window that preserves the previous hash (A3)', function
     );
 
     expect($rotation->newPlainText)->not->toBe('')
-        ->and($rotation->newKeyHash)->toBe(hash('sha256', $rotation->newPlainText))
+        ->and($rotation->newKeyHash)->toBe('$sha256$v=1$'.hash('sha256', $rotation->newPlainText))
         ->and($rotation->previousKeyHash)->toBe($record->keyHash())
         ->and($rotation->previousKeyValidUntil?->format('Y-m-d H:i:s'))->toBe('2026-01-16 12:00:00')
         ->and(str_starts_with($rotation->newPlainText, $record->keyPrefix()))->toBeTrue();
@@ -287,4 +288,21 @@ it('checks the lifetime policy against the new expiry when one is given, else th
     expect($service->rotate($record, $codec, $clock, 0, $now->modify('+10 days'))->lastRotatedAt)->toEqual($now)
         ->and(fn () => $service->rotate($record, $codec, $clock, 0))
         ->toThrow(InvalidArgumentException::class, 'lifetime policy');
+});
+
+it('rotates a legacy bare digest into the grace slot verbatim, and both tokens verify', function (): void {
+    $codec = rotationCodec();
+    $issued = $codec->issue();
+    $legacyDigest = hash('sha256', $issued->plainText);
+    $record = new InMemoryApiKeyRecord(id: '42', keyPrefix: $issued->keyPrefix, keyHash: $legacyDigest, scopes: ['items:read']);
+    $now = new DateTimeImmutable('2026-01-15 12:00:00');
+
+    $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), 24);
+
+    expect($rotation->previousKeyHash)->toBe($legacyDigest)
+        ->and($rotation->newKeyHash)->toStartWith(TokenCodec::DIGEST_TAG)
+        ->and($codec->match($issued->plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now))
+        ->toBe(TokenMatchEnum::Previous)
+        ->and($codec->match($rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now))
+        ->toBe(TokenMatchEnum::Current);
 });

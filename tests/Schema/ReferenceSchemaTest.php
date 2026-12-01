@@ -81,3 +81,18 @@ it('keeps created_at and updated_at non-null', function (): void {
     expect($nullableByColumn['created_at'])->toBeFalse()
         ->and($nullableByColumn['updated_at'])->toBeFalse();
 });
+
+it('stores a tagged digest the size of a future SHA-512 one in both digest slots, byte for byte', function (): void {
+    $fixture = require __DIR__.'/../Erasure/fixture.php';
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, null);
+    $stored = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->sole();
+    // 140 characters: room the 255-character columns keep for the next algorithm tag.
+    $widestDigest = '$sha512$v=1$'.str_repeat('ab', 64);
+    DB::table('api_keys')->where('id', $stored->id)->update(['key_hash' => $widestDigest, 'previous_key_hash' => $widestDigest]);
+
+    $reread = DB::table('api_keys')->where('id', $stored->id)->sole();
+
+    expect($reread->key_hash)->toBe($widestDigest)
+        ->and($reread->previous_key_hash)->toBe($widestDigest);
+});

@@ -96,6 +96,18 @@ and recreate the table (`migrate:fresh --seed` locally; a beta install with
 data needs a fresh database or a hand-written conversion). Externa adopts
 after stable through forward migrations.
 
+- **Widen `key_hash` and `previous_key_hash` to `string(255)`** (case-exact,
+  `key_hash` still unique) **before deploying this version.** New keys and
+  rotations now store a self-describing digest, `$sha256$v=1$<hex>` (76
+  characters), which does not fit the old `string(64)`: PostgreSQL and strict
+  MySQL refuse the write, and non-strict MySQL would truncate it into a key
+  that never verifies. Existing bare 64-hex digests keep verifying as legacy
+  SHA-256 and need no backfill; they are replaced at each key's next rotation.
+  Code that compared `TokenCodec::hash()` with a stored value, or wrote
+  `hash('sha256', $token)` itself, writes `TokenCodec::hash()` instead and lets
+  `TokenCodec::match()` compare. Any other stored value (uppercase hex, an
+  unknown tag) now fails closed. How a later algorithm moves in without a
+  migration: `docs/decisions/2026-12-01-self-describing-key-digests.md`.
 - **Rename `uuid` to `public_id`**, the fleet name (F8) for an id that leaves
   the database. `ExpiryNoticeClaimSql` now matches `WHERE public_id = ?`; the
   export rows carry `public_id`. Externa keeps `uuid` as a declared divergence

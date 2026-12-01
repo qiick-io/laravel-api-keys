@@ -18,11 +18,11 @@ through additive migrations after the package is stable. See the product steps i
 | `name` | string(255) | no | — | — | Display name |
 | `description` | text | yes | null | — | Optional longer copy |
 | `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
-| `key_hash` | string(64), case-exact | no | — | unique | Digest of the full presented token |
+| `key_hash` | string(255), case-exact | no | — | unique | Self-describing digest of the full presented token (`$sha256$v=1$<hex>`; bare 64-hex legacy) |
 | `token_version` | unsignedSmallInteger | no | `1` | — | `0` product legacy, `1` canonical, `2` checksum (default for new issuance) |
 | `hash_algorithm` | string(16) | no | `'sha256'` | — | Verifier after lookup; unknown → fail closed |
 | `previous_key_prefix` | string(32), case-exact | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
-| `previous_key_hash` | string(64), case-exact | yes | null | — | Grace secret after rotation |
+| `previous_key_hash` | string(255), case-exact | yes | null | — | Grace digest after rotation, copied verbatim with its own format tag |
 | `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |
 | `credential_kind` | string(16) | no | `'api_key'` | index (`credential_kind`, `revoked_at`) | `api_key` or `oauth_grant` |
 | `oauth_client_id` | uuid | yes | null | index | Set iff `credential_kind = oauth_grant` |
@@ -72,6 +72,15 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
   checksum (GitHub construction) and is the default for new issuance; `1` stays
   accepted.
 - **`hash_algorithm`:** `sha256` (SHA-256 of the whole presented token), the only algorithm in 1.x; changing it needs a major release (`docs/decisions/2026-11-24-sha-256-only.md`).
+- **`key_hash` / `previous_key_hash` format:** each slot names its own algorithm
+  and format version, `$sha256$v=1$` followed by 64 lowercase hex characters
+  (76 characters). A bare 64-character lowercase hex digest is the format
+  written before the tag (package 0.2 and earlier, product imports) and keeps
+  verifying as SHA-256. Any other value (an unknown tag or version, uppercase
+  hex, another encoding) never verifies (fail closed). The 255-character
+  columns leave room for a later tag, such as a SHA-512 digest (140
+  characters), without a table migration
+  (`docs/decisions/2026-12-01-self-describing-key-digests.md`).
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
   `reconsent`, `system`, `client`, `expired`, `security`: a superset of

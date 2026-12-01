@@ -266,6 +266,7 @@ Products may define these keys; each refusal falls back to an English message:
 - Stored digests: `key_hash` and `previous_key_hash` are `TokenCodec::DIGEST_TAG`
   (`$sha256$v=1$`) followed by 64 lowercase hex characters; a bare 64-hex
   SHA-256 digest still verifies as legacy, anything else fails closed.
+  `TokenCodec::lookupDigests()` lists both forms for a product query by digest.
 - Stored values: `CredentialKindEnum`, `ApiKeyRevocationReasonEnum`, `TokenEnvironmentEnum` and
   `ExpiryRecipientEnum` backing values; the `restrictions` JSON shape version 1
   (`KeyRestrictions::VERSION`).

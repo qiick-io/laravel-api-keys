@@ -288,6 +288,22 @@ final class TokenCodec
     }
 
     /**
+     * Every stored form of this token's digest, for a product query that looks a
+     * row up by digest instead of by prefix (`whereIn('key_hash', ...)`, one
+     * indexed query): the tagged form first, then the bare legacy SHA-256 hex
+     * that rows written before the tag still hold. Verify the row found with
+     * {@see self::match()}; the lookup alone authenticates nothing.
+     *
+     * @return list<string>
+     */
+    public function lookupDigests(#[\SensitiveParameter] string $presentedToken): array
+    {
+        $sha256 = hash('sha256', $presentedToken);
+
+        return [self::DIGEST_TAG.$sha256, $sha256];
+    }
+
+    /**
      * Always runs hash_equals against a dummy digest when TokenMatchEnum::None
      * so "no candidate" and "hash miss" spend comparable compare work.
      *
@@ -335,8 +351,11 @@ final class TokenCodec
     /**
      * Compares one stored slot in its own format: the current tag, or a bare
      * legacy SHA-256 hex digest. Any other value (an unknown algorithm or
-     * version tag, uppercase hex, a truncated digest) never matches, after a
-     * dummy compare so the refusal costs the same as a miss.
+     * version tag, uppercase hex) never matches, after a dummy compare. The
+     * constant-time guarantee covers comparing well-formed digests: a tagged
+     * value of the wrong length reaches hash_equals, which returns at once on
+     * unequal lengths, and {@see self::match()} adds its own dummy compare on
+     * every miss.
      */
     private function digestMatches(string $storedDigest, string $presentedSha256): bool
     {

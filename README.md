@@ -33,7 +33,7 @@ Beta `0.3.0-beta.4`. Public APIs may change in any 0.x release; see
 
 ## Requirements
 
-- PHP `^8.3`
+- PHP `^8.4`
 - Illuminate console / contracts / http / notifications / support `^12.0 \|\| ^13.0` (never `laravel/framework`)
 
 ## Install

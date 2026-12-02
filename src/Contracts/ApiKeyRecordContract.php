@@ -47,6 +47,12 @@ interface ApiKeyRecordContract
 
     public function oauthClientId(): ?string;
 
+    /** Lowercase UUID of the key's exact boundary, or null for installation scope. */
+    public function organisationId(): ?string;
+
+    /** ID of the dedicated Access ceiling principal linked at issuance. */
+    public function ceilingPrincipalId(): ?string;
+
     public function description(): ?string;
 
     /**

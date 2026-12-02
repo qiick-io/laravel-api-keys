@@ -19,17 +19,27 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
 {
     public const string TOMBSTONE_PRINCIPAL = '00000000-0000-4000-8000-000000000000';
 
-    /** @param array<string, array<string, int|string>> $keyIdsBySubjectPublicId  Fixture stand-in for the encrypted request. */
-    public function __construct(private readonly array $keyIdsBySubjectPublicId = []) {}
+    /**
+     * @param  array<string, array<string, int|string>>  $keyIdsBySubjectPublicId  Encrypted global request fixture.
+     * @param  array<string, array<string, array<string, int|string>>>  $keyIdsByOrganisation  Encrypted scoped request fixture.
+     */
+    public function __construct(
+        private readonly array $keyIdsBySubjectPublicId = [],
+        private readonly array $keyIdsByOrganisation = [],
+    ) {}
 
     public function connection(): Connection
     {
         return DB::connection('api_keys_erasure');
     }
 
-    public function keyIdsFromSnapshot(#[\SensitiveParameter] string $userPublicId): array
-    {
-        return $this->keyIdsBySubjectPublicId[$userPublicId] ?? [];
+    public function keyIdsFromSnapshot(
+        #[\SensitiveParameter] string $userPublicId,
+        #[\SensitiveParameter] ?string $organisationId = null,
+    ): array {
+        $snapshots = $organisationId === null ? $this->keyIdsBySubjectPublicId : ($this->keyIdsByOrganisation[$organisationId] ?? []);
+
+        return $snapshots[$userPublicId] ?? [];
     }
 
     public function eraseForUser(
@@ -39,15 +49,18 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
         array $publicIds,
         array $identifiers,
         bool $isDryRun,
+        ?string $organisationId = null,
     ): array {
         $connection = $this->connection();
-        $owned = $connection->table('api_keys')
+        $scopedKeys = $connection->table('api_keys')
+            ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId));
+        $owned = (clone $scopedKeys)->where(fn ($query) => $query
             ->whereIn('owner_principal_id', [$userPublicId, ...$publicIds])
-            ->orWhereIn('public_id', $publicIds);
+            ->orWhereIn('public_id', $publicIds));
         $keyIdsByPublicId = $owned->lockForUpdate()->pluck('id', 'public_id')->all();
         // ponytail: the fixture is small enough to scan third-party rows.
         // A product with a large key table should stream its own candidates.
-        $otherKeys = $connection->table('api_keys')
+        $otherKeys = (clone $scopedKeys)
             ->whereNotIn('id', array_values($keyIdsByPublicId))
             ->lockForUpdate()
             ->get(['id', 'created_by', 'revoked_by', 'name', 'description', 'revocation_note', 'metadata']);
@@ -174,6 +187,7 @@ final class ReferenceErasureRepository implements ApiKeyErasureRepositoryContrac
             'credential_kind' => 'api_key',
             'oauth_client_id' => null,
             'owner_principal_id' => self::TOMBSTONE_PRINCIPAL,
+            'ceiling_principal_id' => null,
             'created_by' => null,
             'scopes' => '[]',
             'ip_allowlist' => null,

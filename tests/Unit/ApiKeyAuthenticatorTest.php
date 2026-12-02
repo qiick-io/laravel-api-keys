@@ -14,6 +14,7 @@ use Qiick\ApiKeys\AuthorizationDecision;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
 use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
@@ -24,6 +25,7 @@ use Qiick\ApiKeys\IpAllowlist;
 use Qiick\ApiKeys\KeyContext;
 use Qiick\ApiKeys\RateLimitDecision;
 use Qiick\ApiKeys\Scope;
+use Qiick\ApiKeys\ScopeSet;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\DummyMatchProbe;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
@@ -54,7 +56,7 @@ function makeCodec(?DummyMatchProbe $probe = null): TokenCodec
 /**
  * @param  array{
  *     repository?: FakeApiKeyRepository,
- *     authorizer?: FakeKeyAuthorizer,
+ *     authorizer?: KeyAuthorizerContract,
  *     limiter?: AttemptLimiterContract,
  *     failedLimiter?: FailedAttemptLimiter|null,
  *     clock?: FixedClock,
@@ -74,7 +76,7 @@ function makeCodec(?DummyMatchProbe $probe = null): TokenCodec
  *     hash: string,
  *     record: InMemoryApiKeyRecord,
  *     repository: FakeApiKeyRepository,
- *     authorizer: FakeKeyAuthorizer,
+ *     authorizer: KeyAuthorizerContract,
  *     limiter: FakeAttemptLimiter,
  *     clock: FixedClock,
  *     now: DateTimeImmutable,
@@ -149,6 +151,83 @@ function keyContext(?string $ip = '203.0.113.10'): KeyContext
 {
     return new KeyContext(ip: $ip);
 }
+
+it('allows a bound key only when the owner scopes and the live credential perimeter both allow the request', function (?string $organisationId): void {
+    $issued = makeCodec()->issue();
+    $ceilingPrincipalId = '0195d7a4-6bd6-7000-8000-000000000001';
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:write', 'files:read'],
+        organisationId: $organisationId,
+        ceilingPrincipalId: $ceilingPrincipalId,
+    );
+    $context = new KeyContext(ip: '203.0.113.10', organisationId: $organisationId, isPerimeterRequired: $organisationId === null);
+    $read = Scope::tryFromString('items:read');
+    $write = Scope::tryFromString('items:write');
+    $issuerScopes = ['items:read'];
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->with($record, $context)->times(3)->andReturn(new AuthorizationDecision(true));
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->times(3)->andReturn($issuerScopes);
+    $authorizer->shouldReceive('authorizeScopes')->twice()->andReturn(new AuthorizationDecision(true));
+    $authorizer->shouldReceive('authorizeCredentialCeiling')
+        ->with($record, Mockery::on(fn (ScopeSet $scopes): bool => $scopes->values() === $issuerScopes), $context)
+        ->twice()
+        ->andReturn(new AuthorizationDecision(true), new AuthorizationDecision(false));
+    $authorizer->shouldReceive('rateLimit')->with($record, $context)->once()->andReturn([]);
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+
+    $result = $auth->authenticate($token, $context, $read);
+    expect($result->record->ceilingPrincipalId())->toBe($ceilingPrincipalId)
+        ->and($result->grantedScopes->valuesOfferedToAuthorizer())->toBe($issuerScopes)
+        ->and(fn () => $auth->authenticate($token, $context, $write))
+        ->toThrow(ApiKeyRejectionException::class, ApiKeyRejectionException::insufficientScope('items:write')->getMessage());
+
+    // The next authorization re-evaluates the perimeter even without legacy
+    // resource restrictions or a route-specific coarse scope.
+    expect(fn () => $auth->authenticate($token, $context))->toThrow(function (ApiKeyRejectionException $exception): void {
+        expect($exception->errorCode())->toBe('request_not_allowed');
+    })->and($repository->recordedUsages)->toHaveCount(1);
+})->with([
+    'tenant' => ['0195d7a4-6bd6-7000-8000-000000000002'],
+    'installation' => [null],
+]);
+
+it('refuses invalid credential bindings before consulting product policy', function (
+    ?string $storedOrganisationId,
+    ?string $verifiedOrganisationId,
+    ?string $ceilingPrincipalId,
+    bool $isPerimeterRequired,
+): void {
+    $issued = makeCodec()->issue();
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        organisationId: $storedOrganisationId,
+        ceilingPrincipalId: $ceilingPrincipalId,
+    );
+    $context = new KeyContext(ip: '203.0.113.10', organisationId: $verifiedOrganisationId, isPerimeterRequired: $isPerimeterRequired);
+    $authorizer = new FakeKeyAuthorizer(
+        actor: new AuthorizationDecision(false, 'Product policy was consulted.'),
+        credentialCeiling: new AuthorizationDecision(true),
+    );
+    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+
+    expect(fn () => $auth->authenticate($token, $context))->toThrow(function (ApiKeyRejectionException $exception): void {
+        expect($exception->errorCode())->toBe('invalid_token')
+            ->and($exception->getMessage())->toBe(ApiKeyRejectionException::invalidToken()->getMessage());
+    });
+})->with([
+    'different tenant' => ['0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000002', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'tenant key in installation' => ['0195d7a4-6bd6-7000-8000-000000000001', null, '0195d7a4-6bd6-7000-8000-000000000003', false],
+    'installation key in tenant' => [null, '0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000003', false],
+    'invalid tenant' => ['invalid', 'invalid', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'uppercase tenant' => ['0195D7A4-6BD6-7000-8000-000000000001', '0195D7A4-6BD6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'tenant key missing ceiling' => ['0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000001', null, false],
+    'installation perimeter missing ceiling' => [null, null, null, true],
+    'invalid ceiling' => [null, null, 'invalid', false],
+    'uppercase ceiling' => [null, null, '0195D7A4-6BD6-7000-8000-000000000003', false],
+]);
 
 it('authenticates a valid current secret and records usage', function (): void {
     $sideEffect = new class implements UsageSideEffectContract

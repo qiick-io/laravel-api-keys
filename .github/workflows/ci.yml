@@ -273,6 +273,10 @@ jobs:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
         include:
           - database:
+              connection: mariadb-10.11
+              engine: mariadb
+              image: mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
+          - database:
               connection: redis
           - database:
               connection: memcached
@@ -314,7 +318,7 @@ jobs:
           exit 1
 
       - name: Start MariaDB
-        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mariadb')
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mariadb' || matrix.database.engine == 'mariadb')
         run: |
           docker run -d --name claim-mariadb \
             -e MARIADB_ROOT_PASSWORD=password \
@@ -382,23 +386,23 @@ jobs:
       - name: Attempt limiter races on the database cache store (${{ matrix.database.connection }})
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_LIMITER_STORE: ${{ matrix.database.connection }}
+          API_KEYS_LIMITER_STORE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_CLAIM_PASSWORD: password
         run: vendor/bin/pest --filter=CacheAttemptLimiterConcurrency
 
       - name: Expiry notice claim CAS (${{ matrix.database.connection }})
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_CLAIM_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_CLAIM_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_CLAIM_PASSWORD: password
         run: vendor/bin/pest --filter=ExpiryNoticeClaimCas
 
       - name: Create the erasure run's private database
-        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mysql' || matrix.database.connection == 'mariadb' || matrix.database.connection == 'pgsql')
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
           ERASURE_DATABASE: api_keys_erasure_${{ github.run_id }}_${{ github.run_attempt }}
         run: |
-          case "${{ matrix.database.connection }}" in
+          case "${{ matrix.database.engine || matrix.database.connection }}" in
             mysql)
               docker exec claim-mysql mysql -uroot -ppassword -e "CREATE DATABASE $ERASURE_DATABASE"
               ;;
@@ -414,7 +418,7 @@ jobs:
       - run: node tests/Erasure/run.mjs
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_ERASURE_DB_PASSWORD: password
 
       # Reference schema types and NO PAD collations, and the GDPR export, on the same private database.
@@ -422,7 +426,7 @@ jobs:
         run: vendor/bin/pest tests/Schema tests/Export
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_ERASURE_DB_PASSWORD: password
 
   # CacheAttemptLimiter's store branches need live Redis and Memcached, so its

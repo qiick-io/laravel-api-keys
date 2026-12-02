@@ -13,6 +13,8 @@ namespace Qiick\ApiKeys;
  *
  * `method`, `routeName`, `origin` and `referer` feed request restrictions.
  * Origin and Referer are client-supplied (defence in depth only).
+ * Products supply the verified organisation and perimeter requirement from
+ * their own routing and authorization policy.
  */
 final readonly class KeyContext
 {
@@ -27,5 +29,7 @@ final readonly class KeyContext
         public ?string $origin = null,
         public ?string $referer = null,
         public array $attributes = [],
+        public ?string $organisationId = null,
+        public bool $isPerimeterRequired = false,
     ) {}
 }

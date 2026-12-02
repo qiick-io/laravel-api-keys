@@ -44,11 +44,11 @@ return new class implements ErasureFixture
             'expiry_notice_claim_token', 'last_used_ip', 'last_used_user_agent', 'revoked_by', 'revocation_note',
         ], 'personal') + array_fill_keys([
             'id', 'token_version', 'hash_algorithm', 'previous_key_valid_until',
-            'credential_kind', 'rate_limit_per_minute', 'rate_limit_per_day', 'rate_limit_per_month',
+            'credential_kind', 'organisation_id', 'ceiling_principal_id', 'rate_limit_per_minute', 'rate_limit_per_day', 'rate_limit_per_month',
             'expires_at', 'expiry_notified_at', 'expiry_notice_claimed_at', 'last_used_at',
             'last_rotated_at', 'exposed_at', 'exposure_source', 'revoked_at', 'revocation_reason',
             'created_at', 'updated_at',
-        ], 'other')];
+        ], 'other'), 'principals' => ['id' => 'other']];
     }
 
     public function retainedCleartextColumns(): array
@@ -76,9 +76,12 @@ return new class implements ErasureFixture
 
     public function seed(ErasurePerson $person, ?string $organisationId): void
     {
+        // E10 seeds the same subject twice. The second boundary needs a new key,
+        // while the first key retains the snapshot UUID and cache identities.
+        $isAdditionalKey = DB::table('api_keys')->where('public_id', $person->publicIds[1])->exists();
         DB::table('api_keys')->insert([
-            'id' => $this->keyId($person),
-            'public_id' => $person->publicIds[1],
+            ...($isAdditionalKey ? [] : ['id' => $this->keyId($person)]),
+            'public_id' => $isAdditionalKey ? (string) Str::uuid() : $person->publicIds[1],
             'name' => $person->identifiers[2],
             'description' => $person->identifiers[0],
             'key_prefix' => Str::random(32),
@@ -88,7 +91,11 @@ return new class implements ErasureFixture
             'previous_key_valid_until' => now()->addDay(),
             'credential_kind' => 'oauth_grant',
             'oauth_client_id' => (string) Str::uuid(),
+            'organisation_id' => $organisationId,
             'owner_principal_id' => $person->publicIds[0],
+            // This stand-in principal carries no subject data. Access owns
+            // erasure of real ceiling principal rows after the key is unlinked.
+            'ceiling_principal_id' => ErasureTestCase::FIXTURE_CEILING,
             'created_by' => $person->userId,
             'scopes' => json_encode([$person->identifiers[1]], JSON_THROW_ON_ERROR),
             'ip_allowlist' => json_encode([$person->otherPersonalValues[0].'/32'], JSON_THROW_ON_ERROR),
@@ -102,6 +109,10 @@ return new class implements ErasureFixture
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+
+        if ($isAdditionalKey) {
+            return;
+        }
 
         $limiter = app(AttemptLimiterContract::class);
 
@@ -117,12 +128,12 @@ return new class implements ErasureFixture
 
     public function supportsOrganisationScope(): bool
     {
-        return false;
+        return true;
     }
 
     public function organisationScopedTables(): array
     {
-        return [];
+        return ['api_keys'];
     }
 
     public function cacheKeys(ErasurePerson $person): array

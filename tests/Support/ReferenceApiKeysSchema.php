@@ -47,7 +47,9 @@ final class ReferenceApiKeysSchema
         $table->dateTime('previous_key_valid_until')->nullable();
         $table->string('credential_kind', 16)->default('api_key');
         $table->uuid('oauth_client_id')->nullable()->index();
+        $table->uuid('organisation_id')->nullable()->index();
         $table->uuid('owner_principal_id')->index();
+        $table->foreignUuid('ceiling_principal_id')->nullable()->index()->constrained('principals')->restrictOnDelete();
         $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
         $table->json('scopes');
         $table->json('ip_allowlist')->nullable();

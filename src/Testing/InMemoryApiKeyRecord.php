@@ -59,6 +59,8 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         private ?\DateTimeImmutable $lastUsedAt = null,
         private ?string $lastUsedIp = null,
         private ?string $lastUsedUserAgent = null,
+        private ?string $organisationId = null,
+        private ?string $ceilingPrincipalId = null,
     ) {
         self::ensureTestingEnvironment();
     }
@@ -216,6 +218,16 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
     public function ownerPrincipalIdentifier(): ?string
     {
         return $this->ownerPrincipalIdentifier;
+    }
+
+    public function organisationId(): ?string
+    {
+        return $this->organisationId;
+    }
+
+    public function ceilingPrincipalId(): ?string
+    {
+        return $this->ceilingPrincipalId;
     }
 
     public function ownerKind(): ?string

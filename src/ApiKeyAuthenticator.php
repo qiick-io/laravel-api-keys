@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
+use Illuminate\Support\Str;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -22,8 +23,8 @@ use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
  * No HTTP middleware ships with this package — products call this from their own.
  *
  * Order: failed-attempt guard → format → lookup + hash_equals (dummy on miss) →
- * refuse oauth_grant → revoked/expired → unknown version/algorithm → actor → IP →
- * request restrictions → scopes + authorizer ceiling → resource restrictions →
+ * refuse oauth_grant → revoked/expired → unknown version/algorithm → boundary → actor → IP →
+ * request restrictions → scopes + owner ceiling → credential perimeter → resource restrictions →
  * rate limits (minute/day/month) → usage.
  *
  * Never puts `$presentedToken` in exception messages.
@@ -111,6 +112,11 @@ final class ApiKeyAuthenticator
 
         $restrictions = $this->assertRequestAllowed($matched, $context);
         $granted = $this->resolveGrantedScopes($matched, $context, $requiredScope);
+
+        if ($matched->ceilingPrincipalId() !== null && ! $this->authorizer->authorizeCredentialCeiling($matched, $granted, $context)->allowed) {
+            throw ApiKeyRejectionException::requestNotAllowed();
+        }
+
         $this->assertResourcesAllowed($matched, $restrictions->resources, $context);
         $this->enforceRateLimits($matched, $context);
         $this->recordUsageWhenDue($matched, $context, $now);
@@ -211,6 +217,7 @@ final class ApiKeyAuthenticator
             throw ApiKeyRejectionException::invalidToken();
         }
 
+        $this->assertCredentialBinding($matched, $context);
         $actor = $this->authorizer->authorizeActor($matched, $context);
 
         if (! $actor->allowed) {
@@ -292,6 +299,35 @@ final class ApiKeyAuthenticator
         }
 
         return $granted;
+    }
+
+    /**
+     * Only installation routes outside the Access perimeter can use an
+     * unbound key. Verify the stored binding before the product authorizer
+     * can use it in queries.
+     *
+     * @throws ApiKeyRejectionException
+     */
+    private function assertCredentialBinding(ApiKeyRecordContract $record, KeyContext $context): void
+    {
+        $organisationId = $record->organisationId();
+        $ceilingPrincipalId = $record->ceilingPrincipalId();
+
+        if ($organisationId !== $context->organisationId || ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId))) {
+            throw ApiKeyRejectionException::invalidToken();
+        }
+
+        if ($ceilingPrincipalId === null) {
+            if ($context->isPerimeterRequired || $organisationId !== null) {
+                throw ApiKeyRejectionException::invalidToken();
+            }
+
+            return;
+        }
+
+        if (! Str::isUuid($ceilingPrincipalId) || strtolower($ceilingPrincipalId) !== $ceilingPrincipalId) {
+            throw ApiKeyRejectionException::invalidToken();
+        }
     }
 
     /**

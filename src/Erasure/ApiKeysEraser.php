@@ -28,7 +28,7 @@ final class ApiKeysEraser
      * @param  list<string>  $identifiers
      *
      * @throws InvalidArgumentException
-     * @throws OrganisationScopeUnsupportedException
+     * @throws OrganisationScopeUnsupportedException when the adapter cannot filter by organisation
      */
     public function erase(
         #[\SensitiveParameter] string $userId,
@@ -41,17 +41,18 @@ final class ApiKeysEraser
     ): ErasureReport {
         $this->validate($userPublicId, $mode, $publicIds, $identifiers);
 
-        if ($organisationId !== null) {
-            throw new OrganisationScopeUnsupportedException('The API key schema cannot filter erasures by organisation.');
+        if ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId)) {
+            throw new InvalidArgumentException('The erasure organisation ID must be a lowercase UUID.');
         }
 
         $connection = $this->repository->connection();
 
         try {
-            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun): ErasureReport {
-                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun);
-                $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId);
-                $cacheKeys = SubjectCacheEntries::byStore($keyIdsByPublicId, $publicIds);
+            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $organisationId, $dryRun): ErasureReport {
+                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun, $organisationId);
+                $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId, $organisationId);
+                // In scoped runs only a scoped row or snapshot can prove cache ownership.
+                $cacheKeys = SubjectCacheEntries::byStore($keyIdsByPublicId, $organisationId === null ? $publicIds : []);
                 $stores = [
                     'api_keys' => $this->counts($result['deleted'], $result['anonymised']),
                     ...$this->cacheCounts($cacheKeys),

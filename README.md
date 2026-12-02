@@ -252,7 +252,8 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
    (dummy compare on miss; row `hash_algorithm`) →
 4. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
 5. Revoked / expired / unknown `token_version` →
-6. Actor (`KeyAuthorizerContract::authorizeActor`); then, the credential being valid,
+6. Exact organisation and valid credential binding, then actor
+   (`KeyAuthorizerContract::authorizeActor`); the credential being valid,
    a full failed-attempt bucket still answers `429` →
 7. IP allowlist →
 8. Request restrictions (`KeyRestrictions` / `RequestRestrictionsEvaluator`;
@@ -266,12 +267,16 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
 9. Scopes: expand → owner ceiling via `scopesCreatorMayGrant` on the **record**
    (the product decides ownerless/creator-less keys; write may demote to
    read) → collapse highest-per-resource → required scope / `authorizeScopes` →
-10. Resource restrictions (`authorizeResources` when `restrictions.resources`
+10. Live credential perimeter (`authorizeCredentialCeiling` for bound keys),
+    followed by resource restrictions (`authorizeResources` when `restrictions.resources`
     is non-empty; denial → `403 request_not_allowed`) →
 11. Per-key rate limits (`KeyAuthorizerContract::rateLimit()` list, else minute/day/month
     defaults from the row; `AttemptLimiterContract` buckets) →
 12. Usage record (`UsageRecorder` throttle; `last_used_user_agent`; write
     failures are reported, not thrown).
+
+See the [credential perimeter contract](docs/reference-schema.md#credential-perimeter)
+for Access-backed keys, tenant boundaries and the product's protected queries.
 
 ### Wiring the failed-attempt limiter (recipe default ON)
 

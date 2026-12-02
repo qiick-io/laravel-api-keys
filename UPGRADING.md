@@ -96,6 +96,28 @@ and recreate the table (`migrate:fresh --seed` locally; a beta install with
 data needs a fresh database or a hand-written conversion). Externa adopts
 after stable through forward migrations.
 
+- **Organisation and credential ceiling.** Add the indexed nullable
+  `organisation_id` and the indexed nullable `ceiling_principal_id` with
+  a restricted FK to Laravel Access `principals.id`. Run the Access principal
+  migration first. Keep tagged create migrations frozen and add the columns
+  forward for those installations. Before activating the perimeter, provision
+  explicit approved ceiling profiles and verified boundaries for existing
+  keys, or revoke and reissue them. Never treat a null profile as
+  owner-equivalent. Preserve both fields through rotation.
+- **Update the key adapters.** Implement `ApiKeyRecordContract::organisationId()`,
+  `ceilingPrincipalId()` and `KeyAuthorizerContract::authorizeCredentialCeiling()`.
+  Pass the verified boundary and the perimeter requirement to `KeyContext`
+  or `KeyContextFactory::fromRequest()`. Apply the live Access evaluator to
+  protected queries, including its local credential witness. Deploy compatible
+  readers before activating ceiling-backed access and roll back only to a
+  reader that enforces the binding.
+  See [credential perimeter](docs/reference-schema.md#credential-perimeter).
+- **Scope export and erasure.** Append the nullable `$organisationId` to
+  `exportForUser()`, `eraseForUser()` and `keyIdsFromSnapshot()`. Match the
+  row boundary throughout queries and scope the encrypted cache snapshot
+  accordingly. Unlink the ceiling from anonymised credentials before the
+  Access erasure step. Legacy adapters that cannot scope safely must throw
+  `OrganisationScopeUnsupportedException` when a boundary is supplied.
 - **Widen `key_hash` and `previous_key_hash` to `string(255)`** (case-exact,
   `key_hash` still unique) **before deploying this version.** New keys and
   rotations now store a self-describing digest, `$sha256$v=1$<hex>` (76

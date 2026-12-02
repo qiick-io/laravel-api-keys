@@ -144,11 +144,15 @@ authorizer, revoker, recipient resolver, matcher, vocabulary, usage side
 effect, erasure and export adapters, and may rebind the clock, environment,
 random source, lifetime policy, attempt limiter and warning gate that the
 package ships defaults for. Adding a method, or a parameter (even an optional
-one), to any of them breaks every implementer, so it is a **breaking change**
-and waits for a major release. A new capability ships as a new, optional
+one), to any of them breaks every implementer, so it is a **breaking change**.
+After 1.0 those changes wait for a major release. A new capability ships as a new, optional
 interface that the package detects with `instanceof`; the existing interface
 stays unchanged. Removing a method or narrowing a return type is breaking for
 the same reason.
+
+For Access-backed keys, the [credential perimeter contract](reference-schema.md#credential-perimeter)
+defines the verified context, stored binding, mandatory authorizer decision
+and protected query.
 
 ## Personal data export and erasure
 
@@ -158,13 +162,16 @@ the same subject arguments and cover the same stores: `api_keys` and
 returns `store => {basis: "provided"|"observed", rows: [...]}` with JSON
 scalars only. A row may carry its own `basis`, which overrides the store's;
 a mixed store takes `observed`, the conservative floor (fleet F37).
+Pass a lowercase organisation UUID to scope either operation to that row
+boundary. Pass null for a full subject operation.
 
 - `api_keys` (`observed`, rows override): for each credential the subject
   owns now, a `provided` row (what the person set: `name`, `description`,
   `scopes`, `ip_allowlist`, `restrictions`, the three rate limits,
   `metadata`, `expires_at`) and an `observed` row (what the package
-  recorded: prefix, versions, kind, owner, usage, exposure, rotation and
-  revocation fields, `created_at`, `updated_at`). Both carry `is_owner`,
+  recorded: prefix, versions, kind, owner, organisation, ceiling, usage,
+  exposure, rotation and revocation fields, `created_at`, `updated_at`).
+  Both carry `is_owner`,
   `is_creator`, `is_revoker` and `public_id`. `id`, `key_hash`,
   `previous_key_hash`, `created_by`, `revoked_by` and the expiry claim
   columns never leave. A key another principal owns now, which the subject

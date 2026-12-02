@@ -36,6 +36,7 @@ final class FakeKeyAuthorizer implements KeyAuthorizerContract
         private array $creatorMayGrant = [],
         private array $creatorMayGrantById = [],
         private bool $allowOwnerlessCeiling = false,
+        private AuthorizationDecision $credentialCeiling = new AuthorizationDecision(false),
     ) {
         self::ensureTestingEnvironment();
     }
@@ -52,6 +53,11 @@ final class FakeKeyAuthorizer implements KeyAuthorizerContract
         KeyContext $context,
     ): AuthorizationDecision {
         return $this->scopes;
+    }
+
+    public function authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSet $granted, KeyContext $context): AuthorizationDecision
+    {
+        return $this->credentialCeiling;
     }
 
     public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array

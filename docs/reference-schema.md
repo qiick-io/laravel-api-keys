@@ -26,7 +26,9 @@ through additive migrations after the package is stable. See the product steps i
 | `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |
 | `credential_kind` | string(16) | no | `'api_key'` | index (`credential_kind`, `revoked_at`) | `api_key` or `oauth_grant` |
 | `oauth_client_id` | uuid | yes | null | index | Set iff `credential_kind = oauth_grant` |
+| `organisation_id` | uuid | yes | null | index | Lowercase UUID of the exact boundary. Null is installation scope. Keep the row value available for export and erasure after organisation removal. |
 | `owner_principal_id` | FK principals (uuid) | no\* | — | index | `restrictOnDelete`; reassign or erase referencing keys before deleting a principal |
+| `ceiling_principal_id` | FK `principals.id` (uuid) | yes | null | index | Dedicated Laravel Access `ceiling` principal, with `restrictOnDelete`. Required for a live perimeter key. |
 | `created_by` | FK users | yes | null | index | `nullOnDelete` |
 | `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSet` |
 | `ip_allowlist` | json | yes | null | — | A JSON list. SQL NULL or `[]` → allow all; JSON `null`, an object (`{}` included) or anything malformed → deny |
@@ -108,10 +110,66 @@ the `raw*()` accessors must return `getRawOriginal()`.
 
 ### Not in this schema
 
-`collection_slugs`, `role_id`, `read_only`, tenancy columns, `owner_kind`,
+`collection_slugs`, `role_id`, `read_only`, `owner_kind`,
 `oauth_grant_uuid`, `max_lifetime_days`, and a separate `labels` column. Product
 content stays on the product; labels live under `metadata.labels`. The grant id
 **is** `api_keys.public_id`. Owner kind is read from the principal.
+
+### Credential perimeter
+
+When using Laravel Access, create `principals` before `api_keys` on the same
+connection. Fold the following into unfrozen product create migrations.
+For tagged product migrations, use a forward migration.
+
+```php
+$table->uuid('organisation_id')->nullable()->index();
+$table->foreignUuid('ceiling_principal_id')->nullable()->index()
+    ->constrained('principals')->restrictOnDelete();
+```
+
+Resolve the exact request boundary on the server and pass it in
+`KeyContext`. Set `isPerimeterRequired: true` on every Access-protected
+endpoint, including installation-scope endpoints. The authenticator checks
+the binding before consulting the product authorizer. A missing ceiling
+denies perimeter or tenant requests. Unbound keys can still use
+installation endpoints outside the perimeter. Keys with a ceiling always
+require the live `KeyAuthorizerContract::authorizeCredentialCeiling()`
+decision, including keys without legacy resource restrictions. Invalid
+bindings return `401 invalid_token`. A live perimeter denial returns
+`403 request_not_allowed`.
+Prefixes and current digests are globally unique, including across tenants.
+
+The product authorizer passes the verified actor, delegation state and
+audiences, the key's stored boundary and ceiling, and `isCredential: true`
+to Access as `PerimeterActorData`. Use the live coarse scopes passed to
+`authorizeCredentialCeiling()` for the requested action mapping. For an
+individual resource, evaluate the exact `PerimeterRequestData` and record
+key with `PerimeterEvaluatorService::allows()`. For a collection or field
+projection, use the Access constraint on the protected SQL query before
+counting, paging, reading or writing. An empty authorized collection is
+valid. Fail closed if the product cannot resolve a required input or
+enforce the constraint. Apply the same rule to every surface that accepts
+the credential.
+
+Build the local `ResourceCredentialWitnessData` with the credential's stable
+identifier and observed binding. If the binding is immutable on the key,
+use `versionColumn: 'ceiling_principal_id'` and the observed ceiling UUID as
+`version`. Products with a separate binding revision use that revision
+instead. The witness guards the protected SQL statement against revocation,
+expiry and stale binding. Issue a new approved credential when changing the
+ceiling under the immutable binding contract. Secret rotation preserves the
+binding and the organisation.
+
+Access intersects complete actor grants, any required live human owner
+grants, and complete credential grants at the same boundary. Missing,
+inactive, empty or wrong-boundary profiles deny. An explicitly approved
+owner-equivalent profile follows the verified human owner's live grants
+while its reserved arm is valid. The actor grants, coarse scopes and
+remaining key restrictions still apply. Use the
+[Access resource grants contract](https://github.com/qiick-io/laravel-access/blob/0ce43e1214c1d4ce4cf2bb0d1e4f885ca9f44379/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+for provisioning, owner-equivalence and protected query rules. The
+application joins the two packages through its authorizer and Access actor
+resolver.
 
 ## `restrictions` JSON (version 1)
 
@@ -186,26 +244,33 @@ The product's erasure orchestrator resolves `Qiick\ApiKeys\Erasure\ApiKeysEraser
 from the container. Bind `ApiKeyErasureRepositoryContract` to the product's
 persistence adapter. The existing authentication repository binding is unchanged.
 The eraser uses the adapter's connection and joins an open transaction as a
-savepoint. The reference schema has no organisation discriminator, so a scoped
-call throws `OrganisationScopeUnsupportedException`. Products with that flow
-must erase their organisation-specific credentials using their tenant mapping.
+savepoint. Pass a lowercase organisation UUID to scope the run, or null
+for full subject erasure across boundaries. The adapter filters everything
+through the stored `organisation_id`, including third-party attribution
+and free-text scrubs. The filter remains valid after removal of the parent.
+Adapters without a discriminator throw `OrganisationScopeUnsupportedException`
+before writing.
 [Fleet erasure standard](https://github.com/qiick-io/app-ui/blob/v0.15.0/standards/rules/erasure.md)
 
 The adapter and orchestrator have these responsibilities.
 
 - Capture the user's principal and API key UUIDs in the encrypted erasure
   request before principal cleanup. Keep the original map of owned key UUIDs to
-  internal IDs in that snapshot. Implement `keyIdsFromSnapshot($userPublicId)`
+  internal IDs in that snapshot. Implement
+  `keyIdsFromSnapshot($userPublicId, $organisationId)`
   on the adapter to read the map from the current request. The eraser uses
   those IDs for cache cleanup even after the rows have gone, and takes live
-  IDs when the same UUID appears in both maps. Block new writes for the
+  IDs when the same UUID appears in both maps. A scoped call uses only live
+  keys and snapshot cache IDs for that boundary. Block new writes for the
   subject and drain in-flight usage and warning work before erasing credentials.
 - Match ownership via the principal directory and the trusted public IDs.
   Include direct owners on installations without principals. In `delete`
   mode remove solely owned credentials. In `anonymise` mode keep inert rows:
   revoke them, discard current and previous token material, replace the key
   UUID, and unlink the owner (use an unrelated, non-authenticating principal if
-  the foreign key is required). Scrub user attribution, usage IP and agent,
+  the foreign key is required). Clear the ceiling link so the later Access
+  step can erase the ceiling principal, and preserve the organisation on
+  the inert row. Scrub user attribution, usage IP and agent,
   claim data, names, notes, metadata, restrictions, and any other personal
   values. In both modes preserve other owners' keys while unlinking
   `created_by` and `revoked_by` references. Scrub the supplied identifiers from
@@ -235,14 +300,18 @@ run reports prospective counts without erasing or dispatching.
 ### Export (GDPR Art. 15 / 20)
 
 The product's export orchestrator resolves `Qiick\ApiKeys\Export\ApiKeysExporter`
-and calls `export($userId, $userPublicId, $publicIds)` with the same trusted
+and calls `export($userId, $userPublicId, $publicIds, $organisationId)` with the same trusted
 snapshot it gives the eraser. Bind `ApiKeyExportRepositoryContract` to the
 product adapter: `exportForUser()` returns, in one consistent read, the keys
 the subject owns now (`owned`) and other owners' keys the subject created or
 revoked (`attributed`), read-only. The exporter keeps only the documented
 columns (see `docs/public-api.md`), so token hashes, claim tokens, internal IDs
-and product columns never leave. An organisation scope throws
-`OrganisationScopeUnsupportedException`, as for erasure.
+and product columns never leave. Observed owned rows include the
+organisation and ceiling identifiers. For one organisation, filter both
+sets by their stored `organisation_id` and return that column for the
+exporter's boundary check. A null argument reads all boundaries. Adapters
+without a discriminator throw `OrganisationScopeUnsupportedException`
+before querying.
 
 **Excluded from the export: the cache.** The per-key attempt counters (minute,
 day and month windows, with their timers) and the legacy-format warning markers

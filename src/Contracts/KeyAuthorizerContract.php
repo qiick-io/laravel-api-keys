@@ -27,6 +27,21 @@ interface KeyAuthorizerContract
     ): AuthorizationDecision;
 
     /**
+     * Apply the live Access perimeter for a bound credential. The product
+     * supplies the verified actor, requested action and resource scope.
+     * The evaluator intersects actor, required owner and credential grants
+     * within the exact boundary. Deny missing or invalid inputs.
+     *
+     * For collections, enforce the same perimeter on the final SQL query.
+     * A request-level decision cannot authorize individual returned rows.
+     */
+    public function authorizeCredentialCeiling(
+        ApiKeyRecordContract $record,
+        ScopeSet $granted,
+        KeyContext $context,
+    ): AuthorizationDecision;
+
+    /**
      * Current ceiling the owner/creator may still grant.
      *
      * Receives the full record so the product decides ownerless / creator-less

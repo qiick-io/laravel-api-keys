@@ -104,8 +104,10 @@ final class CredentialCeilingConformanceService
     private function assertRestrictiveForeignKey(Connection $connection, string $table): void
     {
         foreach ($connection->getSchemaBuilder()->getForeignKeys($table) as $foreignKey) {
-            if ($foreignKey['columns'] === ['ceiling_principal_id'] && $foreignKey['foreign_table'] === 'principals'
-                && $foreignKey['foreign_columns'] === ['id'] && $foreignKey['on_delete'] === 'restrict') {
+            if (is_array($foreignKey) && ($foreignKey['columns'] ?? null) === ['ceiling_principal_id']
+                && ($foreignKey['foreign_table'] ?? null) === 'principals'
+                && ($foreignKey['foreign_columns'] ?? null) === ['id']
+                && ($foreignKey['on_delete'] ?? null) === 'restrict') {
                 return;
             }
         }

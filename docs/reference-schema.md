@@ -128,21 +128,25 @@ $table->foreignUuid('ceiling_principal_id')->nullable()->index()
 ```
 
 Resolve the exact request boundary on the server and pass it in
-`KeyContext`. Set `isPerimeterRequired: true` on every Access-protected
-endpoint, including installation-scope endpoints. The authenticator checks
-the binding before consulting the product authorizer. A missing ceiling
-denies perimeter or tenant requests. Unbound keys can still use
-installation endpoints outside the perimeter. Keys with a ceiling always
+`KeyContext`. Both its constructor and `KeyContextFactory::fromRequest()`
+require a perimeter by default, including for installation scope. Set
+`isPerimeterRequired: false` only for an installation route outside Access.
+The authenticator checks the binding before consulting the product authorizer.
+Keys with a ceiling always
 require the live `KeyAuthorizerContract::authorizeCredentialCeiling()`
 decision, including keys without legacy resource restrictions. Invalid
-bindings return `401 invalid_token`. A live perimeter denial returns
+bindings return the generic `401 invalid_token` without charging a failed
+guess when the secret matched. A live perimeter denial returns
 `403 request_not_allowed`.
 Prefixes and current digests are globally unique, including across tenants.
 
 The product authorizer passes the verified actor, delegation state and
 audiences, the key's stored boundary and ceiling, and `isCredential: true`
-to Access as `PerimeterActorData`. Use the live coarse scopes passed to
-`authorizeCredentialCeiling()` for the requested action mapping. For an
+to Access as `PerimeterActorData`. Map the requested `?Scope $required` to
+the product action and require the narrowed `ScopeSet $granted` to cover it.
+If `$required` is null, resolve an explicit action from trusted route policy
+and check its scope against `$granted`. Deny whenever this mapping is missing
+or ambiguous. For an
 individual resource, evaluate the exact `PerimeterRequestData` and record
 key with `PerimeterEvaluatorService::allows()`. For a collection or field
 projection, use the Access constraint on the protected SQL query before
@@ -170,6 +174,35 @@ remaining key restrictions still apply. Use the
 for provisioning, owner-equivalence and protected query rules. The
 application joins the two packages through its authorizer and Access actor
 resolver.
+
+#### Product conformance probe
+
+Run `Qiick\ApiKeys\Testing\CredentialCeilingConformanceService` against the
+migrated product schema before enabling Access-backed API keys. Seed a key
+with an approved ceiling and a live owner, an operation the key can use,
+and a ceiling principal in another organisation where the same operation
+is reachable. Exercise the real key request path with a fresh request on
+every call.
+
+```php
+(new CredentialCeilingConformanceService)->assertConforms(
+    connection: $keyWriterConnection,
+    keyPublicId: $keyPublicId,
+    otherCeilingPrincipalId: $otherCeilingPrincipalId,
+    requestStatus: $sendKeyRequestInBoundary,
+    revokeCeiling: $revokeFixtureCeilingGrant,
+    revokeOwner: $deactivateFixtureOwner,
+);
+```
+
+`requestStatus` receives the requested organisation UUID or null and returns
+the real response status. Both revocation callbacks should leave the key
+row active so the probe can detect a stale policy. The probe checks the
+restrictive FK, verifies a successful request first, then checks missing
+and mismatched bindings and live revocations. It rolls back each database
+scenario. Use an isolated test database and cache, keep all writes and
+requests on the supplied connection, and fake external side effects.
+Products with different storage names can pass `table` and `publicIdColumn`.
 
 ## `restrictions` JSON (version 1)
 

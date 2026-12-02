@@ -55,7 +55,7 @@ final class FakeKeyAuthorizer implements KeyAuthorizerContract
         return $this->scopes;
     }
 
-    public function authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSet $granted, KeyContext $context): AuthorizationDecision
+    public function authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSet $granted, ?Scope $required, KeyContext $context): AuthorizationDecision
     {
         return $this->credentialCeiling;
     }

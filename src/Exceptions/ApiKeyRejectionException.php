@@ -59,6 +59,7 @@ final class ApiKeyRejectionException extends HttpException
         private readonly KeyRejectionCodeEnum $rejectionCode,
         private readonly ?string $requiredScope = null,
         array $headers = [],
+        private readonly bool $shouldCountAsFailedGuess = false,
     ) {
         parent::__construct($statusCode, $message, null, $headers);
     }
@@ -111,6 +112,12 @@ final class ApiKeyRejectionException extends HttpException
         return self::tokenRejection(KeyRejectionCodeEnum::InvalidToken->value, $message);
     }
 
+    /** A verified secret can have an unusable binding without being a failed guess. */
+    public static function invalidCredentialBinding(): self
+    {
+        return self::tokenRejection(KeyRejectionCodeEnum::InvalidToken->value, shouldCountAsFailedGuess: false);
+    }
+
     /** RFC 6750 §3.1 omits the challenge error when credentials are absent. */
     public static function missingToken(): self
     {
@@ -118,7 +125,7 @@ final class ApiKeyRejectionException extends HttpException
         return self::tokenRejection(null);
     }
 
-    private static function tokenRejection(?string $challengeError, ?string $message = null): self
+    private static function tokenRejection(?string $challengeError, ?string $message = null, bool $shouldCountAsFailedGuess = true): self
     {
         return new self(
             401,
@@ -126,6 +133,7 @@ final class ApiKeyRejectionException extends HttpException
             KeyRejectionCodeEnum::InvalidToken,
             null,
             ['WWW-Authenticate' => self::challenge($challengeError)],
+            $shouldCountAsFailedGuess,
         );
     }
 
@@ -248,6 +256,12 @@ final class ApiKeyRejectionException extends HttpException
     public function errorCode(): string
     {
         return $this->rejectionCode->value;
+    }
+
+    /** Whether the failed-attempt limiter should charge this rejection. */
+    public function shouldCountAsFailedGuess(): bool
+    {
+        return $this->shouldCountAsFailedGuess;
     }
 
     public function render(): JsonResponse

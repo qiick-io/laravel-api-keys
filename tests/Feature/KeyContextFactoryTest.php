@@ -46,7 +46,7 @@ it('treats missing or empty request fields as absent', function (): void {
         ->and($context->origin)->toBeNull()
         ->and($context->referer)->toBeNull()
         ->and($context->organisationId)->toBeNull()
-        ->and($context->isPerimeterRequired)->toBeFalse();
+        ->and($context->isPerimeterRequired)->toBeTrue();
 });
 
 it('reads a route without a name as no route name', function (): void {
@@ -54,4 +54,10 @@ it('reads a route without a name as no route name', function (): void {
     $request->setRouteResolver(fn () => new Route('GET', 'items', fn () => null));
 
     expect(KeyContextFactory::fromRequest($request)->routeName)->toBeNull();
+});
+
+it('preserves an explicit perimeter opt-out for an installation route', function (): void {
+    $context = KeyContextFactory::fromRequest(Request::create('https://api.example.com/items'), isPerimeterRequired: false);
+
+    expect($context->isPerimeterRequired)->toBeFalse();
 });

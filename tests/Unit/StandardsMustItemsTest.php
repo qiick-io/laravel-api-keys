@@ -85,9 +85,9 @@ it('T1/T2: unknown token_version or hash_algorithm fail closed as invalid_token'
         scopes: ['items:read'],
     ))->withHashAlgorithm('md5');
 
-    expect(fn () => mustAuth($badVersion, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10')))
+    expect(fn () => mustAuth($badVersion, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(ApiKeyRejectionException::class)
-        ->and(fn () => mustAuth($badAlgo, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10')))
+        ->and(fn () => mustAuth($badAlgo, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(ApiKeyRejectionException::class);
 
     expect($codec->match(
@@ -136,7 +136,7 @@ it('O2: refuses oauth_grant rows as invalid_token even when the hash matches', f
     ))->withCredentialKind(CredentialKindEnum::OauthGrant);
 
     try {
-        mustAuth($grant, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+        mustAuth($grant, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected rejection');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
@@ -154,7 +154,7 @@ it('C1: package no longer empties scopes for ownerless keys; FakeKeyAuthorizer s
     ))->withOwnerIdentifier(null)->withCreatedByIdentifier(null);
 
     try {
-        mustAuth($ownerless, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+        mustAuth($ownerless, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected insufficient_scope from fail-closed fake');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope');
@@ -164,7 +164,7 @@ it('C1: package no longer empties scopes for ownerless keys; FakeKeyAuthorizer s
         $ownerless,
         $issued->plainText,
         (new FakeKeyAuthorizer)->allowingOwnerlessCeiling(),
-    )->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    )->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
     expect($allowed->record->publicId())->not->toBe('');
 });
@@ -179,7 +179,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
     ))->withRestrictions(['v' => 99]);
 
     try {
-        mustAuth($malformed, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+        mustAuth($malformed, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected request_not_allowed');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed')
@@ -199,7 +199,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
     try {
         mustAuth($restricted, $issued->plainText)->authenticate(
             $issued->plainText,
-            new KeyContext(ip: '203.0.113.10', method: 'GET'),
+            new KeyContext(ip: '203.0.113.10', method: 'GET', isPerimeterRequired: false),
         );
         test()->fail('expected method denial');
     } catch (ApiKeyRejectionException $rejection) {
@@ -229,7 +229,7 @@ it('L1/L2: day and month buckets are enforced and rateLimit returns a list', fun
         defaultRateLimitPerMinute: 0,
     );
 
-    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
     expect($limiter->hitsFor('api-keys:v1:key:quota-1:day'))->toBe(1)
         ->and($limiter->hitsFor('api-keys:v1:key:quota-1:month'))->toBe(1)
         ->and($limiter->lastDecaySeconds)->toBe([
@@ -318,7 +318,7 @@ it('L7: product resource denial is 403 request_not_allowed', function (): void {
 
     try {
         mustAuth($record, $issued->plainText, (new FakeKeyAuthorizer)->denyResources())
-            ->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+            ->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected resource denial');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed');
@@ -355,7 +355,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
         );
 
         try {
-            $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+            $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
             test()->fail('expected invalid_token for case '.$index);
         } catch (ApiKeyRejectionException $rejection) {
             expect($rejection->errorCode())->toBe('invalid_token');
@@ -390,7 +390,7 @@ it('N1: a zero maxAttempts bucket is skipped so later buckets still run', functi
         defaultRateLimitPerMinute: 0,
     );
 
-    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
     expect($limiter->hitsFor('zero-bucket'))->toBe(0)
         ->and($limiter->hitsFor('live-bucket'))->toBe(1);

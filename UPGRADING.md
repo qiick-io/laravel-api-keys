@@ -106,9 +106,14 @@ after stable through forward migrations.
   owner-equivalent. Preserve both fields through rotation.
 - **Update the key adapters.** Implement `ApiKeyRecordContract::organisationId()`,
   `ceilingPrincipalId()` and `KeyAuthorizerContract::authorizeCredentialCeiling()`.
-  Pass the verified boundary and the perimeter requirement to `KeyContext`
-  or `KeyContextFactory::fromRequest()`. Apply the live Access evaluator to
-  protected queries, including its local credential witness. Deploy compatible
+  The authorizer now receives `?Scope $required` as its third argument and
+  `KeyContext $context` as its fourth. Pass the verified boundary to
+  `KeyContext` or `KeyContextFactory::fromRequest()`. Both require a
+  perimeter by default. Installation-only legacy routes outside Access can
+  explicitly pass `isPerimeterRequired: false`. Apply the live Access evaluator
+  to protected queries, including its local credential witness. Run the
+  [product conformance probe](docs/reference-schema.md#product-conformance-probe)
+  before cutover. Deploy compatible
   readers before activating ceiling-backed access and roll back only to a
   reader that enforces the binding.
   See [credential perimeter](docs/reference-schema.md#credential-perimeter).

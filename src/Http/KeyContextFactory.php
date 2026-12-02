@@ -18,7 +18,7 @@ final class KeyContextFactory
     public static function fromRequest(
         Request $request,
         ?string $organisationId = null,
-        bool $isPerimeterRequired = false,
+        bool $isPerimeterRequired = true,
     ): KeyContext {
         $origin = $request->headers->get('Origin');
         $referer = $request->headers->get('Referer');

@@ -37,7 +37,8 @@ were added; see UPGRADING.md.
 
 - **Breaking (product adapters):** key records expose the organisation and
   ceiling, key authorizers enforce the live Access credential perimeter for
-  bound keys, and personal data repositories accept an organisation filter (#132).
+  the requested scope, and personal data repositories accept an organisation
+  filter. Request contexts require a ceiling by default (#132).
 - Require PHP 8.4 or later.
 
 - **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and

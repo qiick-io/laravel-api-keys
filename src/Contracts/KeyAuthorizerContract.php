@@ -28,7 +28,9 @@ interface KeyAuthorizerContract
 
     /**
      * Apply the live Access perimeter for a bound credential. The product
-     * supplies the verified actor, requested action and resource scope.
+     * maps the requested coarse scope to the product action and supplies the
+     * verified actor and resource scope. If no coarse scope was requested,
+     * require an explicit action from trusted route policy.
      * The evaluator intersects actor, required owner and credential grants
      * within the exact boundary. Deny missing or invalid inputs.
      *
@@ -38,6 +40,7 @@ interface KeyAuthorizerContract
     public function authorizeCredentialCeiling(
         ApiKeyRecordContract $record,
         ScopeSet $granted,
+        ?Scope $required,
         KeyContext $context,
     ): AuthorizationDecision;
 

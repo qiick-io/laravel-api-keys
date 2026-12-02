@@ -13,7 +13,6 @@ use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
 use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
-use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
@@ -76,10 +75,9 @@ final class ApiKeyAuthenticator
         try {
             return $this->verify($presentedToken, $context, $requiredScope);
         } catch (ApiKeyRejectionException $rejection) {
-            $isFailedGuess = $rejection->errorCode() === KeyRejectionCodeEnum::InvalidToken->value;
             $failedAttemptLimiter = $this->failedAttemptLimiter;
 
-            if ($isFailedGuess && $failedAttemptLimiter !== null && ! $this->onAttemptStore(fn (): bool => $failedAttemptLimiter->countFailure($clientIp))) {
+            if ($rejection->shouldCountAsFailedGuess() && $failedAttemptLimiter !== null && ! $this->onAttemptStore(fn (): bool => $failedAttemptLimiter->countFailure($clientIp))) {
                 throw $this->failedAttemptsExceeded($failedAttemptLimiter, $clientIp);
             }
 
@@ -89,8 +87,9 @@ final class ApiKeyAuthenticator
 
     /**
      * The evaluation order itself, one step per call. The failed-attempt
-     * limiter counts `invalid_token` refusals, including an empty token passed
-     * by the HTTP adapter.
+     * limiter counts unusable tokens, including an empty token passed by the
+     * HTTP adapter. A matched token with an invalid binding keeps its 401
+     * response without consuming attempts.
      *
      * @throws ApiKeyRejectionException
      */
@@ -113,7 +112,7 @@ final class ApiKeyAuthenticator
         $restrictions = $this->assertRequestAllowed($matched, $context);
         $granted = $this->resolveGrantedScopes($matched, $context, $requiredScope);
 
-        if ($matched->ceilingPrincipalId() !== null && ! $this->authorizer->authorizeCredentialCeiling($matched, $granted, $context)->allowed) {
+        if ($matched->ceilingPrincipalId() !== null && ! $this->authorizer->authorizeCredentialCeiling($matched, $granted, $requiredScope, $context)->allowed) {
             throw ApiKeyRejectionException::requestNotAllowed();
         }
 
@@ -217,7 +216,13 @@ final class ApiKeyAuthenticator
             throw ApiKeyRejectionException::invalidToken();
         }
 
-        $this->assertCredentialBinding($matched, $context);
+        if (! $this->hasUsableCredentialBinding($matched, $context)) {
+            // A concurrent guess can fill the bucket after the first check.
+            $this->refuseWhileFailedAttemptsBlock($context->ip);
+
+            throw ApiKeyRejectionException::invalidCredentialBinding();
+        }
+
         $actor = $this->authorizer->authorizeActor($matched, $context);
 
         if (! $actor->allowed) {
@@ -305,29 +310,21 @@ final class ApiKeyAuthenticator
      * Only installation routes outside the Access perimeter can use an
      * unbound key. Verify the stored binding before the product authorizer
      * can use it in queries.
-     *
-     * @throws ApiKeyRejectionException
      */
-    private function assertCredentialBinding(ApiKeyRecordContract $record, KeyContext $context): void
+    private function hasUsableCredentialBinding(ApiKeyRecordContract $record, KeyContext $context): bool
     {
         $organisationId = $record->organisationId();
         $ceilingPrincipalId = $record->ceilingPrincipalId();
 
         if ($organisationId !== $context->organisationId || ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId))) {
-            throw ApiKeyRejectionException::invalidToken();
+            return false;
         }
 
         if ($ceilingPrincipalId === null) {
-            if ($context->isPerimeterRequired || $organisationId !== null) {
-                throw ApiKeyRejectionException::invalidToken();
-            }
-
-            return;
+            return ! $context->isPerimeterRequired && $organisationId === null;
         }
 
-        if (! Str::isUuid($ceilingPrincipalId) || strtolower($ceilingPrincipalId) !== $ceilingPrincipalId) {
-            throw ApiKeyRejectionException::invalidToken();
-        }
+        return Str::isUuid($ceilingPrincipalId) && strtolower($ceilingPrincipalId) === $ceilingPrincipalId;
     }
 
     /**

@@ -245,8 +245,9 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
 `ApiKeyAuthenticator::authenticate($presentedToken, $context, $requiredScope)`:
 
 1. Pre-auth `FailedAttemptLimiter` (IPv4 `/32`, IPv6 `/64`; default 20/min in
-   recipes): a full bucket refuses at once; an `invalid_token` outcome is
-   counted, and answered `429` when it goes over the limit →
+   recipes): a full bucket refuses at once. Unusable token refusals count
+   against it, except when the secret matched and the credential binding
+   was refused. Attempts over the limit receive `429` →
 2. Token format (`TokenCodec::prefixOf`, including legacy matchers when configured) →
 3. Lookup by `key_prefix` / in-grace `previous_key_prefix` + `hash_equals`
    (dummy compare on miss; row `hash_algorithm`) →
@@ -267,7 +268,8 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
 9. Scopes: expand → owner ceiling via `scopesCreatorMayGrant` on the **record**
    (the product decides ownerless/creator-less keys; write may demote to
    read) → collapse highest-per-resource → required scope / `authorizeScopes` →
-10. Live credential perimeter (`authorizeCredentialCeiling` for bound keys),
+10. Live credential perimeter (`authorizeCredentialCeiling` receives the
+    requested scope and the narrowed scope set for bound keys),
     followed by resource restrictions (`authorizeResources` when `restrictions.resources`
     is non-empty; denial → `403 request_not_allowed`) →
 11. Per-key rate limits (`KeyAuthorizerContract::rateLimit()` list, else minute/day/month

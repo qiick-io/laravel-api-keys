@@ -118,6 +118,7 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 ### `Qiick\ApiKeys\Testing`
 
 - `ArrayScopeVocabulary` (class)
+- `CredentialCeilingConformanceService` (class)
 - `DummyMatchProbe` (class)
 - `FakeApiKeyRepository` (class)
 - `FakeAttemptLimiter` (class)

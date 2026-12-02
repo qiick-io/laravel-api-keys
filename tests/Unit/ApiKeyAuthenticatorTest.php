@@ -149,7 +149,7 @@ function authenticator(array $overrides = []): array
 
 function keyContext(?string $ip = '203.0.113.10'): KeyContext
 {
-    return new KeyContext(ip: $ip);
+    return new KeyContext(ip: $ip, isPerimeterRequired: false);
 }
 
 it('allows a bound key only when the owner scopes and the live credential perimeter both allow the request', function (?string $organisationId): void {
@@ -170,10 +170,11 @@ it('allows a bound key only when the owner scopes and the live credential perime
     $authorizer->shouldReceive('authorizeActor')->with($record, $context)->times(3)->andReturn(new AuthorizationDecision(true));
     $authorizer->shouldReceive('scopesCreatorMayGrant')->times(3)->andReturn($issuerScopes);
     $authorizer->shouldReceive('authorizeScopes')->twice()->andReturn(new AuthorizationDecision(true));
+    $hasIssuerScopes = Mockery::on(fn (ScopeSet $scopes): bool => $scopes->values() === $issuerScopes);
     $authorizer->shouldReceive('authorizeCredentialCeiling')
-        ->with($record, Mockery::on(fn (ScopeSet $scopes): bool => $scopes->values() === $issuerScopes), $context)
-        ->twice()
-        ->andReturn(new AuthorizationDecision(true), new AuthorizationDecision(false));
+        ->with($record, $hasIssuerScopes, $read, $context)->once()->andReturn(new AuthorizationDecision(true));
+    $authorizer->shouldReceive('authorizeCredentialCeiling')
+        ->with($record, $hasIssuerScopes, null, $context)->once()->andReturn(new AuthorizationDecision(false));
     $authorizer->shouldReceive('rateLimit')->with($record, $context)->once()->andReturn([]);
     ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
 
@@ -211,12 +212,18 @@ it('refuses invalid credential bindings before consulting product policy', funct
         actor: new AuthorizationDecision(false, 'Product policy was consulted.'),
         credentialCeiling: new AuthorizationDecision(true),
     );
-    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+    $failures = new FakeAttemptLimiter;
+    ['auth' => $auth, 'token' => $token] = authenticator([
+        'record' => $record,
+        'authorizer' => $authorizer,
+        'failedLimiter' => new FailedAttemptLimiter($failures, maxPerMinute: 1),
+    ]);
 
     expect(fn () => $auth->authenticate($token, $context))->toThrow(function (ApiKeyRejectionException $exception): void {
         expect($exception->errorCode())->toBe('invalid_token')
-            ->and($exception->getMessage())->toBe(ApiKeyRejectionException::invalidToken()->getMessage());
-    });
+            ->and($exception->getMessage())->toBe(ApiKeyRejectionException::invalidToken()->getMessage())
+            ->and($exception->getHeaders())->toBe(ApiKeyRejectionException::invalidToken()->getHeaders());
+    })->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
 })->with([
     'different tenant' => ['0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000002', '0195d7a4-6bd6-7000-8000-000000000003', true],
     'tenant key in installation' => ['0195d7a4-6bd6-7000-8000-000000000001', null, '0195d7a4-6bd6-7000-8000-000000000003', false],
@@ -1911,3 +1918,45 @@ it('names the required scope when the stored scopes are a JSON null literal', fu
         expect($rejection->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="insufficient_scope", scope="items:read"');
     }
 });
+
+it('passes the requested scope to the credential perimeter decision', function (): void {
+    $issued = makeCodec()->issue();
+    $organisationId = '0195d7a4-6bd6-7000-8000-000000000002';
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:read', 'files:read'],
+        organisationId: $organisationId,
+        ceilingPrincipalId: '0195d7a4-6bd6-7000-8000-000000000001',
+    );
+    $context = new KeyContext(ip: '203.0.113.10', organisationId: $organisationId, isPerimeterRequired: true);
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->andReturn(new AuthorizationDecision(true));
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->andReturn(['items:read', 'files:read']);
+    $authorizer->shouldReceive('authorizeScopes')->andReturn(new AuthorizationDecision(true));
+    $authorizer->shouldReceive('rateLimit')->andReturn([]);
+    $authorizer->shouldReceive('authorizeCredentialCeiling')->twice()->andReturnUsing(
+        fn (ApiKeyRecordContract $record, ScopeSet $granted, ?Scope $required): AuthorizationDecision => new AuthorizationDecision(
+            $required?->value() === 'items:read' && $granted->allows($required),
+        ),
+    );
+    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+
+    expect($auth->authenticate($token, $context, Scope::tryFromString('items:read'))->record)->toBe($record)
+        ->and(fn () => $auth->authenticate($token, $context, Scope::tryFromString('files:read')))
+        ->toThrow(fn (ApiKeyRejectionException $exception) => expect($exception->errorCode())->toBe('request_not_allowed'));
+});
+
+it('refuses an unbound key when the product builds the context with defaults', function (bool $isHttpContext): void {
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldNotReceive('authorizeActor');
+    $authorizer->shouldNotReceive('authorizeCredentialCeiling');
+    ['auth' => $auth, 'token' => $token] = authenticator(['authorizer' => $authorizer]);
+
+    $context = $isHttpContext
+        ? KeyContextFactory::fromRequest(Request::create('/api/v1/items', 'GET', server: ['REMOTE_ADDR' => '203.0.113.10']))
+        : new KeyContext('203.0.113.10');
+
+    expect(fn () => $auth->authenticate($token, $context, Scope::tryFromString('items:write')))
+        ->toThrow(fn (ApiKeyRejectionException $exception) => expect($exception->errorCode())->toBe('invalid_token'));
+})->with([true, false]);

@@ -25,6 +25,7 @@ that each item has a named test. The paths are relative to `tests/`.
 | Erasure covers both modes, dry-run and retries, and clears the applicable cache entries after commit | `Erasure/ErasureConformanceTest.php` |
 | The export names the eraser's stores, never touches the cache, writes nothing and leaves out token hashes, claim tokens and internal IDs | `Export/ApiKeysExporterTest.php` |
 | Bound keys require a verified matching boundary, usable owner scopes and a live credential perimeter decision | `Unit/ApiKeyAuthenticatorTest.php`, `Feature/KeyContextFactoryTest.php` |
+| The product probe exercises restrictive FK enforcement, missing and wrong-boundary bindings, and revocation without persisting fixture changes | `Schema/CredentialCeilingConformanceTest.php` |
 | Ceiling principal deletion is restricted, and scoped export and erasure isolate rows and cache identities by organisation | `Schema/ReferenceSchemaTest.php`, `Export/ApiKeysExporterTest.php`, `Erasure/ApiKeysEraserTest.php` |
 | Each stored digest is verified by its own algorithm and format tag, legacy bare SHA-256 beside the current tag, and an unknown tag or version fails closed | `Unit/TokenCodecTest.php`, `Unit/RotationServiceTest.php`, `Schema/ReferenceSchemaTest.php` |
 | Case-exact columns use NO PAD binary collations and no date column is a MySQL `TIMESTAMP`, on four SQL engines | `Schema/ReferenceSchemaTest.php` |

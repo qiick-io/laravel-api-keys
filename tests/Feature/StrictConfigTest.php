@@ -109,9 +109,9 @@ it('binds the authenticator with the default rate limit from config', function (
     config(['api-keys.default_rate_limit_per_minute' => 1]);
 
     $authenticator = app(ApiKeyAuthenticator::class);
-    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
-    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
 });
 
@@ -125,7 +125,7 @@ it('binds the authenticator with the usage throttle and IP switch from config', 
         'api-keys.usage_bypass_throttle_on_ip_change' => $isBypassedOnIpChange,
     ]);
 
-    app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.20'));
+    app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.20', isPerimeterRequired: false));
 
     expect($repository->recordedUsages)->toHaveCount($expectedUsages);
 })->with(['bypass on' => [true, 1], 'bypass off' => [false, 0]]);
@@ -172,14 +172,14 @@ it('autowires the authenticator, so contextual bindings and makeWith overrides a
     app()->when(ApiKeyAuthenticator::class)->needs(KeyAuthorizerContract::class)
         ->give(fn () => new FakeKeyAuthorizer(actor: new AuthorizationDecision(false, 'Refused by the contextual authorizer.')));
 
-    expect(fn () => app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.10')))
+    expect(fn () => app(ApiKeyAuthenticator::class)->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(ApiKeyRejectionException::class, 'Refused by the contextual authorizer.');
 
     app()->when(ApiKeyAuthenticator::class)->needs(KeyAuthorizerContract::class)->give(fn () => new FakeKeyAuthorizer);
     $authenticator = app()->makeWith(ApiKeyAuthenticator::class, ['defaultRateLimitPerMinute' => 1]);
-    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
-    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
 });
 
@@ -219,9 +219,9 @@ it('keeps a limit the product gave the authenticator before the package register
     app()->register(ApiKeysServiceProvider::class, force: true);
 
     $authenticator = app(ApiKeyAuthenticator::class);
-    $authenticator->authenticate($token, new KeyContext('203.0.113.10'));
+    $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
-    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10')))
+    expect(fn () => $authenticator->authenticate($token, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
 });
 

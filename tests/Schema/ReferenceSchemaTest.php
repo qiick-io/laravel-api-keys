@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
@@ -85,6 +87,34 @@ it('keeps created_at and updated_at non-null', function (): void {
 
     expect($nullableByColumn['created_at'])->toBeFalse()
         ->and($nullableByColumn['updated_at'])->toBeFalse();
+});
+
+it('indexes both boundary and ceiling and restricts hard deletion of a linked principal', function (): void {
+    $fixture = require __DIR__.'/../Erasure/fixture.php';
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, (string) Str::uuid());
+    $key = DB::table('api_keys')->where('public_id', $subject->publicIds[1]);
+    $ceiling = DB::table('principals')->where('id', $key->value('ceiling_principal_id'));
+
+    $indexedColumns = array_column(Schema::getIndexes('api_keys'), 'columns');
+    expect($indexedColumns)->toContain(['organisation_id'], ['ceiling_principal_id'])
+        ->and(fn () => $ceiling->delete())->toThrow(QueryException::class)
+        ->and(fn () => $key->update(['ceiling_principal_id' => (string) Str::uuid()]))->toThrow(QueryException::class)
+        ->and($key->update(['ceiling_principal_id' => null]))->toBe(1)
+        ->and($ceiling->delete())->toBe(1);
+});
+
+it('keeps bearer prefixes and digests unique across organisations', function (): void {
+    $fixture = require __DIR__.'/../Erasure/fixture.php';
+    $subject = $fixture->makePerson();
+    $other = $fixture->makePerson();
+    $fixture->seed($subject, (string) Str::uuid());
+    $fixture->seed($other, (string) Str::uuid());
+    $firstKey = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->sole();
+    $otherKey = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
+
+    expect(fn () => $otherKey->update(['key_prefix' => $firstKey->key_prefix]))->toThrow(QueryException::class)
+        ->and(fn () => $otherKey->update(['key_hash' => $firstKey->key_hash]))->toThrow(QueryException::class);
 });
 
 it('stores a tagged digest the size of a future SHA-512 one in both digest slots, byte for byte', function (): void {

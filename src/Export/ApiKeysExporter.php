@@ -41,7 +41,7 @@ final class ApiKeysExporter
      * @return array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> Store => rows.
      *
      * @throws InvalidArgumentException when a public ID is not a UUID
-     * @throws OrganisationScopeUnsupportedException when an organisation is given: the schema has no organisation column
+     * @throws OrganisationScopeUnsupportedException when the adapter cannot filter by organisation
      * @throws RuntimeException when the database read fails or a row is malformed; the message carries no personal data
      */
     public function export(
@@ -56,12 +56,12 @@ final class ApiKeysExporter
             }
         }
 
-        if ($organisationId !== null) {
-            throw new OrganisationScopeUnsupportedException('The API key schema cannot filter exports by organisation.');
+        if ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId)) {
+            throw new InvalidArgumentException('The export organisation ID must be a lowercase UUID.');
         }
 
         try {
-            $credentials = $this->repository->exportForUser($userId, $userPublicId, $publicIds);
+            $credentials = $this->repository->exportForUser($userId, $userPublicId, $publicIds, $organisationId);
         } catch (QueryException) {
             // Laravel query errors can include bound personal values.
             throw new RuntimeException('API key export could not read its database rows.');
@@ -71,6 +71,10 @@ final class ApiKeysExporter
         $attributedCredentials = $credentials['attributed'];
 
         foreach ($credentials['owned'] as $credential) {
+            if (! $this->isInScope($credential, $organisationId)) {
+                continue;
+            }
+
             $publicId = $credential['public_id'] ?? null;
 
             if (! is_string($publicId)) {
@@ -91,6 +95,10 @@ final class ApiKeysExporter
         }
 
         foreach ($attributedCredentials as $credential) {
+            if (! $this->isInScope($credential, $organisationId)) {
+                continue;
+            }
+
             if ($this->isSubject($credential['created_by'] ?? null, $userId) || $this->isSubject($credential['revoked_by'] ?? null, $userId)) {
                 $rows[] = ['basis' => self::OBSERVED] + $this->relations($credential, $userId, isOwner: false) + $this->columns($credential, $this->attributedColumns());
             }
@@ -108,6 +116,12 @@ final class ApiKeysExporter
         }
 
         return $stores;
+    }
+
+    /** @param array<string, mixed> $credential */
+    private function isInScope(#[\SensitiveParameter] array $credential, ?string $organisationId): bool
+    {
+        return $organisationId === null || ($credential['organisation_id'] ?? null) === $organisationId;
     }
 
     /**
@@ -223,6 +237,7 @@ final class ApiKeysExporter
     private function observedColumns(): array
     {
         return [
+            'organisation_id', 'ceiling_principal_id',
             'key_prefix', 'token_version', 'hash_algorithm', 'previous_key_prefix', 'previous_key_valid_until',
             'credential_kind', 'oauth_client_id', 'owner_principal_id', 'expiry_notified_at', 'last_used_at',
             'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at', 'exposure_source',

@@ -17,6 +17,7 @@ final class ReferenceExportRepository implements ApiKeyExportRepositoryContract
         #[\SensitiveParameter] string $userId,
         #[\SensitiveParameter] string $userPublicId,
         #[\SensitiveParameter] array $publicIds,
+        #[\SensitiveParameter] ?string $organisationId = null,
     ): array {
         $subjectPublicIds = [$userPublicId, ...$publicIds];
         // One read decides ownership on the current rows: a key UUID from the
@@ -25,6 +26,7 @@ final class ReferenceExportRepository implements ApiKeyExportRepositoryContract
             ->where(fn ($query) => $query->whereIn('owner_principal_id', $subjectPublicIds)
                 ->orWhere('created_by', $userId)
                 ->orWhere('revoked_by', $userId))
+            ->when($organisationId !== null, fn ($query) => $query->where('organisation_id', $organisationId))
             ->orderBy('id')
             ->get()
             ->map(static fn (object $row): array => (array) $row);

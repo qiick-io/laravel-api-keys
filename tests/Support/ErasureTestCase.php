@@ -19,11 +19,13 @@ abstract class ErasureTestCase extends PackageTestCase
 {
     public const string LEGACY_CUTOFF = '2038-01-01T00:00:00+00:00';
 
+    public const string FIXTURE_CEILING = '00000000-0000-7000-8000-000000000001';
+
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);
 
-        $sqlite = ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''];
+        $sqlite = ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true];
         $app['config']->set('database.default', 'api_keys_erasure');
         $app['config']->set('database.connections.api_keys_erasure', $this->productDatabase($sqlite));
         $app['config']->set('database.connections.api_keys_erasure_cache', $sqlite);
@@ -46,8 +48,8 @@ abstract class ErasureTestCase extends PackageTestCase
      * The database matrix provisions an empty database for this run on the
      * local container. Unit tests use SQLite in memory.
      *
-     * @param  array{driver: string, database: string, prefix: string}  $sqlite
-     * @return array<string, int|string>
+     * @param  array{driver: string, database: string, prefix: string, foreign_key_constraints: bool}  $sqlite
+     * @return array<string, int|string|bool>
      */
     private function productDatabase(array $sqlite): array
     {
@@ -84,13 +86,18 @@ abstract class ErasureTestCase extends PackageTestCase
 
     /**
      * The reference api_keys schema, with the product's user table and its
-     * principal directory represented by the fixture repository.
+     * principal key referenced by credential ceilings.
      */
     protected function defineDatabaseMigrations(): void
     {
         Schema::create('users', function (Blueprint $table): void {
             $table->id();
         });
+
+        Schema::create('principals', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+        });
+        Schema::getConnection()->table('principals')->insert(['id' => self::FIXTURE_CEILING]);
 
         Schema::create('api_keys', function (Blueprint $table): void {
             ReferenceApiKeysSchema::define($table, Schema::getConnection()->getDriverName());
@@ -107,6 +114,7 @@ abstract class ErasureTestCase extends PackageTestCase
     protected function destroyDatabaseMigrations(): void
     {
         Schema::drop('api_keys');
+        Schema::drop('principals');
         Schema::drop('users');
     }
 }

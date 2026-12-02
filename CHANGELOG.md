@@ -15,6 +15,8 @@ were added; see UPGRADING.md.
 
 ### Added
 
+- Organisation-scoped key bindings, an indexed restrictive ceiling principal
+  FK in the reference schema, and organisation-scoped export and erasure (#132).
 - `Export\ApiKeysExporter` and `Contracts\ApiKeyExportRepositoryContract`:
   the GDPR Art. 15 / 20 export of one person's credentials
   (fleet F37). It mirrors `ApiKeysEraser` (same arguments, same stores),
@@ -33,6 +35,10 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- **Breaking (product adapters):** key records expose the organisation and
+  ceiling, key authorizers enforce the live Access credential perimeter for
+  the requested scope, and personal data repositories accept an organisation
+  filter. Request contexts require a ceiling by default (#132).
 - Require PHP 8.4 or later.
 
 - **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and

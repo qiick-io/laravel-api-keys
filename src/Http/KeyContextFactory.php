@@ -15,8 +15,11 @@ use Qiick\ApiKeys\KeyContext;
  */
 final class KeyContextFactory
 {
-    public static function fromRequest(Request $request): KeyContext
-    {
+    public static function fromRequest(
+        Request $request,
+        ?string $organisationId = null,
+        bool $isPerimeterRequired = true,
+    ): KeyContext {
         $origin = $request->headers->get('Origin');
         $referer = $request->headers->get('Referer');
         $userAgent = $request->userAgent();
@@ -32,6 +35,8 @@ final class KeyContextFactory
             routeName: is_string($routeName) ? $routeName : null,
             origin: is_string($origin) && $origin !== '' ? $origin : null,
             referer: is_string($referer) && $referer !== '' ? $referer : null,
+            organisationId: $organisationId,
+            isPerimeterRequired: $isPerimeterRequired,
         );
     }
 }

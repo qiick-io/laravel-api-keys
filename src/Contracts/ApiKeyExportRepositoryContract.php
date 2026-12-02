@@ -26,6 +26,8 @@ interface ApiKeyExportRepositoryContract
      * array (cast a query builder `stdClass` with `(array)`), with at least
      * `public_id`, `created_by` and `revoked_by`. The exporter picks the
      * columns it returns, so extra product columns and secrets never leave.
+     * Include `organisation_id` in scoped reads and constrain both sets by
+     * that exact row column. Null as a filter means a full subject export.
      *
      * @param  list<string>  $publicIds  Trusted snapshot of principal and key UUIDs.
      * @return array{owned: list<array<string, mixed>>, attributed: list<array<string, mixed>>}
@@ -34,5 +36,6 @@ interface ApiKeyExportRepositoryContract
         #[\SensitiveParameter] string $userId,
         #[\SensitiveParameter] string $userPublicId,
         #[\SensitiveParameter] array $publicIds,
+        #[\SensitiveParameter] ?string $organisationId = null,
     ): array;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
+use Illuminate\Support\Str;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -12,7 +13,6 @@ use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
 use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
-use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 
@@ -22,8 +22,8 @@ use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
  * No HTTP middleware ships with this package — products call this from their own.
  *
  * Order: failed-attempt guard → format → lookup + hash_equals (dummy on miss) →
- * refuse oauth_grant → revoked/expired → unknown version/algorithm → actor → IP →
- * request restrictions → scopes + authorizer ceiling → resource restrictions →
+ * refuse oauth_grant → revoked/expired → unknown version/algorithm → boundary → actor → IP →
+ * request restrictions → scopes + owner ceiling → credential perimeter → resource restrictions →
  * rate limits (minute/day/month) → usage.
  *
  * Never puts `$presentedToken` in exception messages.
@@ -75,10 +75,9 @@ final class ApiKeyAuthenticator
         try {
             return $this->verify($presentedToken, $context, $requiredScope);
         } catch (ApiKeyRejectionException $rejection) {
-            $isFailedGuess = $rejection->errorCode() === KeyRejectionCodeEnum::InvalidToken->value;
             $failedAttemptLimiter = $this->failedAttemptLimiter;
 
-            if ($isFailedGuess && $failedAttemptLimiter !== null && ! $this->onAttemptStore(fn (): bool => $failedAttemptLimiter->countFailure($clientIp))) {
+            if ($rejection->shouldCountAsFailedGuess() && $failedAttemptLimiter !== null && ! $this->onAttemptStore(fn (): bool => $failedAttemptLimiter->countFailure($clientIp))) {
                 throw $this->failedAttemptsExceeded($failedAttemptLimiter, $clientIp);
             }
 
@@ -88,8 +87,9 @@ final class ApiKeyAuthenticator
 
     /**
      * The evaluation order itself, one step per call. The failed-attempt
-     * limiter counts `invalid_token` refusals, including an empty token passed
-     * by the HTTP adapter.
+     * limiter counts unusable tokens, including an empty token passed by the
+     * HTTP adapter. A matched token with an invalid binding keeps its 401
+     * response without consuming attempts.
      *
      * @throws ApiKeyRejectionException
      */
@@ -111,6 +111,11 @@ final class ApiKeyAuthenticator
 
         $restrictions = $this->assertRequestAllowed($matched, $context);
         $granted = $this->resolveGrantedScopes($matched, $context, $requiredScope);
+
+        if ($matched->ceilingPrincipalId() !== null && ! $this->authorizer->authorizeCredentialCeiling($matched, $granted, $requiredScope, $context)->allowed) {
+            throw ApiKeyRejectionException::requestNotAllowed();
+        }
+
         $this->assertResourcesAllowed($matched, $restrictions->resources, $context);
         $this->enforceRateLimits($matched, $context);
         $this->recordUsageWhenDue($matched, $context, $now);
@@ -211,6 +216,13 @@ final class ApiKeyAuthenticator
             throw ApiKeyRejectionException::invalidToken();
         }
 
+        if (! $this->hasUsableCredentialBinding($matched, $context)) {
+            // A concurrent guess can fill the bucket after the first check.
+            $this->refuseWhileFailedAttemptsBlock($context->ip);
+
+            throw ApiKeyRejectionException::invalidCredentialBinding();
+        }
+
         $actor = $this->authorizer->authorizeActor($matched, $context);
 
         if (! $actor->allowed) {
@@ -292,6 +304,27 @@ final class ApiKeyAuthenticator
         }
 
         return $granted;
+    }
+
+    /**
+     * Only installation routes outside the Access perimeter can use an
+     * unbound key. Verify the stored binding before the product authorizer
+     * can use it in queries.
+     */
+    private function hasUsableCredentialBinding(ApiKeyRecordContract $record, KeyContext $context): bool
+    {
+        $organisationId = $record->organisationId();
+        $ceilingPrincipalId = $record->ceilingPrincipalId();
+
+        if ($organisationId !== $context->organisationId || ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId))) {
+            return false;
+        }
+
+        if ($ceilingPrincipalId === null) {
+            return ! $context->isPerimeterRequired && $organisationId === null;
+        }
+
+        return Str::isUuid($ceilingPrincipalId) && strtolower($ceilingPrincipalId) === $ceilingPrincipalId;
     }
 
     /**

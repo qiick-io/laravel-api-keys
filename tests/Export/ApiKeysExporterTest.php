@@ -144,7 +144,7 @@ it('X5: returns the subject\'s credential with every exported column, as JSON sc
         'exposed_at' => '2026-11-21T10:00:00+00:00',
     ])->and(array_keys($observed))->toBe([
         'basis', 'is_owner', 'is_creator', 'is_revoker', 'public_id',
-        'key_prefix', 'token_version', 'hash_algorithm', 'previous_key_prefix', 'previous_key_valid_until',
+        'organisation_id', 'ceiling_principal_id', 'key_prefix', 'token_version', 'hash_algorithm', 'previous_key_prefix', 'previous_key_valid_until',
         'credential_kind', 'oauth_client_id', 'owner_principal_id', 'expiry_notified_at', 'last_used_at',
         'last_used_ip', 'last_used_user_agent', 'last_rotated_at', 'exposed_at', 'exposure_source',
         'revoked_at', 'revocation_reason', 'revocation_note', 'created_at', 'updated_at',
@@ -249,7 +249,7 @@ it('X8: decides ownership on the current rows, never on snapshot UUIDs', functio
 it('treats a row the repository calls owned but another principal owns as a reference', function (): void {
     app()->instance(ApiKeyExportRepositoryContract::class, new class implements ApiKeyExportRepositoryContract
     {
-        public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
+        public function exportForUser(string $userId, string $userPublicId, array $publicIds, ?string $organisationId = null): array
         {
             return ['owned' => [
                 ['id' => 1, 'public_id' => '0195d7a4-6bd6-7000-8000-00000000000a', 'owner_principal_id' => '0195d7a4-6bd6-7000-8000-0000000000ff', 'created_by' => null, 'last_used_ip' => '198.51.100.7'],
@@ -277,13 +277,49 @@ it('treats a row the repository calls owned but another principal owns as a refe
     ])->and(array_column($rows, 'last_used_ip'))->toBe(['198.51.100.9', '198.51.100.10', '198.51.100.11']);
 });
 
-it('X9: refuses invalid input and organisation scopes without echoing them', function (array $arguments, string $exception, string $message): void {
+it('X9: refuses invalid input without echoing it', function (array $arguments, string $exception, string $message): void {
     expect(fn () => app(ApiKeysExporter::class)->export(...$arguments))->toThrow($exception, $message);
 })->with([
     'user public id' => [['export-user', 'not-a-uuid'], InvalidArgumentException::class, 'Export public IDs must be UUIDs.'],
     'snapshot public id' => [['export-user', '0195d7a4-6bd6-7000-8000-000000000001', ['secret@example.com']], InvalidArgumentException::class, 'Export public IDs must be UUIDs.'],
-    'organisation' => [['export-user', '0195d7a4-6bd6-7000-8000-000000000001', [], '0195d7a4-6bd6-7000-8000-000000000002'], OrganisationScopeUnsupportedException::class, 'The API key schema cannot filter exports by organisation.'],
+    'malformed organisation' => [['export-user', '0195d7a4-6bd6-7000-8000-000000000001', [], 'secret@example.com'], InvalidArgumentException::class, 'The export organisation ID must be a lowercase UUID.'],
+    'uppercase organisation' => [['export-user', '0195d7a4-6bd6-7000-8000-000000000001', [], '0195D7A4-6BD6-7000-8000-000000000002'], InvalidArgumentException::class, 'The export organisation ID must be a lowercase UUID.'],
 ]);
+
+it('exports only the requested organisation, using credential rows even when the parent is gone', function (): void {
+    $fixture = require __DIR__.'/../Erasure/fixture.php';
+    $subject = $fixture->makePerson();
+    $thirdParty = $fixture->makePerson();
+    $outside = $fixture->makePerson();
+    $organisationId = (string) Str::uuid();
+    $fixture->seed($subject, $organisationId);
+    $fixture->seed($subject, (string) Str::uuid());
+    $fixture->seed($thirdParty, $organisationId);
+    $fixture->seed($outside, null);
+    DB::table('api_keys')->whereIn('public_id', [$thirdParty->publicIds[1], $outside->publicIds[1]])->update(['created_by' => $subject->userId]);
+
+    $rows = app(ApiKeysExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds, $organisationId)['api_keys']['rows'];
+
+    expect(array_column($rows, 'public_id'))->toBe([$subject->publicIds[1], $subject->publicIds[1], $thirdParty->publicIds[1]])
+        ->and($rows[1])->toMatchArray(['organisation_id' => $organisationId, 'ceiling_principal_id' => ErasureTestCase::FIXTURE_CEILING])
+        ->and($rows[2])->not->toHaveKey('ceiling_principal_id')
+        ->and(exportFor($subject)['api_keys']['rows'])->toHaveCount(6);
+});
+
+it('drops out-of-scope rows even when an adapter returns them and propagates an unsupported scope', function (): void {
+    $organisationId = '0195d7a4-6bd6-7000-8000-000000000002';
+    $repository = Mockery::mock(ApiKeyExportRepositoryContract::class);
+    $userPublicId = '0195d7a4-6bd6-7000-8000-000000000001';
+    $repository->shouldReceive('exportForUser')->once()->with('42', $userPublicId, [], $organisationId)->andReturn([
+        'owned' => [['public_id' => $userPublicId], ['public_id' => $userPublicId, 'organisation_id' => strtoupper($organisationId)]],
+        'attributed' => [['public_id' => $userPublicId, 'created_by' => '42']],
+    ]);
+    $repository->shouldReceive('exportForUser')->once()->with('42', $userPublicId, [], $organisationId)->andThrow(OrganisationScopeUnsupportedException::class);
+    $exporter = new ApiKeysExporter($repository);
+
+    expect($exporter->export('42', $userPublicId, [], $organisationId)['api_keys']['rows'])->toBe([])
+        ->and(fn () => $exporter->export('42', $userPublicId, [], $organisationId))->toThrow(OrganisationScopeUnsupportedException::class);
+});
 
 it('redacts database and row-shape failures', function (string $failure, string $message): void {
     [, $subject] = seededExportSubject();
@@ -300,14 +336,14 @@ it('redacts database and row-shape failures', function (string $failure, string 
         {
             public function __construct(private readonly string $personalValue) {}
 
-            public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
+            public function exportForUser(string $userId, string $userPublicId, array $publicIds, ?string $organisationId = null): array
             {
                 return ['owned' => [['id' => 1, 'public_id' => $userPublicId, 'last_used_at' => $this->personalValue]], 'attributed' => []];
             }
         }),
         'row' => app()->instance(ApiKeyExportRepositoryContract::class, new class implements ApiKeyExportRepositoryContract
         {
-            public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
+            public function exportForUser(string $userId, string $userPublicId, array $publicIds, ?string $organisationId = null): array
             {
                 return ['owned' => [['id' => 1, 'owner_principal_id' => $userPublicId]], 'attributed' => []];
             }
@@ -328,7 +364,7 @@ it('redacts database and row-shape failures', function (string $failure, string 
 it('normalises decoded product values and date objects to JSON scalars', function (): void {
     app()->instance(ApiKeyExportRepositoryContract::class, new class implements ApiKeyExportRepositoryContract
     {
-        public function exportForUser(string $userId, string $userPublicId, array $publicIds): array
+        public function exportForUser(string $userId, string $userPublicId, array $publicIds, ?string $organisationId = null): array
         {
             return ['owned' => [[
                 'id' => 7,

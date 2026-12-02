@@ -71,7 +71,7 @@ it('admits only maxAttempts requests when two requests race on one key bucket', 
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $limiter->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -103,7 +103,7 @@ it('evaluates only maxPerMinute guesses when two invalid guesses race from one I
         attemptLimiter: new FakeAttemptLimiter,
         failedAttemptLimiter: new FailedAttemptLimiter($failureLimiter, maxPerMinute: 1),
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $failureLimiter->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -137,7 +137,7 @@ it('never refuses a valid key because other valid requests from its IP are still
         failedAttemptLimiter: new FailedAttemptLimiter($failures, maxPerMinute: 1),
         defaultRateLimitPerMinute: 0,
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10'));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $repository->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -149,7 +149,7 @@ it('never refuses a valid key because other valid requests from its IP are still
         ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
 });
 
-it('answers a correct key rate_limited when racing guesses fill its IP bucket while it is verified', function (): void {
+it('answers a matched key rate_limited when racing guesses fill its IP bucket while it is verified', function (bool $isPerimeterRequired): void {
     $codec = concurrentCodec();
     $issued = $codec->issue();
     $record = new InMemoryApiKeyRecord(
@@ -169,7 +169,7 @@ it('answers a correct key rate_limited when racing guesses fill its IP bucket wh
         attemptLimiter: new FakeAttemptLimiter,
         failedAttemptLimiter: new FailedAttemptLimiter(new FakeAttemptLimiter, maxPerMinute: 1),
     );
-    $context = new KeyContext('203.0.113.10');
+    $context = new KeyContext('203.0.113.10', isPerimeterRequired: $isPerimeterRequired);
     $wrongGuess = $codec->issue()->plainText;
 
     // The guess runs inside the correct key's lookup and fills the bucket before its outcome is known.
@@ -181,7 +181,7 @@ it('answers a correct key rate_limited when racing guesses fill its IP bucket wh
 
     expect($guessOutcome)->toBe('invalid_token')
         ->and($keyOutcome)->toBe('too_many_requests');
-});
+})->with([true, false]);
 
 it('takes back the windows already counted when the store fails on a later one', function (): void {
     $codec = concurrentCodec();
@@ -236,7 +236,7 @@ it('takes back the windows already counted when the store fails on a later one',
         exceptionReporter: static function (Throwable $exception): void {},
     );
 
-    expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10'))))
+    expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false))))
         ->toBe('service_unavailable')
         ->and($counter->hitsFor(RateLimitDecision::API_KEY_BUCKET_PREFIX.'42'))->toBe(0);
 });

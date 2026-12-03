@@ -155,6 +155,17 @@ For Access-backed keys, the [credential perimeter contract](reference-schema.md#
 defines the verified context, stored binding, mandatory authorizer decision
 and protected query.
 
+## Credential ceiling contract (1.0)
+
+The two `KeyAuthorizerContract` ceiling methods are the 1.0 contract: they change only in a major release.
+
+- `authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSet $granted, ?Scope $required, KeyContext $context): AuthorizationDecision` — applies the live Access perimeter for a bound credential on every call, intersecting actor, required owner and credential grants within the exact boundary, and denies missing or invalid inputs. Never cache issuance-time ceilings.
+- `scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array` — returns every atom the principal may still hold, including implied reads when the owner retains write. The package does not empty the set itself.
+
+Credential ceilings require laravel-access principals: both methods evaluate against live Access grants on the bound credential's `ceiling_principal_id` (`principals.id`, FK with `restrictOnDelete`). Products without laravel-access installed and migrated cannot adopt the live perimeter key.
+
+Deny on missing input: `authorizeCredentialCeiling` denies whenever a required input cannot be resolved or the constraint enforced, and `scopesCreatorMayGrant` returns only what the principal verifiably holds. A request-level decision authorizes rows only through the same Access constraint on the protected SQL query — it never authorizes individual returned rows.
+
 ## Personal data export and erasure
 
 `Erasure\ApiKeysEraser::erase()` and `Export\ApiKeysExporter::export()` take

@@ -24,7 +24,8 @@ final class ApiKeySchemaService
         $types = $contract['types'][$driver] ?? $contract['types']['mysql'];
         $collations = $contract['collations'][$driver] ?? [];
 
-        // Laravel's schema metadata methods read from the writer.
+        // Laravel 12's builder annotation omits the collation returned by its drivers.
+        /** @var array<string, array{type: string, nullable: bool, collation: ?string}> $columns */
         $columns = array_column($schema->getColumns($table), null, 'name');
 
         if ($columns === []) {
@@ -139,7 +140,11 @@ final class ApiKeySchemaService
     {
         $actualForeignKeys = [];
 
-        foreach ($schema->getForeignKeys($table) as $foreignKey) {
+        // Laravel 12's builder leaves the driver-normalized foreign key rows untyped.
+        /** @var list<array{columns: list<string>, foreign_table: string, foreign_columns: list<string>, on_delete: ?string}> $foreignKeys */
+        $foreignKeys = $schema->getForeignKeys($table);
+
+        foreach ($foreignKeys as $foreignKey) {
             $actualForeignKeys[] = [$foreignKey['columns'], $foreignKey['foreign_table'], $foreignKey['foreign_columns'], $foreignKey['on_delete']];
         }
 

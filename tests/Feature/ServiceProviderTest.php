@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
@@ -20,11 +22,25 @@ use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
 use Qiick\ApiKeys\Testing\FakeLegacyFormatWarningGate;
 use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
+use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\TokenCodec;
 
 mutates(ApiKeysServiceProvider::class);
 mutates(CheckApiKeysCommand::class);
+
+beforeEach(function (): void {
+    Schema::create('users', static function (Blueprint $table): void {
+        $table->id();
+    });
+    Schema::create('principals', static function (Blueprint $table): void {
+        $table->uuid('id')->primary();
+    });
+    Schema::create('api_keys', static function (Blueprint $table): void {
+        ReferenceApiKeysSchema::define($table, 'sqlite');
+        $table->foreign('owner_principal_id')->references('id')->on('principals')->restrictOnDelete();
+    });
+});
 
 it('merges the package defaults into the api-keys config', function (): void {
     expect(config('api-keys'))->toMatchArray([

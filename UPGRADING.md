@@ -4,6 +4,28 @@ This package is **pre-release** (`0.x`). Breaking changes are allowed between
 minor versions while the major is `0`, and each break is recorded here before a
 tagged release.
 
+## Upgrading from a beta
+
+Published betas are disposable. Run `php artisan api-keys:check` after migrating.
+It reports drift against the [reference schema](docs/reference-schema.md#api_keys)
+and exits non-zero. Use `--database=<connection>` when your product stores
+`api_keys` on a separate connection.
+
+1. Verify the target is the product's beta database. Stop API-key issuance,
+   authentication and background writers. Take a database backup.
+2. Update the product migration to match the reference schema. On a disposable
+   local database, `php artisan migrate:fresh --seed` deletes every table.
+   On a shared beta database, recreate only `api_keys` through the product's
+   migration. If the original migration creates several tables, use a
+   product migration scoped to `api_keys` so the other tables and their
+   migration history stay intact. Check dependent foreign keys and references
+   before replacing the table.
+3. Recreating the table deletes issued keys and grants, rotation and grace
+   state, usage history, expiry notice state, and revocation records. Plan to
+   reissue credentials and update clients. If any beta data must be retained,
+   test a product-owned data conversion and restore before cutting over.
+4. Rerun `php artisan api-keys:check` before resuming traffic.
+
 ## Product adoption for 1.0
 
 Use a tagged Packagist version and commit the product lockfile. Remove any
@@ -92,8 +114,7 @@ the stable package release.
 The last schema and contract changes before the 1.0 release candidates. The
 products that adopted a beta (Excubia, Signaculum, Instituta) have unfrozen
 schemas: fold the changes below into the migration that creates `api_keys`
-and recreate the table (`migrate:fresh --seed` locally; a beta install with
-data needs a fresh database or a hand-written conversion). Externa adopts
+and [recreate the table](#upgrading-from-a-beta). Externa adopts
 after stable through forward migrations.
 
 - **Organisation and credential ceiling.** Add the indexed nullable

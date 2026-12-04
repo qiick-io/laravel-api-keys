@@ -20,8 +20,7 @@ it('rejects the live beta.4 product table and accepts the current reference sche
         ->expectsOutputToContain('Column [api_keys.organisation_id] is missing')
         ->expectsOutputToContain('Column [api_keys.ceiling_principal_id] is missing')
         ->expectsOutputToContain('Column [api_keys.revocation_reason] is missing')
-        ->expectsOutputToContain('UPGRADING.md (Upgrading from a beta)')
-        ->assertFailed();
+        ->expectsOutputToContain('UPGRADING.md (Upgrading from a beta)');
 
     $driver = $schema->getConnection()->getDriverName();
 
@@ -34,7 +33,7 @@ it('rejects the live beta.4 product table and accepts the current reference sche
         $check->expectsOutputToContain('Column [api_keys.created_at] must use datetime');
     }
 
-    $check->run();
+    $check->assertFailed()->run();
 
     $schema->drop('api_keys');
     $schema->create('api_keys', static function (Blueprint $table) use ($schema): void {

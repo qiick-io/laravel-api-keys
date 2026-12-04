@@ -50,7 +50,7 @@ final class ReferenceApiKeysSchema
         $table->uuid('organisation_id')->nullable()->index();
         $table->uuid('owner_principal_id')->index();
         $table->foreignUuid('ceiling_principal_id')->nullable()->index()->constrained('principals')->restrictOnDelete();
-        $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+        $table->foreignId('created_by')->nullable()->index()->constrained('users')->nullOnDelete();
         $table->json('scopes');
         $table->json('ip_allowlist')->nullable();
         $table->json('restrictions')->nullable();
@@ -69,7 +69,7 @@ final class ReferenceApiKeysSchema
         $table->dateTime('exposed_at')->nullable()->index();
         $table->string('exposure_source', 64)->nullable();
         $table->dateTime('revoked_at')->nullable()->index();
-        $table->foreignId('revoked_by')->nullable()->constrained('users')->nullOnDelete();
+        $table->foreignId('revoked_by')->nullable()->index()->constrained('users')->nullOnDelete();
         $table->string('revocation_reason', 32)->nullable();
         $table->text('revocation_note')->nullable();
         $table->dateTime('created_at');

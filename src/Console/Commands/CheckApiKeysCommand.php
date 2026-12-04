@@ -9,14 +9,18 @@ use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiter;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\Services\ApiKeySchemaService;
 use Qiick\ApiKeys\TokenCodec;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
  * @api Deploy-time check: `php artisan api-keys:check` fails (exit 1) when the
@@ -31,11 +35,11 @@ use Qiick\ApiKeys\TokenCodec;
  */
 final class CheckApiKeysCommand extends Command
 {
-    protected $signature = 'api-keys:check';
+    protected $signature = 'api-keys:check {--database= : The connection that owns the api_keys table}';
 
     protected $description = 'Check that the API keys package can run with this configuration';
 
-    public function handle(): int
+    public function handle(ApiKeySchemaService $schema): int
     {
         try {
             // This provider registers the command, so it is always loaded here.
@@ -54,6 +58,26 @@ final class CheckApiKeysCommand extends Command
             }
         } catch (\InvalidArgumentException|\RuntimeException $exception) {
             $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $connection = $this->option('database');
+
+        try {
+            $problems = $schema->problems(Schema::connection(is_string($connection) ? $connection : null));
+        } catch (QueryException|\InvalidArgumentException) {
+            $this->error('Unable to inspect table [api_keys] on the selected write connection.');
+
+            return self::FAILURE;
+        }
+
+        if ($problems !== []) {
+            foreach ($problems as $problem) {
+                $this->error(OutputFormatter::escape($problem));
+            }
+
+            $this->error('Apply the current product-owned api_keys schema. For a beta database, recreate the table as described in UPGRADING.md (Upgrading from a beta).');
 
             return self::FAILURE;
         }

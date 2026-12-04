@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\ApiKeys\Services;
+
+use Illuminate\Database\Schema\Builder;
+
+/**
+ * Compares the live deployment schema with the package's storage contract.
+ *
+ * @internal
+ */
+final class ApiKeySchemaService
+{
+    /** @return list<string> Schema mismatches on the product's writer connection. */
+    public function problems(Builder $schema): array
+    {
+        /** @var array{tables: array<string, array{columns: array<string, array{string, ?bool}>, indexes: array<string, list<string>>, case_exact: list<string>}>, types: array<string, array<string, string>>, collations: array<string, list<string|null>>} $contract */
+        $contract = require __DIR__.'/../../database/schema/api-keys.php';
+        $table = 'api_keys';
+        $expected = $contract['tables'][$table];
+        $driver = $schema->getConnection()->getDriverName();
+        $types = $contract['types'][$driver] ?? $contract['types']['mysql'];
+        $collations = $contract['collations'][$driver] ?? [];
+
+        // Laravel's schema metadata methods read from the writer.
+        $columns = array_column($schema->getColumns($table), null, 'name');
+
+        if ($columns === []) {
+            return ["Table [{$table}] is missing or not visible."];
+        }
+
+        $foreignKeys = [
+            'ceiling_principal_id' => ['principals', 'restrict'],
+            'created_by' => ['users', 'set null'],
+            'revoked_by' => ['users', 'set null'],
+        ];
+
+        // The reference documents aliases for the public ID and permits a UUID primary key.
+        if (! isset($columns['public_id']) && isset($columns['uuid'])) {
+            $expected['columns']['uuid'] = $expected['columns']['public_id'];
+            unset($expected['columns']['public_id']);
+            $expected['indexes']['unique'] = ['uuid', 'key_prefix', 'key_hash'];
+        } elseif (! isset($columns['public_id']) && $this->hasType($columns['id']['type'] ?? '', $types['uuid'])) {
+            $expected['columns']['id'] = ['uuid', false];
+            unset($expected['columns']['public_id']);
+            $expected['indexes']['unique'] = ['key_prefix', 'key_hash'];
+        }
+
+        // Products outside Access may keep nullable owners with a custom authorizer.
+        if (($columns['owner_principal_id']['nullable'] ?? false) && $schema->getColumns('principals') === []) {
+            $expected['columns']['owner_principal_id'] = ['uuid', true];
+            unset($foreignKeys['ceiling_principal_id']);
+        } else {
+            $foreignKeys['owner_principal_id'] = ['principals', 'restrict'];
+        }
+
+        return [
+            ...$this->columnProblems($table, $columns, $expected['columns'], $types, $expected['case_exact'], $collations),
+            ...$this->indexProblems($schema, $table, $expected['indexes']),
+            ...$this->foreignKeyProblems($schema, $table, $foreignKeys),
+        ];
+    }
+
+    /**
+     * @param  array<string, array{type: string, nullable: bool, collation: ?string}>  $columns
+     * @param  array<string, array{string, ?bool}>  $expectedColumns
+     * @param  array<string, string>  $types
+     * @param  list<string>  $caseExactColumns
+     * @param  list<string|null>  $collations
+     * @return list<string>
+     */
+    private function columnProblems(string $table, array $columns, array $expectedColumns, array $types, array $caseExactColumns, array $collations): array
+    {
+        $problems = [];
+
+        foreach ($expectedColumns as $column => [$type, $isNullable]) {
+            $name = "{$table}.{$column}";
+            $actual = $columns[$column] ?? null;
+
+            if ($actual === null) {
+                $problems[] = "Column [{$name}] is missing.";
+
+                continue;
+            }
+
+            if (! $this->hasType($actual['type'], $types[$type])) {
+                $problems[] = "Column [{$name}] must use {$type}; found {$actual['type']}.";
+            }
+
+            if ($isNullable !== null && $actual['nullable'] !== $isNullable) {
+                $nullability = $isNullable ? 'allow NULL' : 'be NOT NULL';
+                $problems[] = "Column [{$name}] must {$nullability}.";
+            }
+
+            if (in_array($column, $caseExactColumns, true) && ! in_array($actual['collation'], $collations, true)) {
+                $problems[] = "Column [{$name}] must use a case-exact collation.";
+            }
+        }
+
+        return $problems;
+    }
+
+    private function hasType(string $actual, string $pattern): bool
+    {
+        return preg_match('~\A(?:'.$pattern.')\z~', $actual) === 1;
+    }
+
+    /**
+     * @param  array<string, list<string>>  $expectedIndexes
+     * @return list<string>
+     */
+    private function indexProblems(Builder $schema, string $table, array $expectedIndexes): array
+    {
+        $actualIndexes = [];
+
+        foreach ($schema->getIndexes($table) as $index) {
+            $kind = $index['primary'] ? 'primary' : ($index['unique'] ? 'unique' : 'index');
+            $actualIndexes[$kind][] = implode(', ', $index['columns']);
+        }
+
+        $problems = [];
+
+        foreach ($expectedIndexes as $kind => $indexColumns) {
+            foreach (array_diff($indexColumns, $actualIndexes[$kind] ?? []) as $missingColumns) {
+                $problems[] = "Missing {$kind} on [{$table} ({$missingColumns})].";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * @param  array<string, array{string, string}>  $expectedForeignKeys
+     * @return list<string>
+     */
+    private function foreignKeyProblems(Builder $schema, string $table, array $expectedForeignKeys): array
+    {
+        $actualForeignKeys = [];
+
+        foreach ($schema->getForeignKeys($table) as $foreignKey) {
+            $actualForeignKeys[] = [$foreignKey['columns'], $foreignKey['foreign_table'], $foreignKey['foreign_columns'], $foreignKey['on_delete']];
+        }
+
+        $problems = [];
+
+        foreach ($expectedForeignKeys as $column => [$reference, $deleteAction]) {
+            $prefixedReference = $schema->getConnection()->getTablePrefix().$reference;
+
+            if (! in_array([[$column], $prefixedReference, ['id'], $deleteAction], $actualForeignKeys, true)) {
+                $problems[] = "Foreign key [{$table}.{$column}] must reference [{$reference}.id] with ON DELETE {$deleteAction}.";
+            }
+        }
+
+        return $problems;
+    }
+}

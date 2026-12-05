@@ -398,7 +398,7 @@ composer analyse   # PHPStan level max
 
 
 No `composer.lock` is committed (library). CI resolves with `--prefer-lowest` and stable
-across PHP 8.3/8.4/8.5 × Laravel 12/13.
+across PHP 8.4/8.5 × Laravel 12/13. See the [dependency register](./docs/dependencies.md).
 
 ## Security
 

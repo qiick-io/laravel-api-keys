@@ -23,6 +23,6 @@ final readonly class ApiKeyLegacyTokenUsedEvent
         public string $keyPrefix,
         public string $matcherClass,
         public \DateTimeImmutable $acceptUntil,
-        public ?string $organisationId = null,
+        public ?string $organisationId,
     ) {}
 }

@@ -19,8 +19,8 @@ through additive migrations after the package is stable. See the product steps i
 | `description` | text | yes | null | — | Optional longer copy |
 | `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
 | `key_hash` | string(255), case-exact | no | — | unique | Self-describing digest of the full presented token (`$sha256$v=1$<hex>`; bare 64-hex legacy) |
-| `token_version` | unsignedSmallInteger | no | `1` | — | `0` product legacy, `1` canonical, `2` checksum (default for new issuance) |
-| `hash_algorithm` | string(64) or wider | no | `'sha256'` | — | Algorithm of the current digest. Persist the value returned on issuance and rotation. |
+| `token_version` | unsignedSmallInteger | no | — | — | `0` product legacy, `1` canonical, `2` checksum (package issuance default). Persist the value returned on issuance and rotation. |
+| `hash_algorithm` | string(64) or wider | no | — | — | Algorithm of the current digest. Persist the value returned on issuance and rotation. |
 | `previous_key_prefix` | string(32), case-exact | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
 | `previous_key_hash` | string(255), case-exact | yes | null | — | Grace digest after rotation. Tagged values keep their tag, and bare SHA-256 values gain one. |
 | `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |

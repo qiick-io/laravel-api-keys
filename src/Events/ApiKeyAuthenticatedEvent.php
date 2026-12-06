@@ -18,6 +18,6 @@ final readonly class ApiKeyAuthenticatedEvent
         public string $keyPrefix,
         public bool $usedPreviousSecret,
         public ?string $clientIp,
-        public ?string $organisationId = null,
+        public ?string $organisationId,
     ) {}
 }

@@ -305,7 +305,8 @@ Products dispatch `ApiKeyAuthenticatedEvent`, `ApiKeyExposedEvent` and
 `ApiKeyLegacyTokenUsedEvent`.
 
 Key events are readonly and carry the key's public UUID and its organisation
-UUID when scoped. Pass null for installation scope. The erasure event carries
+UUID when scoped. Every key event constructor requires `organisationId`.
+Pass an explicit null for installation scope. The erasure event carries
 aggregate counts. Custom expiry and legacy-warning notification constructors
 receive the key's public UUID and a UTC deadline. Default notices resolve the
 record at render time through `ApiKeyRepositoryContract::findByPublicId()`.

@@ -542,7 +542,9 @@ final class ApiKeyAuthenticationService
         $countedBucketKeys = [];
 
         foreach ($decisions as $decision) {
-            if ($decision->maxAttempts <= 0) {
+            $maxAttempts = $decision->maxAttempts;
+
+            if ($maxAttempts === null) {
                 continue;
             }
 
@@ -558,7 +560,7 @@ final class ApiKeyAuthenticationService
 
             $countedBucketKeys[] = $decision->bucketKey;
 
-            if ($hits > $decision->maxAttempts) {
+            if ($hits > $maxAttempts) {
                 // A refused request counts against no window, the earlier ones included.
                 foreach ($countedBucketKeys as $countedBucketKey) {
                     $this->onAttemptStore(fn () => $this->attemptLimiter->decrement($countedBucketKey));
@@ -568,7 +570,7 @@ final class ApiKeyAuthenticationService
 
                 throw ApiKeyRejectionException::rateLimited(
                     $retryAfter,
-                    $decision->maxAttempts,
+                    $maxAttempts,
                     remaining: 0,
                     resetAfterSeconds: $retryAfter,
                 );
@@ -603,7 +605,7 @@ final class ApiKeyAuthenticationService
         $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$recordId;
         $decisions = [new RateLimitDecisionData(
             bucketKey: $bucket,
-            maxAttempts: $minute ?? $this->defaultRateLimitPerMinute,
+            maxAttempts: $minute ?? ($this->defaultRateLimitPerMinute === 0 ? null : $this->defaultRateLimitPerMinute),
             decaySeconds: RateLimitDecisionData::MINUTE_WINDOW_SECONDS,
         )];
 

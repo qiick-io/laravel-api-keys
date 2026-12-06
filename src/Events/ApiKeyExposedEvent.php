@@ -15,6 +15,6 @@ final readonly class ApiKeyExposedEvent
         public string $apiKeyId,
         public string $exposureSource,
         public \DateTimeImmutable $exposedAt,
-        public ?string $organisationId = null,
+        public ?string $organisationId,
     ) {}
 }

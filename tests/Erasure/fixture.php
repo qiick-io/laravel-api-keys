@@ -86,6 +86,8 @@ return new class implements ErasureFixture
             'description' => $person->identifiers[0],
             'key_prefix' => Str::random(32),
             'key_hash' => hash('sha256', Str::random(32)),
+            'token_version' => 1,
+            'hash_algorithm' => 'sha256',
             'previous_key_prefix' => Str::random(32),
             'previous_key_hash' => hash('sha256', Str::random(32)),
             'previous_key_valid_until' => now()->addDay(),

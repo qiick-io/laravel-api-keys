@@ -365,11 +365,11 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
     }
 });
 
-it('N1: a zero maxAttempts bucket is skipped so later buckets still run', function (): void {
+it('N1: an unlimited authorizer decision skips its bucket while later decisions still apply', function (): void {
     $codec = mustCodec();
     $issued = $codec->issue();
     $record = new InMemoryApiKeyRecord(
-        id: 'skip-zero',
+        id: 'skip-unlimited',
         keyPrefix: $issued->keyPrefix,
         keyHash: $issued->keyHash,
         scopes: ['items:read'],
@@ -379,7 +379,7 @@ it('N1: a zero maxAttempts bucket is skipped so later buckets still run', functi
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: (new FakeKeyAuthorizer)->withRateLimits([
-            new RateLimitDecisionData('zero-bucket', 0, 60),
+            new RateLimitDecisionData('unlimited-bucket', null, 60),
             new RateLimitDecisionData('live-bucket', 5, 60),
         ]),
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write']),
@@ -387,11 +387,12 @@ it('N1: a zero maxAttempts bucket is skipped so later buckets still run', functi
         usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
-        defaultRateLimitPerMinute: 0,
+        defaultRateLimitPerMinute: 1,
     );
 
     $auth->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
-    expect($limiter->hitsFor('zero-bucket'))->toBe(0)
-        ->and($limiter->hitsFor('live-bucket'))->toBe(1);
+    expect($limiter->hitsFor('unlimited-bucket'))->toBe(0)
+        ->and($limiter->hitsFor('live-bucket'))->toBe(1)
+        ->and($limiter->hitsFor(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$record->id()))->toBe(0);
 });

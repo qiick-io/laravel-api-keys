@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\Events\ApiKeyAuthenticatedEvent;
+use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
+use Qiick\ApiKeys\Events\ApiKeyExposedEvent;
+use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyTokenUsedEvent;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -32,7 +35,7 @@ it('assert helpers pin the RFC 6750 rejection shapes', function (): void {
 
 it('assertLegacyTokenUsed checks the event payload', function (): void {
     $until = new DateTimeImmutable('2027-01-01T00:00:00Z');
-    $event = new ApiKeyLegacyTokenUsedEvent('00000000-0000-7000-8000-000000000042', 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
+    $event = new ApiKeyLegacyTokenUsedEvent('00000000-0000-7000-8000-000000000042', 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until, organisationId: null);
 
     assertLegacyTokenUsed($event, 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
 });
@@ -43,12 +46,26 @@ it('ApiKeyAuthenticatedEvent carries ids without a plaintext token field', funct
         keyPrefix: 'tst_test_abcdefgh',
         usedPreviousSecret: false,
         clientIp: '203.0.113.10',
+        organisationId: null,
     );
 
     expect($event->apiKeyId)->toBe('00000000-0000-7000-8000-000000000042')
         ->and(json_encode($event))->not->toContain('plainText')
         ->and(json_encode($event))->not->toContain('secret');
 });
+
+it('requires an explicit nullable organisation ID for every key event', function (string $eventClass): void {
+    $parameter = new ReflectionParameter([$eventClass, '__construct'], 'organisationId');
+
+    expect($parameter->isOptional())->toBeFalse()
+        ->and($parameter->allowsNull())->toBeTrue();
+})->with([
+    ApiKeyAuthenticatedEvent::class,
+    ApiKeyExpiryNoticeSentEvent::class,
+    ApiKeyExposedEvent::class,
+    ApiKeyLegacyFormatWarningSentEvent::class,
+    ApiKeyLegacyTokenUsedEvent::class,
+]);
 
 it('never takes the fake attempt limiter below zero, and leaves a missing counter missing', function (): void {
     $limiter = new FakeAttemptLimiter;

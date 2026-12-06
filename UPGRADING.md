@@ -118,9 +118,11 @@ and [recreate the table](#upgrading-from-a-beta). Externa adopts
 after stable through forward migrations.
 
 - **Finalise the digest columns.** Widen `hash_algorithm` to at least
-  `string(64)` in the create migration. Store the `hashAlgorithm` returned on
-  issue and rotate. Keep storage validation open to new tags and deploy readers
-  before configuring a new write algorithm.
+  `string(64)` in the create migration and remove the database defaults for
+  `token_version` and `hash_algorithm`. Persist both values returned on
+  issuance and rotation, and supply both explicitly for imports. Keep storage
+  validation open to new tags and deploy readers before configuring a new
+  write algorithm.
 - **Update expiry adapters.** Add `ApiKeyRecordContract::name()`. Implement
   `expiringUnnotified($from, $until)` with `expires_at > $from` and
   `expires_at <= $until`, using UTC. Pass the configured table prefix and
@@ -128,11 +130,15 @@ after stable through forward migrations.
   aliases. Custom notification classes receive the public UUID and deadline.
   Update queued notification handlers to resolve display data by UUID and
   drain jobs with the former payload shape before deploying.
-- **Update event dispatch and quota forms.** Pass the organisation UUID on
-  scoped events and the key public UUID on the legacy-authenticated event.
+- **Update event dispatch and quota forms.** Pass the required
+  `organisationId` to all key events. Use the record's organisation UUID
+  for scoped keys and an explicit null for installation scope. Pass the key
+  public UUID on the legacy-authenticated event.
   Event listeners receive readonly payloads. Rename
   `KeyRejectionCodeEnum::RateLimitExceeded` to `TooManyRequests` and validate
-  non-null rate-limit fields as positive integers. Remove any deprecated
+  non-null rate-limit fields as positive integers. In product authorizers,
+  use null `maxAttempts` for an unlimited bucket. Zero or negative values now
+  throw when constructing `RateLimitDecisionData`. Remove any deprecated
   scopes from stored keys or reissue the affected keys before shrinking the
   vocabulary. A stored scope that leaves the vocabulary disables the whole
   scope set.

@@ -11,6 +11,7 @@ use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
+use Qiick\ApiKeys\Tests\Support\ErasureTestCase;
 use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
 use Qiick\ApiKeys\TokenCodecService;
 
@@ -88,6 +89,32 @@ it('keeps created_at and updated_at non-null', function (): void {
     expect($nullableByColumn['created_at'])->toBeFalse()
         ->and($nullableByColumn['updated_at'])->toBeFalse();
 });
+
+it('requires the writer to persist both token metadata fields on insert', function (string $missingColumn): void {
+    $row = [
+        'public_id' => (string) Str::uuid(),
+        'name' => 'Fixture key',
+        'key_prefix' => 'tst_test_abcdefgh',
+        'key_hash' => '$sha512$v=1$'.hash('sha512', 'schema-fixture'),
+        'token_version' => 2,
+        'hash_algorithm' => 'sha512',
+        'owner_principal_id' => ErasureTestCase::FIXTURE_CEILING,
+        'scopes' => '["items:read"]',
+        'created_at' => '2026-12-01 12:00:00',
+        'updated_at' => '2026-12-01 12:00:00',
+    ];
+    $incomplete = $row;
+    unset($incomplete[$missingColumn]);
+
+    expect(fn () => DB::transaction(fn () => DB::table('api_keys')->insert($incomplete)))
+        ->toThrow(QueryException::class, $missingColumn);
+
+    DB::table('api_keys')->insert($row);
+    $stored = DB::table('api_keys')->where('public_id', $row['public_id'])->sole();
+
+    expect((int) $stored->token_version)->toBe(2)
+        ->and($stored->hash_algorithm)->toBe('sha512');
+})->with(['token_version', 'hash_algorithm']);
 
 it('indexes both boundary and ceiling and restricts hard deletion of a linked principal', function (): void {
     $fixture = require __DIR__.'/../Erasure/fixture.php';

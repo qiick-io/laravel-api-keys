@@ -146,6 +146,11 @@ uses the package default, and null day and month limits omit those windows.
 A stored zero or negative limit refuses the key with `403 request_not_allowed`.
 The separate package minute default still accepts zero to disable that default.
 
+When `KeyAuthorizerContract::rateLimit()` supplies decisions, a null
+`maxAttempts` makes that bucket unlimited. A non-positive value throws
+`InvalidArgumentException` when constructing the decision. An empty decision
+list uses the record limits and the package minute default.
+
 The authenticator counts a request first with `AttemptLimiterContract::hit()` and
 refuses it when that count is over the limit. A refused request hands back the
 hits it took on every window, so it counts against none of them. It never

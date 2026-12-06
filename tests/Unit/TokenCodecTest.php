@@ -72,10 +72,11 @@ it('redacts plaintext and hash in GeneratedTokenData debug output', function ():
     $token = codec()->issue();
     $debug = $token->__debugInfo();
 
-    expect($debug)->toHaveKeys(['keyPrefix', 'keyHash', 'tokenVersion', 'plainText'])
+    expect($debug)->toHaveKeys(['keyPrefix', 'keyHash', 'tokenVersion', 'hashAlgorithm', 'plainText'])
         ->and($debug['keyPrefix'])->toBe($token->keyPrefix)
         ->and($debug['keyHash'])->toBe('[REDACTED]')
         ->and($debug['tokenVersion'])->toBe(2)
+        ->and($debug['hashAlgorithm'])->toBe('sha256')
         ->and($debug['plainText'])->toBe('[REDACTED]')
         ->and($debug['plainText'])->not->toBe($token->plainText)
         ->and($debug['keyHash'])->not->toBe($token->keyHash);
@@ -453,6 +454,7 @@ it('issues the selected algorithm and verifies supported algorithms on either si
     $graceUntil = $now->modify('+1 day');
 
     expect($current->hashAlgorithm)->toBe($algorithm)
+        ->and($current->jsonSerialize()['hashAlgorithm'])->toBe($algorithm)
         ->and($current->keyHash)->toBe('$'.$algorithm.'$v=1$'.hash($algorithm, $current->plainText))
         ->and($reader->match($current->plainText, $current->keyHash, null, null, $now, $algorithm))->toBe(TokenMatchEnum::Current)
         ->and($reader->match($current->plainText, $current->keyHash, null, null, $now, 'sha256'))->toBe(TokenMatchEnum::None)

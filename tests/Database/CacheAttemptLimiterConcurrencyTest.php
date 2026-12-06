@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Real-store proof of CacheAttemptLimiter across processes, on Redis, Memcached
+ * Real-store proof of CacheAttemptLimiterService across processes, on Redis, Memcached
  * and Laravel's database cache store (sqlite, mysql, mariadb, pgsql).
  *
  * Runs only in the CI databases smoke job (API_KEYS_LIMITER_STORE=<store>)

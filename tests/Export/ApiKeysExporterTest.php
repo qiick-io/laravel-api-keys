@@ -396,3 +396,21 @@ it('normalises decoded product values and date objects to JSON scalars', functio
         ],
     ]);
 });
+
+it('characterises the legacy export parser for empty and relative timestamp strings', function (): void {
+    $repository = new class implements ApiKeyExportRepositoryContract
+    {
+        public function exportForUser(string $userId, string $userPublicId, array $publicIds, ?string $organisationId = null): array
+        {
+            return ['owned' => [[
+                'public_id' => '0195d7a4-6bd6-7000-8000-000000000007',
+                'last_used_at' => '',
+                'revoked_at' => 'tomorrow',
+            ]], 'attributed' => []];
+        }
+    };
+    $rows = (new ApiKeysExporter($repository))->export('42', '0195d7a4-6bd6-7000-8000-000000000001')['api_keys']['rows'];
+
+    expect($rows[1]['last_used_at'])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/')
+        ->and($rows[1]['revoked_at'])->toMatch('/^\d{4}-\d{2}-\d{2}T00:00:00\+00:00$/');
+});

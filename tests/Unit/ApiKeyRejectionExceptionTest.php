@@ -140,7 +140,7 @@ it('exposes KeyRejectionCodeEnum values used by the fleet contract', function ()
     expect(KeyRejectionCodeEnum::InvalidToken->value)->toBe('invalid_token')
         ->and(KeyRejectionCodeEnum::InsufficientScope->value)->toBe('insufficient_scope')
         ->and(KeyRejectionCodeEnum::IpNotAllowed->value)->toBe('ip_not_allowed')
-        ->and(KeyRejectionCodeEnum::RateLimitExceeded->value)->toBe('too_many_requests');
+        ->and(KeyRejectionCodeEnum::TooManyRequests->value)->toBe('too_many_requests');
 });
 
 it('redacts debug info to status, error, message and scope only', function (): void {

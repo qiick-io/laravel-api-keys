@@ -7,7 +7,7 @@ namespace Qiick\ApiKeys\Exceptions;
 use Illuminate\Container\Container;
 use Illuminate\Http\JsonResponse;
 use Qiick\ApiKeys\Enums\KeyRejectionCodeEnum;
-use Qiick\ApiKeys\Scope;
+use Qiick\ApiKeys\ScopeData;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
@@ -247,7 +247,7 @@ final class ApiKeyRejectionException extends HttpException
         return new self(
             429,
             self::translate('api_keys.too_many_requests', 'Too many requests.'),
-            KeyRejectionCodeEnum::RateLimitExceeded,
+            KeyRejectionCodeEnum::TooManyRequests,
             null,
             $headers,
         );
@@ -293,13 +293,13 @@ final class ApiKeyRejectionException extends HttpException
 
     /**
      * A scope goes into the `WWW-Authenticate` header verbatim, so only a scope atom
-     * ({@see Scope::PATTERN}) may: a quote or CRLF would inject into the header.
+     * ({@see ScopeData::PATTERN}) may: a quote or CRLF would inject into the header.
      *
      * @throws \InvalidArgumentException
      */
     private static function assertScopeAtom(string $scope): void
     {
-        if (Scope::tryFromString($scope) === null) {
+        if (ScopeData::tryFromString($scope) === null) {
             throw new \InvalidArgumentException('The required scope must be a scope atom such as items:read.');
         }
     }

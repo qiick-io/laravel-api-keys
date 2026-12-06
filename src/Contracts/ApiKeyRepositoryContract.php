@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
 
 /**
  * @api Product binds the persistence adapter.
@@ -19,11 +19,13 @@ interface ApiKeyRepositoryContract
      */
     public function findCandidatesByPrefix(#[\SensitiveParameter] string $keyPrefix): iterable;
 
+    /** Resolve the public UUID when a notice renders, including on a queue worker. */
     public function findByPublicId(string $publicId): ?ApiKeyRecordContract;
 
     /**
      * Persist last_used_* via saveQuietly; must not bump updated_at.
-     * Truncate `$userAgent` to 512 characters before storage.
+     * The package supplies UTC and a valid UTF-8 user agent of at most 512
+     * characters, or null when the user agent cannot be stored.
      */
     public function recordUsage(
         ApiKeyRecordContract $record,
@@ -33,18 +35,18 @@ interface ApiKeyRepositoryContract
     ): void;
 
     /**
-     * Non-revoked `api_key` rows with `expires_at` ≤ `$until` and null
-     * `expiry_notified_at`.
+     * Non-revoked `api_key` rows with `$from < expires_at <= $until` and null
+     * `expiry_notified_at`. Both bounds are UTC.
      *
      * @return iterable<ApiKeyRecordContract>
      */
-    public function expiringUnnotified(\DateTimeImmutable $until): iterable;
+    public function expiringUnnotified(\DateTimeImmutable $from, \DateTimeImmutable $until): iterable;
 
     /**
      * Final success stamp: set `expiry_notified_at` and clear the claim
      * (`expiry_notice_claimed_at`, `expiry_notice_claim_token`), only while the
      * row still holds this claim's token and the `expires_at` the record was
-     * selected with ({@see ExpiryNoticeClaimSql::markNotified()}). Call only
+     * selected with ({@see ExpiryNoticeClaimSqlService::markNotified()}). Call only
      * after a successful send.
      *
      * @return bool false when the claim was taken by another run (its lease
@@ -53,7 +55,7 @@ interface ApiKeyRepositoryContract
     public function markExpiryNotified(ApiKeyRecordContract $record, \DateTimeImmutable $notifiedAt, string $claimToken): bool;
 
     /**
-     * Atomic claim lease ({@see ExpiryNoticeClaimSql::claim()}): set
+     * Atomic claim lease ({@see ExpiryNoticeClaimSqlService::claim()}): set
      * `expiry_notice_claimed_at` to `$now` and `expiry_notice_claim_token` to
      * `$claimToken`. Wins when the row is still non-revoked, the notice is unsent,
      * the row still has the `expires_at` the record was selected with, and it is
@@ -72,7 +74,7 @@ interface ApiKeyRepositoryContract
     /**
      * Clear the claim after a failed send so the next run can reclaim at once
      * (without waiting for the lease), only while the row still holds this
-     * claim's token and selected `expires_at` ({@see ExpiryNoticeClaimSql::release()}).
+     * claim's token and selected `expires_at` ({@see ExpiryNoticeClaimSqlService::release()}).
      */
     public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void;
 

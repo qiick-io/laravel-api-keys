@@ -13,6 +13,6 @@ enum KeyRejectionCodeEnum: string
     case InsufficientScope = 'insufficient_scope';
     case IpNotAllowed = 'ip_not_allowed';
     case RequestNotAllowed = 'request_not_allowed';
-    case RateLimitExceeded = 'too_many_requests';
+    case TooManyRequests = 'too_many_requests';
     case ServiceUnavailable = 'service_unavailable';
 }

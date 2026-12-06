@@ -9,11 +9,12 @@ namespace Qiick\ApiKeys\Events;
  *
  * Never carries secret material.
  */
-final class ApiKeyExposedEvent
+final readonly class ApiKeyExposedEvent
 {
     public function __construct(
         public string $apiKeyId,
         public string $exposureSource,
         public \DateTimeImmutable $exposedAt,
+        public ?string $organisationId = null,
     ) {}
 }

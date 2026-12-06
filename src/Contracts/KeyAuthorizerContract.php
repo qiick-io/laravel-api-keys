@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\AuthorizationDecision;
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\RateLimitDecision;
-use Qiick\ApiKeys\ResourceRestrictions;
-use Qiick\ApiKeys\Scope;
-use Qiick\ApiKeys\ScopeSet;
+use Qiick\ApiKeys\AuthorizationDecisionData;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\RateLimitDecisionData;
+use Qiick\ApiKeys\ResourceRestrictionsData;
+use Qiick\ApiKeys\ScopeData;
+use Qiick\ApiKeys\ScopeSetData;
 
 /**
  * @api Broader authorisation. Must evaluate *current* owner permissions/grants
@@ -17,14 +17,14 @@ use Qiick\ApiKeys\ScopeSet;
  */
 interface KeyAuthorizerContract
 {
-    public function authorizeActor(ApiKeyRecordContract $record, KeyContext $context): AuthorizationDecision;
+    public function authorizeActor(ApiKeyRecordContract $record, KeyContextData $context): AuthorizationDecisionData;
 
     public function authorizeScopes(
         ApiKeyRecordContract $record,
-        ScopeSet $granted,
-        ?Scope $required,
-        KeyContext $context,
-    ): AuthorizationDecision;
+        ScopeSetData $granted,
+        ?ScopeData $required,
+        KeyContextData $context,
+    ): AuthorizationDecisionData;
 
     /**
      * Apply the live Access perimeter for a bound credential. The product
@@ -39,10 +39,10 @@ interface KeyAuthorizerContract
      */
     public function authorizeCredentialCeiling(
         ApiKeyRecordContract $record,
-        ScopeSet $granted,
-        ?Scope $required,
-        KeyContext $context,
-    ): AuthorizationDecision;
+        ScopeSetData $granted,
+        ?ScopeData $required,
+        KeyContextData $context,
+    ): AuthorizationDecisionData;
 
     /**
      * Current ceiling the owner/creator may still grant.
@@ -56,7 +56,7 @@ interface KeyAuthorizerContract
      * @param  list<string>  $knownScopes
      * @return list<string>
      */
-    public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array;
+    public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContextData $context): array;
 
     /**
      * Optional per-key limits (minute, day, month). Empty list → package builds
@@ -65,17 +65,17 @@ interface KeyAuthorizerContract
      * Each `bucketKey` MUST be derived from record id (and optionally IP) —
      * never from request body / user input.
      *
-     * @return list<RateLimitDecision>
+     * @return list<RateLimitDecisionData>
      */
-    public function rateLimit(ApiKeyRecordContract $record, KeyContext $context): array;
+    public function rateLimit(ApiKeyRecordContract $record, KeyContextData $context): array;
 
     /**
-     * Product resource checks from {@see ResourceRestrictions} (BOLA).
+     * Product resource checks from {@see ResourceRestrictionsData} (BOLA).
      * The package never evaluates `restrictions.resources` itself.
      */
     public function authorizeResources(
         ApiKeyRecordContract $record,
-        ResourceRestrictions $resources,
-        KeyContext $context,
-    ): AuthorizationDecision;
+        ResourceRestrictionsData $resources,
+        KeyContextData $context,
+    ): AuthorizationDecisionData;
 }

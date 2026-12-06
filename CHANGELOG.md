@@ -15,6 +15,7 @@ were added; see UPGRADING.md.
 
 ### Added
 
+- Added a product migration stub and an installation quick start (#142).
 - Organisation-scoped key bindings, an indexed restrictive ceiling principal
   FK in the reference schema, and organisation-scoped export and erasure (#132).
 - `Export\ApiKeysExporter` and `Contracts\ApiKeyExportRepositoryContract`:
@@ -35,6 +36,16 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- **Pre-RC beta table reset (#142).** Update the product's create migration to
+  use at least 64 characters for `hash_algorithm`, then recreate the disposable
+  beta `api_keys` table and reissue credentials. Follow
+  [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta) for data retention
+  and deployment verification. The package does not run an upgrade migration.
+- API key records expose their display name. The expiry query takes a UTC lower
+  and upper bound. Notifications and immutable key events use public UUIDs, with
+  the organisation UUID on scoped events (#142).
+- The PHP API uses the fleet role suffixes and the quota refusal case is named
+  `TooManyRequests`. The wire code remains `too_many_requests` (#142).
 - **Breaking (product adapters):** key records expose the organisation and
   ceiling, key authorizers enforce the live Access credential perimeter for
   the requested scope, and personal data repositories accept an organisation
@@ -42,7 +53,7 @@ were added; see UPGRADING.md.
 - Require PHP 8.4 or later.
 
 - **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and
-  `ExpiryNoticeClaimSql` matches on `public_id` (#125).
+  `ExpiryNoticeClaimSqlService` matches on `public_id` (#125).
 - **Breaking:** the 429 translation key `api_keys.rate_limit_exceeded` is
   `api_keys.too_many_requests`, named after its error code (#125).
 - **Breaking (reference schema):** `revoked_reason` is `revocation_reason`,
@@ -61,13 +72,12 @@ were added; see UPGRADING.md.
 
 ### Security
 
-- `key_hash` and `previous_key_hash` carry their algorithm and format version:
-  `TokenCodec::hash()` returns `$sha256$v=1$<hex>`, and `TokenCodec::match()`
-  verifies each slot by its own stored format, so a grace digest keeps
-  verifying after the current one moves to a new format. A bare 64-hex
-  digest still verifies as legacy SHA-256; any other value fails closed.
-  `TokenCodec::lookupDigests()` returns both stored forms for a product
-  query by digest (`whereIn('key_hash', ...)`).
+- Digests carry their algorithm and format version. Issuance and rotation
+  return the algorithm for the current column. Issuance defaults to SHA-256
+  and can select SHA-384 or SHA-512. Verification also accepts legacy bare
+  SHA-256 and checks each grace digest in its own format (#142).
+- Stored zero and negative rate limits refuse authentication. Product forms
+  accept null or positive integers for the minute, day and month limits (#142).
 - **Breaking (reference schema):** `key_hash` and `previous_key_hash` are
   `string(255)`; widen them before deploying (see UPGRADING.md).
 - Numbers and switches read from the environment are no longer cast in
@@ -95,7 +105,13 @@ were added; see UPGRADING.md.
 
 ### Fixed
 
-- The package configures `ApiKeyAuthenticator` through contextual bindings
+- Expiry notices skip expired keys. Claim SQL works with prefixed tables and
+  alternate public UUID columns. Rotation, usage and notice timestamps are
+  normalised to UTC (#142).
+- Usage recording truncates valid UTF-8 user agents to 512 characters and
+  drops invalid strings before invoking the repository (#142).
+
+- The package configures `ApiKeyAuthenticationService` through contextual bindings
   (a product binding, contextual bindings and `makeWith()` win), so
   `usage_throttle_seconds`, `usage_bypass_throttle_on_ip_change` and
   `default_rate_limit_per_minute` take effect; before, nothing read them (#121).
@@ -114,7 +130,7 @@ were added; see UPGRADING.md.
 - `illuminate/cache`, `illuminate/config`, `illuminate/container` and
   `illuminate/database` are direct requirements; the package used them
   through `illuminate/support` (#121).
-- `ExpiryNoticeClaimSql::createTable*()` moved to the test suite: products own
+- `ExpiryNoticeClaimSqlService::createTable*()` moved to the test suite: products own
   their schema (#121).
 - The tracked docs name "the maintainer" instead of a person (#121).
 
@@ -123,11 +139,11 @@ were added; see UPGRADING.md.
   (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`
   becomes `ApiKeyRejectionException` and `LegacyTokenUsedEvent` becomes
   `ApiKeyLegacyTokenUsedEvent`, like its siblings. `Audit` becomes
-  `ApiKeyAuditProperties`, so it no longer reads as the laravel-audit entry
+  `ApiKeyAuditService`, so it no longer reads as the laravel-audit entry
   class, and `CheckApiKeysConfigurationCommand` becomes `CheckApiKeysCommand`.
   Payloads, enum values and Artisan signatures are unchanged; UPGRADING.md
   maps every name (#118).
-- `ApiKeyAuthenticator`, the service provider and `api-keys:notify-expiring`
+- `ApiKeyAuthenticationService`, the service provider and `api-keys:notify-expiring`
   are split into one method per step, the token versions, rate windows and IP
   prefix sizes are named constants, and comments give the reason instead of a
   design-document id. No behaviour changes (#118).

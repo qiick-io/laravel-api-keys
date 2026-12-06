@@ -3,13 +3,13 @@
 declare(strict_types=1);
 
 use Illuminate\Http\Request;
-use Qiick\ApiKeys\Http\BearerTokenExtractor;
+use Qiick\ApiKeys\Http\BearerTokenService;
 
-mutates(BearerTokenExtractor::class);
+mutates(BearerTokenService::class);
 
-function extractor(): BearerTokenExtractor
+function extractor(): BearerTokenService
 {
-    return new BearerTokenExtractor;
+    return new BearerTokenService;
 }
 
 it('extracts the Bearer token without trimming whitespace', function (): void {

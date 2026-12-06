@@ -6,7 +6,7 @@ namespace Qiick\ApiKeys\Contracts;
 
 use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
-use Qiick\ApiKeys\KeyRestrictions;
+use Qiick\ApiKeys\KeyRestrictionsData;
 
 /**
  * @api Product-owned key row as seen by the authenticator (no Eloquent coupling).
@@ -33,7 +33,7 @@ interface ApiKeyRecordContract
     public function tokenVersion(): int;
 
     /**
-     * Digest algorithm name (e.g. `sha256`). Unknown → fail closed.
+     * Algorithm of the current digest. The verifier checks it against the tag.
      */
     public function hashAlgorithm(): string;
 
@@ -45,20 +45,17 @@ interface ApiKeyRecordContract
 
     public function credentialKind(): CredentialKindEnum;
 
-    public function oauthClientId(): ?string;
-
     /** Lowercase UUID of the key's exact boundary, or null for installation scope. */
     public function organisationId(): ?string;
 
     /** ID of the dedicated Access ceiling principal linked at issuance. */
     public function ceilingPrincipalId(): ?string;
 
-    public function description(): ?string;
+    /** Product display name used by expiry and legacy-format notices. */
+    public function name(): string;
 
-    /**
-     * @return array<string, mixed>
-     */
-    public function metadata(): array;
+    /** Optional display detail for product-defined notifications. */
+    public function description(): ?string;
 
     /**
      * The `scopes` column as stored: the JSON string (or null), for example
@@ -78,7 +75,7 @@ interface ApiKeyRecordContract
 
     /**
      * The `restrictions` column as stored (see {@see rawScopes()}), parsed by
-     * {@see KeyRestrictions}. Null means "unrestricted", so a cast that turns a
+     * {@see KeyRestrictionsData}. Null means "unrestricted", so a cast that turns a
      * corrupted value into null would fail open.
      */
     public function rawRestrictions(): mixed;
@@ -104,32 +101,11 @@ interface ApiKeyRecordContract
 
     public function revocationReason(): ?ApiKeyRevocationReasonEnum;
 
-    public function revocationNote(): ?string;
-
     public function exposedAt(): ?\DateTimeImmutable;
-
-    public function exposureSource(): ?string;
-
-    public function lastRotatedAt(): ?\DateTimeImmutable;
 
     public function ownerIdentifier(): string|int|null;
 
-    /**
-     * Owner principal public id when the product uses principals; else null.
-     */
-    public function ownerPrincipalIdentifier(): ?string;
-
-    /**
-     * Kind from the principal (`user` / `service`), never a column on `api_keys`.
-     */
-    public function ownerKind(): ?string;
-
     public function createdByIdentifier(): string|int|null;
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function attributes(): array;
 
     public function lastUsedAt(): ?\DateTimeImmutable;
 

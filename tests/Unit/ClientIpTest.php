@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Http\Request;
-use Qiick\ApiKeys\Http\ClientIp;
+use Qiick\ApiKeys\Http\ClientIpService;
 
-mutates(ClientIp::class);
+mutates(ClientIpService::class);
 
 it('returns Request::ip() and nothing else', function (): void {
     $request = Request::create('http://localhost/api', 'GET', server: [
@@ -13,5 +13,5 @@ it('returns Request::ip() and nothing else', function (): void {
         'HTTP_X_FORWARDED_FOR' => '198.51.100.1',
     ]);
 
-    expect(ClientIp::from($request))->toBe('203.0.113.50');
+    expect(ClientIpService::from($request))->toBe('203.0.113.50');
 });

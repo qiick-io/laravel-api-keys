@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Tests\Support;
 
 use DateTimeImmutable;
-use Qiick\ApiKeys\LegacyTokenMatcher;
+use Qiick\ApiKeys\Contracts\LegacyTokenMatcherContract;
 
 /**
- * Test double for TokenCodec legacy prefix lookup (not shipped to apps).
+ * Test double for TokenCodecService legacy prefix lookup (not shipped to apps).
  */
-final class RecordingLegacyTokenMatcher implements LegacyTokenMatcher
+final class RecordingLegacyTokenMatcher implements LegacyTokenMatcherContract
 {
     public int $prefixOfCalls = 0;
 

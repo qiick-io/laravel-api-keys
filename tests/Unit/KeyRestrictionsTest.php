@@ -2,29 +2,37 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\KeyRestrictions;
-use Qiick\ApiKeys\RequestRestrictions;
-use Qiick\ApiKeys\RequestRestrictionsEvaluator;
-use Qiick\ApiKeys\ResourceRestriction;
-use Qiick\ApiKeys\ResourceRestrictions;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\KeyRestrictionsData;
+use Qiick\ApiKeys\RequestRestrictionsData;
+use Qiick\ApiKeys\RequestRestrictionsService;
+use Qiick\ApiKeys\ResourceRestrictionData;
+use Qiick\ApiKeys\ResourceRestrictionsData;
 
-mutates(KeyRestrictions::class);
-mutates(RequestRestrictionsEvaluator::class);
-mutates(RequestRestrictions::class);
-mutates(ResourceRestrictions::class);
-mutates(ResourceRestriction::class);
+mutates(KeyRestrictionsData::class);
+mutates(RequestRestrictionsService::class);
+mutates(RequestRestrictionsData::class);
+mutates(ResourceRestrictionsData::class);
+mutates(ResourceRestrictionData::class);
 
 it('treats only null as unrestricted', function (): void {
-    expect(KeyRestrictions::parse(null)->isDenied)->toBeFalse()
-        ->and(KeyRestrictions::parse(null)->request->isUnrestricted())->toBeTrue()
-        ->and(KeyRestrictions::parse(null)->resources->isEmpty())->toBeTrue()
-        ->and(KeyRestrictions::unrestricted()->isDenied)->toBeFalse()
-        ->and(KeyRestrictions::denied()->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse(null)->isDenied)->toBeFalse()
+        ->and(KeyRestrictionsData::parse(null)->request->isUnrestricted())->toBeTrue()
+        ->and(KeyRestrictionsData::parse(null)->resources->isEmpty())->toBeTrue()
+        ->and(KeyRestrictionsData::unrestricted()->isDenied)->toBeFalse()
+        ->and(KeyRestrictionsData::denied()->isDenied)->toBeTrue();
+});
+
+it('forwards a restriction with an empty resource values list to the product', function (): void {
+    $decoded = KeyRestrictionsData::parse('{"v":1,"resources":[{"type":"collection","values":[]}]}');
+
+    expect($decoded->isDenied)->toBeFalse()
+        ->and($decoded->resources->isEmpty())->toBeFalse()
+        ->and($decoded->resources->entries[0]->values)->toBe([]);
 });
 
 it('denies a document without version 1, empty ones included', function (mixed $raw): void {
-    expect(KeyRestrictions::parse($raw)->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse($raw)->isDenied)->toBeTrue();
 })->with([
     'empty array' => [[]],
     'empty string' => [''],
@@ -48,8 +56,8 @@ it('parses a valid version-1 document from array and JSON string', function (): 
         ],
     ];
 
-    $fromArray = KeyRestrictions::parse($document);
-    $fromJson = KeyRestrictions::parse(json_encode($document, JSON_THROW_ON_ERROR));
+    $fromArray = KeyRestrictionsData::parse($document);
+    $fromJson = KeyRestrictionsData::parse(json_encode($document, JSON_THROW_ON_ERROR));
 
     expect($fromArray->isDenied)->toBeFalse()
         ->and($fromArray->request->methods)->toBe(['GET', 'POST'])
@@ -66,7 +74,7 @@ it('parses a valid version-1 document from array and JSON string', function (): 
 });
 
 it('denies malformed top-level shapes', function (mixed $raw): void {
-    expect(KeyRestrictions::parse($raw)->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse($raw)->isDenied)->toBeTrue();
 })->with([
     'integer' => [1],
     'boolean' => [true],
@@ -81,7 +89,7 @@ it('denies malformed top-level shapes', function (mixed $raw): void {
 ]);
 
 it('denies malformed request sections', function (mixed $request): void {
-    expect(KeyRestrictions::parse(['v' => 1, 'request' => $request])->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse(['v' => 1, 'request' => $request])->isDenied)->toBeTrue();
 })->with([
     'string' => ['GET'],
     'unknown field' => [['methods' => ['GET'], 'headers' => ['X']]],
@@ -100,7 +108,7 @@ it('denies malformed request sections', function (mixed $request): void {
 ]);
 
 it('denies malformed resources sections', function (mixed $resources): void {
-    expect(KeyRestrictions::parse(['v' => 1, 'resources' => $resources])->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse(['v' => 1, 'resources' => $resources])->isDenied)->toBeTrue();
 })->with([
     'associative with valid entries' => [[
         'named' => ['type' => 'collection', 'values' => ['a'], 'mode' => 'allow'],
@@ -120,7 +128,7 @@ it('denies malformed resources sections', function (mixed $resources): void {
 ]);
 
 it('defaults resource mode to allow when omitted', function (): void {
-    $parsed = KeyRestrictions::parse([
+    $parsed = KeyRestrictionsData::parse([
         'v' => 1,
         'resources' => [
             ['type' => 'area', 'values' => ['ops']],
@@ -133,11 +141,11 @@ it('defaults resource mode to allow when omitted', function (): void {
 });
 
 it('accepts request-only and resources-only documents', function (): void {
-    $requestOnly = KeyRestrictions::parse([
+    $requestOnly = KeyRestrictionsData::parse([
         'v' => 1,
         'request' => ['methods' => ['HEAD']],
     ]);
-    $resourcesOnly = KeyRestrictions::parse([
+    $resourcesOnly = KeyRestrictionsData::parse([
         'v' => 1,
         'resources' => [
             ['type' => 'path', 'values' => ['/admin'], 'mode' => 'allow'],
@@ -153,26 +161,26 @@ it('accepts request-only and resources-only documents', function (): void {
 });
 
 it('evaluates request restrictions fail-closed on missing context', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
-    $restricted = new RequestRestrictions(
+    $evaluator = new RequestRestrictionsService;
+    $restricted = new RequestRestrictionsData(
         methods: ['POST'],
         routeNames: ['api.posts.store'],
         origins: ['https://app.example.com'],
         referrers: ['https://app.example.com/*'],
     );
 
-    expect($evaluator->allows(new RequestRestrictions, new KeyContext(ip: null)))->toBeTrue()
-        ->and($evaluator->allows($restricted, new KeyContext(ip: null)))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(ip: null, method: 'GET')))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(ip: null, method: '')))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(
+    expect($evaluator->allows(new RequestRestrictionsData, new KeyContextData(ip: null)))->toBeTrue()
+        ->and($evaluator->allows($restricted, new KeyContextData(ip: null)))->toBeFalse()
+        ->and($evaluator->allows($restricted, new KeyContextData(ip: null, method: 'GET')))->toBeFalse()
+        ->and($evaluator->allows($restricted, new KeyContextData(ip: null, method: '')))->toBeFalse()
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             method: 'POST',
             routeName: 'api.posts.store',
             origin: 'https://app.example.com',
             referer: 'https://app.example.com/edit',
         )))->toBeTrue()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             method: 'post',
             routeName: 'api.posts.store',
@@ -180,108 +188,108 @@ it('evaluates request restrictions fail-closed on missing context', function ():
             referer: 'https://app.example.com/edit',
         )))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(methods: ['get']),
-            new KeyContext(ip: null, method: 'GET'),
+            new RequestRestrictionsData(methods: ['get']),
+            new KeyContextData(ip: null, method: 'GET'),
         ))->toBeTrue();
 });
 
 it('matches route trailing wildcards and structured origins/referrers', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
-    $restricted = new RequestRestrictions(
+    $evaluator = new RequestRestrictionsService;
+    $restricted = new RequestRestrictionsData(
         routeNames: ['api.v1.*'],
         origins: ['https://app.example.com'],
         referrers: ['https://app.example.com/*'],
     );
 
-    expect($evaluator->allows($restricted, new KeyContext(
+    expect($evaluator->allows($restricted, new KeyContextData(
         ip: null,
         routeName: 'api.v1.posts.index',
         origin: 'https://app.example.com',
         referer: 'https://app.example.com/posts',
     )))->toBeTrue()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             routeName: 'api.v2.posts.index',
             origin: 'https://app.example.com',
             referer: 'https://app.example.com/posts',
         )))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             routeName: 'api.v1.posts.index',
             origin: 'https://other.example.com',
             referer: 'https://app.example.com/posts',
         )))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             routeName: 'api.v1.posts.index',
             origin: 'https://app.example.com',
             referer: 'https://evil.example.com/posts',
         )))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             routeName: '',
             origin: 'https://app.example.com',
             referer: 'https://app.example.com/posts',
         )))->toBeFalse()
-        ->and($evaluator->allows($restricted, new KeyContext(
+        ->and($evaluator->allows($restricted, new KeyContextData(
             ip: null,
             routeName: null,
             origin: 'https://app.example.com',
             referer: 'https://app.example.com/posts',
         )))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://app.example.com']),
-            new KeyContext(ip: null, origin: ''),
+            new RequestRestrictionsData(origins: ['https://app.example.com']),
+            new KeyContextData(ip: null, origin: ''),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://app.example.com']),
-            new KeyContext(ip: null, origin: null),
+            new RequestRestrictionsData(origins: ['https://app.example.com']),
+            new KeyContextData(ip: null, origin: null),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com/*']),
-            new KeyContext(ip: null, referer: ''),
+            new RequestRestrictionsData(referrers: ['https://app.example.com/*']),
+            new KeyContextData(ip: null, referer: ''),
         ))->toBeFalse();
 });
 
 it('N4: rejects evil-suffix origin patterns and does not allow suffix hosts', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
+    $evaluator = new RequestRestrictionsService;
 
-    expect(KeyRestrictions::parse([
+    expect(KeyRestrictionsData::parse([
         'v' => 1,
         'request' => ['origins' => ['https://app.example.com*']],
     ])->isDenied)->toBeTrue()
-        ->and(KeyRestrictions::parse([
+        ->and(KeyRestrictionsData::parse([
             'v' => 1,
             'request' => ['referrers' => ['https://app.example.com*']],
         ])->isDenied)->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://app.example.com']),
-            new KeyContext(ip: null, origin: 'https://app.example.com.evil.com'),
+            new RequestRestrictionsData(origins: ['https://app.example.com']),
+            new KeyContextData(ip: null, origin: 'https://app.example.com.evil.com'),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://*.example.com']),
-            new KeyContext(ip: null, origin: 'https://app.example.com'),
+            new RequestRestrictionsData(origins: ['https://*.example.com']),
+            new KeyContextData(ip: null, origin: 'https://app.example.com'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://*.example.com']),
-            new KeyContext(ip: null, origin: 'https://app.example.com.evil.com'),
+            new RequestRestrictionsData(origins: ['https://*.example.com']),
+            new KeyContextData(ip: null, origin: 'https://app.example.com.evil.com'),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://*.example.com']),
-            new KeyContext(ip: null, origin: 'https://example.com'),
+            new RequestRestrictionsData(origins: ['https://*.example.com']),
+            new KeyContextData(ip: null, origin: 'https://example.com'),
         ))->toBeFalse()
-        ->and(KeyRestrictions::parse([
+        ->and(KeyRestrictionsData::parse([
             'v' => 1,
             'request' => ['origins' => ['https://*.example.com']],
         ])->isDenied)->toBeFalse()
-        ->and(KeyRestrictions::parse([
+        ->and(KeyRestrictionsData::parse([
             'v' => 1,
             'request' => ['origins' => ['*']],
         ])->isDenied)->toBeTrue();
 });
 
 it('N4: rejects malformed origin and referrer patterns at parse time', function (array $request): void {
-    expect(KeyRestrictions::parse(['v' => 1, 'request' => $request])->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse(['v' => 1, 'request' => $request])->isDenied)->toBeTrue();
 })->with([
     'two stars in origin' => [['origins' => ['https://*.*.example.com']]],
     'origin with path' => [['origins' => ['https://app.example.com/admin']]],
@@ -299,47 +307,47 @@ it('N4: rejects malformed origin and referrer patterns at parse time', function 
 ]);
 
 it('normalizes origin and referrer host and scheme case', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
+    $evaluator = new RequestRestrictionsService;
 
     expect($evaluator->allows(
-        new RequestRestrictions(origins: ['https://app.example.com']),
-        new KeyContext(ip: null, origin: 'HTTPS://APP.EXAMPLE.COM'),
+        new RequestRestrictionsData(origins: ['https://app.example.com']),
+        new KeyContextData(ip: null, origin: 'HTTPS://APP.EXAMPLE.COM'),
     ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['HTTPS://*.Example.COM']),
-            new KeyContext(ip: null, origin: 'https://Api.Example.Com'),
+            new RequestRestrictionsData(origins: ['HTTPS://*.Example.COM']),
+            new KeyContextData(ip: null, origin: 'https://Api.Example.Com'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com/admin/*']),
-            new KeyContext(ip: null, referer: 'HTTPS://APP.EXAMPLE.COM/admin/users'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com/admin/*']),
+            new KeyContextData(ip: null, referer: 'HTTPS://APP.EXAMPLE.COM/admin/users'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com/Exact']),
-            new KeyContext(ip: null, referer: 'https://APP.example.com/Exact'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com/Exact']),
+            new KeyContextData(ip: null, referer: 'https://APP.example.com/Exact'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com/Exact']),
-            new KeyContext(ip: null, referer: 'https://app.example.com/exact'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com/Exact']),
+            new KeyContextData(ip: null, referer: 'https://app.example.com/exact'),
         ))->toBeFalse();
 });
 
-it('covers KeyRestrictions referrer-prefix denials for star host, userinfo and authority mismatch', function (): void {
-    expect(KeyRestrictions::parse([
+it('covers KeyRestrictionsData referrer-prefix denials for star host, userinfo and authority mismatch', function (): void {
+    expect(KeyRestrictionsData::parse([
         'v' => 1,
         'request' => ['referrers' => ['https://foo*bar.example.com/x*']],
     ])->isDenied)->toBeTrue()
-        ->and(KeyRestrictions::parse([
+        ->and(KeyRestrictionsData::parse([
             'v' => 1,
             'request' => ['referrers' => ['https://user@app.example.com/admin*']],
         ])->isDenied)->toBeTrue()
-        ->and(KeyRestrictions::parse([
+        ->and(KeyRestrictionsData::parse([
             'v' => 1,
             'request' => ['referrers' => ['https://app.example.com/path?q=1*']],
         ])->isDenied)->toBeTrue();
 });
 
 it('N4: accepts exact referers, path prefixes, and ported origins', function (): void {
-    expect(KeyRestrictions::parse([
+    expect(KeyRestrictionsData::parse([
         'v' => 1,
         'request' => [
             'origins' => ['https://app.example.com:8443', 'https://*.example.com'],
@@ -351,67 +359,67 @@ it('N4: accepts exact referers, path prefixes, and ported origins', function ():
         ],
     ])->isDenied)->toBeFalse();
 
-    $evaluator = new RequestRestrictionsEvaluator;
+    $evaluator = new RequestRestrictionsService;
 
     expect($evaluator->allows(
-        new RequestRestrictions(origins: ['https://app.example.com:8443']),
-        new KeyContext(ip: null, origin: 'https://app.example.com:8443'),
+        new RequestRestrictionsData(origins: ['https://app.example.com:8443']),
+        new KeyContextData(ip: null, origin: 'https://app.example.com:8443'),
     ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://app.example.com:8443']),
-            new KeyContext(ip: null, origin: 'https://app.example.com'),
+            new RequestRestrictionsData(origins: ['https://app.example.com:8443']),
+            new KeyContextData(ip: null, origin: 'https://app.example.com'),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com:8443/admin/*']),
-            new KeyContext(ip: null, referer: 'https://app.example.com:8443/admin/users'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com:8443/admin/*']),
+            new KeyContextData(ip: null, referer: 'https://app.example.com:8443/admin/users'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com:8443/admin/*']),
-            new KeyContext(ip: null, referer: 'https://app.example.com/admin/users'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com:8443/admin/*']),
+            new KeyContextData(ip: null, referer: 'https://app.example.com/admin/users'),
         ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(referrers: ['https://app.example.com/exact']),
-            new KeyContext(ip: null, referer: 'https://app.example.com/exact'),
+            new RequestRestrictionsData(referrers: ['https://app.example.com/exact']),
+            new KeyContextData(ip: null, referer: 'https://app.example.com/exact'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://*.example.com']),
-            new KeyContext(ip: null, origin: 'https://a.b.example.com'),
+            new RequestRestrictionsData(origins: ['https://*.example.com']),
+            new KeyContextData(ip: null, origin: 'https://a.b.example.com'),
         ))->toBeTrue();
 });
 
 it('denies empty route names even when a star pattern would otherwise match', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
+    $evaluator = new RequestRestrictionsService;
 
     expect($evaluator->allows(
-        new RequestRestrictions(routeNames: ['*']),
-        new KeyContext(ip: null, routeName: ''),
+        new RequestRestrictionsData(routeNames: ['*']),
+        new KeyContextData(ip: null, routeName: ''),
     ))->toBeFalse();
 });
 
 it('keeps route wildcard prefix length exact (substr -1, not -2)', function (): void {
-    $evaluator = new RequestRestrictionsEvaluator;
+    $evaluator = new RequestRestrictionsService;
 
     expect($evaluator->allows(
-        new RequestRestrictions(routeNames: ['ab*']),
-        new KeyContext(ip: null, routeName: 'a'),
+        new RequestRestrictionsData(routeNames: ['ab*']),
+        new KeyContextData(ip: null, routeName: 'a'),
     ))->toBeFalse()
         ->and($evaluator->allows(
-            new RequestRestrictions(routeNames: ['ab*']),
-            new KeyContext(ip: null, routeName: 'ab'),
+            new RequestRestrictionsData(routeNames: ['ab*']),
+            new KeyContextData(ip: null, routeName: 'ab'),
         ))->toBeTrue()
         ->and($evaluator->allows(
-            new RequestRestrictions(origins: ['https://app.example.com']),
-            new KeyContext(ip: null, origin: 'https://app.example.com'),
+            new RequestRestrictionsData(origins: ['https://app.example.com']),
+            new KeyContextData(ip: null, origin: 'https://app.example.com'),
         ))->toBeTrue();
 });
 
-it('pins KeyRestrictions::VERSION to 1', function (): void {
-    expect(KeyRestrictions::VERSION)->toBe(1)
-        ->and(KeyRestrictions::parse(['v' => KeyRestrictions::VERSION])->isDenied)->toBeFalse();
+it('pins KeyRestrictionsData::VERSION to 1', function (): void {
+    expect(KeyRestrictionsData::VERSION)->toBe(1)
+        ->and(KeyRestrictionsData::parse(['v' => KeyRestrictionsData::VERSION])->isDenied)->toBeFalse();
 });
 
 it('denies every nested shape it does not recognise', function (string $document): void {
-    expect(KeyRestrictions::parse($document)->isDenied)->toBeTrue();
+    expect(KeyRestrictionsData::parse($document)->isDenied)->toBeTrue();
 })->with([
     'request as a list' => ['{"v":1,"request":[]}'],
     'request as a string' => ['{"v":1,"request":"GET"}'],
@@ -428,7 +436,7 @@ it('denies every nested shape it does not recognise', function (string $document
 ]);
 
 it('accepts the recognised shapes, empty sections included', function (string $document): void {
-    expect(KeyRestrictions::parse($document)->isDenied)->toBeFalse();
+    expect(KeyRestrictionsData::parse($document)->isDenied)->toBeFalse();
 })->with([
     'version only' => ['{"v":1}'],
     'empty request object' => ['{"v":1,"request":{}}'],
@@ -438,19 +446,19 @@ it('accepts the recognised shapes, empty sections included', function (string $d
 ]);
 
 it('reads a decoded array a product passes by the same shape rules', function (): void {
-    expect(KeyRestrictions::parse(['v' => 1, 'request' => ['methods' => ['GET']]])->isDenied)->toBeFalse()
-        ->and(KeyRestrictions::parse(['v' => 1, 'request' => ['methods' => ['0' => 'GET', '2' => 'POST']]])->isDenied)->toBeTrue()
+    expect(KeyRestrictionsData::parse(['v' => 1, 'request' => ['methods' => ['GET']]])->isDenied)->toBeFalse()
+        ->and(KeyRestrictionsData::parse(['v' => 1, 'request' => ['methods' => ['0' => 'GET', '2' => 'POST']]])->isDenied)->toBeTrue()
         // An array cannot tell {} from []: an empty section read from an array is a list, so it denies.
-        ->and(KeyRestrictions::parse(['v' => 1, 'request' => []])->isDenied)->toBeTrue();
+        ->and(KeyRestrictionsData::parse(['v' => 1, 'request' => []])->isDenied)->toBeTrue();
 });
 
 it('denies a JSON null string, and reads only a PHP null as unrestricted', function (): void {
-    expect(KeyRestrictions::parse('null')->isDenied)->toBeTrue()
-        ->and(KeyRestrictions::parse(null)->isDenied)->toBeFalse();
+    expect(KeyRestrictionsData::parse('null')->isDenied)->toBeTrue()
+        ->and(KeyRestrictionsData::parse(null)->isDenied)->toBeFalse();
 });
 
 it('denies a request list field holding JSON null instead of a list', function (string $field): void {
-    expect(KeyRestrictions::parse('{"v":1,"request":{"'.$field.'":null}}')->isDenied)->toBeTrue()
+    expect(KeyRestrictionsData::parse('{"v":1,"request":{"'.$field.'":null}}')->isDenied)->toBeTrue()
         // Absent, the field is unrestricted.
-        ->and(KeyRestrictions::parse('{"v":1,"request":{}}')->isDenied)->toBeFalse();
+        ->and(KeyRestrictionsData::parse('{"v":1,"request":{}}')->isDenied)->toBeFalse();
 })->with(['methods', 'route_names', 'origins', 'referrers']);

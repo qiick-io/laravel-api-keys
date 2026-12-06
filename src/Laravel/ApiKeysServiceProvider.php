@@ -11,10 +11,10 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Env;
 use Illuminate\Support\ServiceProvider;
-use Qiick\ApiKeys\ApiKeyAuthenticator;
-use Qiick\ApiKeys\AppEnvironmentResolver;
-use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
+use Qiick\ApiKeys\AppEnvironmentService;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
@@ -22,19 +22,19 @@ use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\ClockContract;
 use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\LegacyTokenMatcherContract;
 use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 use Qiick\ApiKeys\Contracts\RandomSourceContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
-use Qiick\ApiKeys\FailedAttemptLimiter;
-use Qiick\ApiKeys\LegacyCutoff;
-use Qiick\ApiKeys\LegacyTokenMatcher;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
-use Qiick\ApiKeys\RandomBytesSource;
+use Qiick\ApiKeys\RandomBytesService;
 use Qiick\ApiKeys\RotationService;
-use Qiick\ApiKeys\SystemClock;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\SystemClockService;
+use Qiick\ApiKeys\TokenCodecService;
 
 /**
  * @api Registers the package in a Laravel app. Auto-discovered through
@@ -102,9 +102,9 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function registerDefaultSeams(): void
     {
-        $this->app->singleton(ClockContract::class, SystemClock::class);
-        $this->app->singleton(RandomSourceContract::class, RandomBytesSource::class);
-        $this->app->singleton(LegacyFormatWarningGateContract::class, CacheLegacyFormatWarningGate::class);
+        $this->app->singleton(ClockContract::class, SystemClockService::class);
+        $this->app->singleton(RandomSourceContract::class, RandomBytesService::class);
+        $this->app->singleton(LegacyFormatWarningGateContract::class, CacheLegacyFormatWarningGateService::class);
     }
 
     /**
@@ -115,13 +115,13 @@ final class ApiKeysServiceProvider extends ServiceProvider
         // Laravel's RateLimiter on api-keys.cache_store (null: the default store); a product binding wins.
         $this->app->singletonIf(
             AttemptLimiterContract::class,
-            fn (Application $app): AttemptLimiterContract => new CacheAttemptLimiter($this->attemptCacheStore()),
+            fn (Application $app): AttemptLimiterContract => new CacheAttemptLimiterService($this->attemptCacheStore()),
         );
 
-        // The failed-attempt limiter products pass to ApiKeyAuthenticator, sized by api-keys.failed_attempts_per_minute.
+        // The failed-attempt limiter products pass to ApiKeyAuthenticationService, sized by api-keys.failed_attempts_per_minute.
         $this->app->singletonIf(
-            FailedAttemptLimiter::class,
-            fn (Application $app): FailedAttemptLimiter => new FailedAttemptLimiter(
+            FailedAttemptLimiterService::class,
+            fn (Application $app): FailedAttemptLimiterService => new FailedAttemptLimiterService(
                 $app->make(AttemptLimiterContract::class),
                 $this->wholeNumberSetting('api-keys.failed_attempts_per_minute', 0),
             ),
@@ -145,10 +145,10 @@ final class ApiKeysServiceProvider extends ServiceProvider
                     );
                 }
 
-                return new AppEnvironmentResolver($environment === TokenEnvironmentEnum::Live);
+                return new AppEnvironmentService($environment === TokenEnvironmentEnum::Live);
             }
 
-            return new AppEnvironmentResolver($app->environment('production'));
+            return new AppEnvironmentService($app->environment('production'));
         });
     }
 
@@ -157,7 +157,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function registerTokenCodec(): void
     {
-        $this->app->singleton(TokenCodec::class, function (Application $app): TokenCodec {
+        $this->app->singleton(TokenCodecService::class, function (Application $app): TokenCodecService {
             $productPrefix = $this->config($app)->get('api-keys.product_prefix');
 
             if (! is_string($productPrefix) || $productPrefix === '') {
@@ -173,21 +173,22 @@ final class ApiKeysServiceProvider extends ServiceProvider
             }
 
             $legacyAcceptUntil = $this->validatedLegacyAcceptUntil();
-            $tokenVersion = $this->config($app)->get('api-keys.token_version', TokenCodec::DEFAULT_TOKEN_VERSION);
+            $tokenVersion = $this->config($app)->get('api-keys.token_version', TokenCodecService::DEFAULT_TOKEN_VERSION);
 
-            if (! in_array($tokenVersion, TokenCodec::ISSUABLE_TOKEN_VERSIONS, true)) {
+            if (! in_array($tokenVersion, TokenCodecService::ISSUABLE_TOKEN_VERSIONS, true)) {
                 throw new \InvalidArgumentException(
                     'api-keys.token_version must be 1 or 2.'
                 );
             }
 
-            return new TokenCodec(
+            return new TokenCodecService(
                 productPrefix: $productPrefix,
                 environment: $app->make(EnvironmentResolverContract::class),
                 random: $app->make(RandomSourceContract::class),
                 legacyMatchers: $this->resolveLegacyMatchers($app, $legacyMatchers),
                 legacyAcceptUntil: $legacyAcceptUntil,
                 defaultTokenVersion: $tokenVersion,
+                hashAlgorithm: $this->validatedHashAlgorithm(),
             );
         });
     }
@@ -234,13 +235,13 @@ final class ApiKeysServiceProvider extends ServiceProvider
         // A product that gave one of these before this provider registered keeps its value.
         // Laravel offers no getter for contextual bindings; the property is the container's own.
         $contextual = (new \ReflectionProperty(Container::class, 'contextual'))->getValue($this->app);
-        $givenByTheProduct = is_array($contextual) && is_array($contextual[ApiKeyAuthenticator::class] ?? null)
-            ? $contextual[ApiKeyAuthenticator::class]
+        $givenByTheProduct = is_array($contextual) && is_array($contextual[ApiKeyAuthenticationService::class] ?? null)
+            ? $contextual[ApiKeyAuthenticationService::class]
             : [];
 
         foreach ($settings as $parameter => $setting) {
             if (! array_key_exists($parameter, $givenByTheProduct)) {
-                $this->app->when(ApiKeyAuthenticator::class)->needs($parameter)->give($setting);
+                $this->app->when(ApiKeyAuthenticationService::class)->needs($parameter)->give($setting);
             }
         }
     }
@@ -274,6 +275,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     public function validateConfiguration(): void
     {
         $this->validatedLegacyAcceptUntil();
+        $this->validatedHashAlgorithm();
         $this->validatedMaxLifetimeDays();
         $this->assertWholeNumberAtLeast('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 0);
         $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
@@ -363,10 +365,21 @@ final class ApiKeysServiceProvider extends ServiceProvider
         return $app->make(ConfigRepository::class);
     }
 
+    private function validatedHashAlgorithm(): string
+    {
+        $algorithm = $this->config($this->app)->get('api-keys.hash_algorithm', TokenCodecService::DEFAULT_HASH_ALGORITHM);
+
+        if (! in_array($algorithm, TokenCodecService::SUPPORTED_HASH_ALGORITHMS, true)) {
+            throw new \InvalidArgumentException('api-keys.hash_algorithm (API_KEYS_HASH_ALGORITHM) must be sha256, sha384 or sha512.');
+        }
+
+        return $algorithm;
+    }
+
     /**
      * Validate the legacy accept-until configuration at application start.
      *
-     * A bad value fails during boot rather than lazily on first TokenCodec resolve.
+     * A bad value fails during boot rather than lazily on first TokenCodecService resolve.
      */
     private function validatedLegacyAcceptUntil(): ?\DateTimeImmutable
     {
@@ -376,7 +389,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
             $legacyMatchers = [];
         }
 
-        $acceptUntil = LegacyCutoff::parse($this->config($this->app)->get('api-keys.legacy.accept_until'));
+        $acceptUntil = LegacyCutoffService::parse($this->config($this->app)->get('api-keys.legacy.accept_until'));
 
         if ($acceptUntil === null && $legacyMatchers !== []) {
             throw new \RuntimeException(
@@ -451,7 +464,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function assertIssuableTokenVersion(): void
     {
-        if (! in_array($this->config($this->app)->get('api-keys.token_version'), TokenCodec::ISSUABLE_TOKEN_VERSIONS, true)) {
+        if (! in_array($this->config($this->app)->get('api-keys.token_version'), TokenCodecService::ISSUABLE_TOKEN_VERSIONS, true)) {
             throw new \InvalidArgumentException('api-keys.token_version must be 1 or 2. Check API_KEYS_TOKEN_VERSION.');
         }
     }
@@ -528,7 +541,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     /**
      * @param  array<mixed>  $legacyMatchers
-     * @return list<LegacyTokenMatcher>
+     * @return list<LegacyTokenMatcherContract>
      */
     private function resolveLegacyMatchers(Application $app, array $legacyMatchers): array
     {
@@ -538,9 +551,9 @@ final class ApiKeysServiceProvider extends ServiceProvider
             if (is_string($matcher)) {
                 $instance = $app->make($matcher);
 
-                if (! $instance instanceof LegacyTokenMatcher) {
+                if (! $instance instanceof LegacyTokenMatcherContract) {
                     throw new \InvalidArgumentException(
-                        'api-keys.legacy_matchers entries must resolve to LegacyTokenMatcher instances.'
+                        'api-keys.legacy_matchers entries must resolve to LegacyTokenMatcherContract instances.'
                     );
                 }
                 $resolved[] = $instance;
@@ -548,7 +561,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 continue;
             }
 
-            if ($matcher instanceof LegacyTokenMatcher) {
+            if ($matcher instanceof LegacyTokenMatcherContract) {
                 $resolved[] = $matcher;
             }
         }

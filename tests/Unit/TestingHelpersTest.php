@@ -32,7 +32,7 @@ it('assert helpers pin the RFC 6750 rejection shapes', function (): void {
 
 it('assertLegacyTokenUsed checks the event payload', function (): void {
     $until = new DateTimeImmutable('2027-01-01T00:00:00Z');
-    $event = new ApiKeyLegacyTokenUsedEvent('ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
+    $event = new ApiKeyLegacyTokenUsedEvent('00000000-0000-7000-8000-000000000042', 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
 
     assertLegacyTokenUsed($event, 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $until);
 });

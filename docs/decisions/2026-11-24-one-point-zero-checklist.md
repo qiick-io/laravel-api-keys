@@ -32,3 +32,17 @@ in `TokenCodecTest`, `RotationServiceTest` and `KeyRestrictionsTest`.
 | F13 UTC timestamps | **Before 1.0:** `php artisan api-keys:check` fails when `app.timezone` is not `UTC`. | Expiry, grace and claim-lease comparisons assume UTC (RFC 3339 on the wire); a deploy-time check catches a misconfigured app without breaking every artisan command. |
 | L3 Day/month buckets | **Changed:** counted by the package's atomic `CacheAttemptLimiter` (Lua on Redis, `add` + `increment` on Memcached), not by Laravel's `RateLimiter` as the standards review said. | Proven in the review of #28: `RateLimiter::increment()` recreates counters with a non-atomic `put()` and the database store is not atomic, so 50 parallel attempts against a limit of 10 let up to 36 through, and late decrements left counters negative. **Superseded 2026-11-25** (#59, maintainer's decision): Laravel's `RateLimiter` on any store, with the window-start race accepted and bounded in docs/security.md. |
 | Checklist 3, mutation gate scope | **Every class in `src/` is in the per-class ≥95% gate, except:** the interfaces in `src/Contracts` (no executable code), enums without methods (`CredentialKind`, `ExpiryRecipient`, `KeyRejectionCode`, `RevocationReason`, `TokenEnvironment`, `TokenMatch`), and the `Qiick\ApiKeys\Testing` namespace (test doubles, not runtime code). | Nothing in them can be mutated into a behaviour change, or (Testing) they never run in a product. Everything else runs in production and must be proven by its tests. |
+
+## 2026-12-06 scope and naming decisions
+
+- The 1.x scope grammar stays `<resource>:(read|write)`. Write implies read on
+  the same resource. Products use a separate resource when an action needs a
+  distinct grant, and enforce operation-level rules through the authorizer.
+  Removing a scope from the vocabulary invalidates the usable scope set of
+  every record that holds it. The Externa, Excubia, Signaculum and Instituta
+  vocabularies on `develop` use this grammar.
+- The package uses the fleet role suffixes and keeps the separate fleet
+  erasure and export naming contracts. Those contracts retain
+  `ApiKeysEraser`, `ApiKeysExporter`, `ErasureReport` and the named
+  `$dryRun` parameter and property so the shared orchestrator can call every
+  package by the same signature.

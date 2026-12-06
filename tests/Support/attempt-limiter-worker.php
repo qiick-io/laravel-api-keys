@@ -8,7 +8,7 @@ declare(strict_types=1);
  * workers do. Prints 1 when the attempt was admitted, 0 when refused.
  *
  * Usage: php attempt-limiter-worker.php <store> <operation> <ip-or-key> <max> <start-at>
- * Stores: redis and memcached (CacheAttemptLimiter); sqlite, mysql, mariadb and
+ * Stores: redis and memcached (CacheAttemptLimiterService); sqlite, mysql, mariadb and
  * pgsql (Laravel's database cache store, on the databases the CI smoke job starts).
  * Operations on the failed-attempt brake for an IP: guess (a failed guess) and
  * request / slow-request (a key that authenticates).
@@ -27,8 +27,8 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Redis\RedisManager;
-use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\FailedAttemptLimiter;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -58,7 +58,7 @@ $store = $database !== null ? new DatabaseStore($database, 'cache', 'api-keys-li
     default => throw new InvalidArgumentException('Unknown store '.$storeName),
 };
 
-$limiter = new CacheAttemptLimiter(new Repository($store));
+$limiter = new CacheAttemptLimiterService(new Repository($store));
 
 /**
  * The connection the CI databases smoke job starts for `$engine`. SQLite is a
@@ -98,15 +98,15 @@ function createAttemptLimiterRaceTable(Connection $database): void
 $maxAttempts = (int) $maxAttempts;
 
 echo match ($operation) {
-    // A failed guess, as ApiKeyAuthenticator handles it: refused early when the bucket is full, else counted.
+    // A failed guess, as ApiKeyAuthenticationService handles it: refused early when the bucket is full, else counted.
     'guess' => (function () use ($limiter, $maxAttempts, $key): int {
-        $brake = new FailedAttemptLimiter($limiter, $maxAttempts);
+        $brake = new FailedAttemptLimiterService($limiter, $maxAttempts);
 
         return ! $brake->isBlocked($key) && $brake->countFailure($key) ? 1 : 0;
     })(),
     // A valid key whose verification (lookup, hash, authorizer) takes 0 or 200 ms; it is only read against the brake.
     'request', 'slow-request' => (function () use ($limiter, $maxAttempts, $key, $operation): int {
-        $brake = new FailedAttemptLimiter($limiter, $maxAttempts);
+        $brake = new FailedAttemptLimiterService($limiter, $maxAttempts);
 
         if ($brake->isBlocked($key)) {
             return 0;

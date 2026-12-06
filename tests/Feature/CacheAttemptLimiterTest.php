@@ -6,11 +6,11 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
-use Qiick\ApiKeys\CacheAttemptLimiter;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Tests\Support\RacedRefundCacheRepository;
 
-mutates(CacheAttemptLimiter::class);
+mutates(CacheAttemptLimiterService::class);
 
 /**
  * The same behaviour on every cache store Testbench can run in process: array,
@@ -37,9 +37,9 @@ function limiterCacheStore(string $store): Repository
     return $repository;
 }
 
-function cacheLimiter(string $store): CacheAttemptLimiter
+function cacheLimiter(string $store): CacheAttemptLimiterService
 {
-    return new CacheAttemptLimiter(limiterCacheStore($store));
+    return new CacheAttemptLimiterService(limiterCacheStore($store));
 }
 
 dataset('in-process stores', ['array', 'file', 'database']);
@@ -122,7 +122,7 @@ it('never brings back a missing or expired counter, so a long window keeps its l
 
 it('keeps counting after a refund races another worker below zero', function (string $store, string $race): void {
     $this->freezeTime();
-    $limiter = new CacheAttemptLimiter(new RacedRefundCacheRepository(limiterCacheStore($store), $race));
+    $limiter = new CacheAttemptLimiterService(new RacedRefundCacheRepository(limiterCacheStore($store), $race));
 
     $limiter->hit('bucket', 60);
     $limiter->decrement('bucket');
@@ -154,7 +154,7 @@ it('accepts a one-second window', function (): void {
 
 it('fails closed when the store does not count the attempt', function (): void {
     config(['cache.stores.none' => ['driver' => 'null']]);
-    $limiter = new CacheAttemptLimiter(Cache::store('none'));
+    $limiter = new CacheAttemptLimiterService(Cache::store('none'));
 
     expect(fn () => $limiter->hit('bucket'))
         ->toThrow(RuntimeException::class, 'The cache store did not count the attempt.');
@@ -163,5 +163,5 @@ it('fails closed when the store does not count the attempt', function (): void {
 it('is the AttemptLimiterContract the package binds by default', function (): void {
     config(['cache.default' => 'array']);
 
-    expect(app(AttemptLimiterContract::class))->toBeInstanceOf(CacheAttemptLimiter::class);
+    expect(app(AttemptLimiterContract::class))->toBeInstanceOf(CacheAttemptLimiterService::class);
 });

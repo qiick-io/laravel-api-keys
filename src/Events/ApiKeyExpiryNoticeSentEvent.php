@@ -13,11 +13,12 @@ namespace Qiick\ApiKeys\Events;
  *
  * Never carries secret material.
  */
-final class ApiKeyExpiryNoticeSentEvent
+final readonly class ApiKeyExpiryNoticeSentEvent
 {
     public function __construct(
         public string $apiKeyId,
         public \DateTimeImmutable $expiresAt,
         public \DateTimeImmutable $notifiedAt,
+        public ?string $organisationId = null,
     ) {}
 }

@@ -38,8 +38,8 @@ and rollback before changing ownership, uniqueness or column types.
 
 - Match the [reference schema](docs/reference-schema.md#api_keys) and keep its
   UUID separate from the internal key used for cache buckets. Preserve existing
-  token versions and hashes. Write the version from new issuance (2 by default),
-  and store the SHA-256 of the complete token. Persist every rotation field under
+  token versions and hashes. Write the issuance DTO's token version, hash and
+  algorithm. Persist every rotation field under
   a row lock, including the previous prefix, hash and expiry. Treat grant rows
   as `oauth_grant`, with their client UUID, and refuse them on the API-key path.
 - Implement `ApiKeyRecordContract` and `ApiKeyRepositoryContract` around the product's model.
@@ -48,7 +48,7 @@ and rollback before changing ownership, uniqueness or column types.
   JSON literal nulls. Repair explicit null resource modes by restoring the
   intended rule before deploying the stricter decoder.
 - Apply product permissions and resource restrictions in `KeyAuthorizerContract`,
-  including the current owner's permissions. Call `LifetimeAssertion` before
+  including the current owner's permissions. Call `LifetimeAssertionService` before
   persisting issuance. Keep write policies, token redaction and the show-once
   secret flow at the product boundary. Pass the configured failed-attempt limiter
   and the trusted client IP to the authenticator. Run `api-keys:check` on deploy.
@@ -82,7 +82,7 @@ and rollback before changing ownership, uniqueness or column types.
   principal owner, grant, version, grace and lease columns. Give the prefix
   and hash columns NO PAD binary collation on MySQL
   and MariaDB (`utf8mb4_0900_bin` / `utf8mb4_nopad_bin`). Its repository
-  already calls `ExpiryNoticeClaimSql::claim()`, which now checks revocation.
+  already calls `ExpiryNoticeClaimSqlService::claim()`, which now checks revocation.
 - **Instituta.** Add the missing reference columns to the `api_keys` block in
   `2026_11_12_220000_create_instituta_tenancy_and_index_tables.php`. Keep the
   declared UUID primary-key divergence and map it to `publicId()`. Add the
@@ -117,6 +117,30 @@ schemas: fold the changes below into the migration that creates `api_keys`
 and [recreate the table](#upgrading-from-a-beta). Externa adopts
 after stable through forward migrations.
 
+- **Finalise the digest columns.** Widen `hash_algorithm` to at least
+  `string(64)` in the create migration. Store the `hashAlgorithm` returned on
+  issue and rotate. Keep storage validation open to new tags and deploy readers
+  before configuring a new write algorithm.
+- **Update expiry adapters.** Add `ApiKeyRecordContract::name()`. Implement
+  `expiringUnnotified($from, $until)` with `expires_at > $from` and
+  `expires_at <= $until`, using UTC. Pass the configured table prefix and
+  `uuid` or `id` to `ExpiryNoticeClaimSqlService` when the product uses those
+  aliases. Custom notification classes receive the public UUID and deadline.
+  Update queued notification handlers to resolve display data by UUID and
+  drain jobs with the former payload shape before deploying.
+- **Update event dispatch and quota forms.** Pass the organisation UUID on
+  scoped events and the key public UUID on the legacy-authenticated event.
+  Event listeners receive readonly payloads. Rename
+  `KeyRejectionCodeEnum::RateLimitExceeded` to `TooManyRequests` and validate
+  non-null rate-limit fields as positive integers. Remove any deprecated
+  scopes from stored keys or reissue the affected keys before shrinking the
+  vocabulary. A stored scope that leaves the vocabulary disables the whole
+  scope set.
+- **Trim adapter obligations.** The record interface no longer requires
+  `ownerKind()`, `attributes()`, `ownerPrincipalIdentifier()`,
+  `exposureSource()`, `lastRotatedAt()`, `oauthClientId()`, `metadata()`
+  or `revocationNote()`. Keep product-only getters on the concrete adapter.
+  `KeyContextData` no longer accepts `attributes`.
 - **Organisation and credential ceiling.** Add the indexed nullable
   `organisation_id` and the indexed nullable `ceiling_principal_id` with
   a restricted FK to Laravel Access `principals.id`. Run the Access principal
@@ -128,8 +152,8 @@ after stable through forward migrations.
 - **Update the key adapters.** Implement `ApiKeyRecordContract::organisationId()`,
   `ceilingPrincipalId()` and `KeyAuthorizerContract::authorizeCredentialCeiling()`.
   The authorizer now receives `?Scope $required` as its third argument and
-  `KeyContext $context` as its fourth. Pass the verified boundary to
-  `KeyContext` or `KeyContextFactory::fromRequest()`. Both require a
+  `KeyContextData $context` as its fourth. Pass the verified boundary to
+  `KeyContextData` or `KeyContextService::fromRequest()`. Both require a
   perimeter by default. Installation-only legacy routes outside Access can
   explicitly pass `isPerimeterRequired: false`. Apply the live Access evaluator
   to protected queries, including its local credential witness. Run the
@@ -150,10 +174,11 @@ after stable through forward migrations.
   characters), which does not fit the old `string(64)`: PostgreSQL and strict
   MySQL refuse the write, and non-strict MySQL would truncate it into a key
   that never verifies. Existing bare 64-hex digests keep verifying as legacy
-  SHA-256 and need no backfill; they are replaced at each key's next rotation.
-  Code that compared `TokenCodec::hash()` with a stored value, or wrote
-  `hash('sha256', $token)` itself, writes `TokenCodec::hash()` instead and lets
-  `TokenCodec::match()` compare. Any other stored value (uppercase hex, an
+  SHA-256 and need no backfill. Rotation adds a tag if the digest moves into
+  the grace slot.
+  Code that compared `TokenCodecService::hash()` with a stored value, or wrote
+  `hash('sha256', $token)` itself, writes `TokenCodecService::hash()` instead and lets
+  `TokenCodecService::match()` compare. Any other stored value (uppercase hex, an
   unknown tag) now fails closed. How a later algorithm moves in without a
   migration: `docs/decisions/2026-12-01-self-describing-key-digests.md`.
   - **Readers before writers.** A reader from before this version refuses a
@@ -161,26 +186,24 @@ after stable through forward migrations.
     columns, then pause or drain key issuance and rotation until every
     instance (web, queue, scheduler) runs this version, then resume. Otherwise
     a key issued or rotated on an upgraded instance fails on an old one.
-  - **Rollback.** Once tagged digests exist, rolling the application back to a
-    reader from before this version refuses every key issued or rotated since
-    the upgrade, in both the current and the grace slot. Roll back only to a
-    tag-aware version, or, with issuance and rotation paused, convert both
-    slots to bare hex first (`key_hash` and `previous_key_hash`: strip the
-    `$sha256$v=1$` prefix from values that start with it). Do not convert
-    while this version keeps writing.
+  - **Rollback.** Roll back to a reader that understands all algorithms in
+    active current and grace slots. A reader from before tags can only read
+    legacy SHA-256. With issuance and rotation paused, a product can convert
+    tagged SHA-256 digests back to bare SHA-256. Credentials using other
+    algorithms need reissuance before returning to a SHA-256-only reader.
   - **Product queries by digest.** The package looks keys up by
-    `key_prefix` and verifies with `TokenCodec::match()`; prefer that path. A
+    `key_prefix` and verifies with `TokenCodecService::match()`; prefer that path. A
     product query of the form `where('key_hash', $codec->hash($token))` misses
     every row written before the upgrade, whose value is bare hex. Use
     `whereIn('key_hash', $codec->lookupDigests($token))` (one indexed query
-    over both forms), then verify the row with `TokenCodec::match()`. Import
-    deduplication by digest uses the same two forms: the unique index rejects
-    identical strings only, so a tagged and a bare copy of one digest can
+    over supported forms), then verify the row with `TokenCodecService::match()`.
+    Use the same lookup for import deduplication. The unique index rejects
+    identical strings, so different formats of the same credential can
     coexist under different prefixes.
 - **Rename `uuid` to `public_id`**, the fleet name (F8) for an id that leaves
-  the database. `ExpiryNoticeClaimSql` now matches `WHERE public_id = ?`; the
-  export rows carry `public_id`. Externa keeps `uuid` as a declared divergence
-  and binds its own claim statements or a view until it migrates.
+  the database. `ExpiryNoticeClaimSqlService` now matches `WHERE public_id = ?`; the
+  export rows carry `public_id`. An installation retaining `uuid` passes
+  `publicIdColumn: 'uuid'` to the claim methods.
 - **Rename `revoked_reason` to `revocation_reason`**, the name mcp-oauth uses
   for the same value on the same grant rows.
 - **Every date column is `dateTime`**, never MySQL `TIMESTAMP` (2038 limit and
@@ -211,7 +234,7 @@ after stable through forward migrations.
   Without the copy, a warning already sent is sent once more. Until 2.0 the
   eraser also covers the old key, so an unretired marker is
   still erased. A product `KeyAuthorizerContract` that builds its own
-  buckets from `RateLimitDecision::API_KEY_BUCKET_PREFIX` follows
+  buckets from `RateLimitDecisionData::API_KEY_BUCKET_PREFIX` follows
   automatically; one that hard-codes `api-key:` must update it.
 - **GDPR export (fleet F37):** `Export\ApiKeysExporter` mirrors
   `ApiKeysEraser`. Bind `Contracts\ApiKeyExportRepositoryContract` (usually
@@ -263,9 +286,9 @@ remove.
   without its own limit got 60 per minute. It now applies: a published
   config with `0` (or one whose cast turned a typo into 0 before this
   release) switches the default limit off. Check the value before deploying.
-- `app(ApiKeyAuthenticator::class)` now resolves with the configured usage
+- `app(ApiKeyAuthenticationService::class)` now resolves with the configured usage
   throttle, IP switch and default rate limit, the bound
-  `FailedAttemptLimiter` and, when bound, `UsageSideEffectContract`. The
+  `FailedAttemptLimiterService` and, when bound, `UsageSideEffectContract`. The
   container autowires it, so contextual bindings (`when()->needs()`) and
   `makeWith()` overrides apply. A
   product that builds the authenticator itself, or binds its own, is not
@@ -280,9 +303,8 @@ remove.
 - `api-keys:check` judges the legacy-warning store whenever
   `api-keys:notify-expiring` would send warnings (`legacy.accept_until` set
   and `legacy.warn_days_before` above 0), with or without legacy matchers.
-- The expiry mail shows the key description as literal text: Markdown in a
-  description is escaped and line breaks become spaces.
-- `ExpiryNoticeClaimSql::createTableSqlite()`, `createTableMysql()` and
+- The expiry and legacy mails show the key's display name as literal text.
+- `ExpiryNoticeClaimSqlService::createTableSqlite()`, `createTableMysql()` and
   `createTablePgsql()` are gone: they were test fixtures. Use the
   [reference schema](docs/reference-schema.md#api_keys).
 - A failed notice prints `notification_failed (<exception class>)` instead
@@ -291,9 +313,8 @@ remove.
 
 ## Role suffixes and clearer names (unreleased)
 
-Every public type now ends with its role suffix, as the qiick standard asks,
-and a few names that misled were replaced. Nothing else changed: payloads,
-error codes, enum backing values, config keys and stored data are the same.
+Public types follow the fleet role suffixes, including interfaces in Contracts.
+Update class references alongside the contract changes documented above.
 There are no aliases: update imports, bindings and type hints with the table
 below (a search and replace on the short name is enough), then rebuild the
 config, event and route caches.
@@ -323,6 +344,39 @@ config, event and route caches.
 | `Events\LegacyTokenUsedEvent` | `Events\ApiKeyLegacyTokenUsedEvent` |
 | `Audit` | `ApiKeyAuditProperties` |
 | `Console\Commands\CheckApiKeysConfigurationCommand` | `Console\Commands\CheckApiKeysCommand` |
+| `LegacyTokenMatcher` | `Contracts\LegacyTokenMatcherContract` |
+| `ApiKeyAuditProperties` | `ApiKeyAuditService` |
+| `ApiKeyAuthenticator` | `ApiKeyAuthenticationService` |
+| `AppEnvironmentResolver` | `AppEnvironmentService` |
+| `AuthenticationResult` | `AuthenticationResultData` |
+| `AuthorizationDecision` | `AuthorizationDecisionData` |
+| `Http\BearerTokenExtractor` | `Http\BearerTokenService` |
+| `CacheAttemptLimiter` | `CacheAttemptLimiterService` |
+| `CacheLegacyFormatWarningGate` | `CacheLegacyFormatWarningGateService` |
+| `Http\ClientIp` | `Http\ClientIpService` |
+| `ExpiryNoticeClaimSql` | `ExpiryNoticeClaimSqlService` |
+| `FailedAttemptLimiter` | `FailedAttemptLimiterService` |
+| `GeneratedToken` | `GeneratedTokenData` |
+| `IpAllowlist` | `IpAllowlistService` |
+| `KeyContext` | `KeyContextData` |
+| `Http\KeyContextFactory` | `Http\KeyContextService` |
+| `KeyRestrictions` | `KeyRestrictionsData` |
+| `LegacyCutoff` | `LegacyCutoffService` |
+| `LifetimeAssertion` | `LifetimeAssertionService` |
+| `ParsedToken` | `ParsedTokenData` |
+| `PublicSuffixList` | `PublicSuffixListService` |
+| `RandomBytesSource` | `RandomBytesService` |
+| `RateLimitDecision` | `RateLimitDecisionData` |
+| `RequestRestrictions` | `RequestRestrictionsData` |
+| `RequestRestrictionsEvaluator` | `RequestRestrictionsService` |
+| `ResourceRestriction` | `ResourceRestrictionData` |
+| `ResourceRestrictions` | `ResourceRestrictionsData` |
+| `Rotation` | `RotationData` |
+| `Scope` | `ScopeData` |
+| `ScopeSet` | `ScopeSetData` |
+| `SystemClock` | `SystemClockService` |
+| `TokenCodec` | `TokenCodecService` |
+| `UsageRecorder` | `ApiKeyUsageService` |
 
 All names are under `Qiick\ApiKeys\`. The Artisan signatures
 (`api-keys:check`, `api-keys:notify-expiring`) did not change. Drain queued

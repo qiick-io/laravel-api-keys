@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
-use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\LegacyCutoffService;
 use RuntimeException;
 use Throwable;
 
@@ -52,7 +52,7 @@ final class ApiKeysEraser
                 $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun, $organisationId);
                 $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId, $organisationId);
                 // In scoped runs only a scoped row or snapshot can prove cache ownership.
-                $cacheKeys = SubjectCacheEntries::byStore($keyIdsByPublicId, $organisationId === null ? $publicIds : []);
+                $cacheKeys = SubjectCacheService::byStore($keyIdsByPublicId, $organisationId === null ? $publicIds : []);
                 $stores = [
                     'api_keys' => $this->counts($result['deleted'], $result['anonymised']),
                     ...$this->cacheCounts($cacheKeys),
@@ -139,8 +139,8 @@ final class ApiKeysEraser
 
                     // A lease uses Laravel's lock backend. The count covers
                     // cache values, since a lock cannot be inspected portably.
-                    if (str_starts_with($key, LegacyCutoff::WARNING_KEY_PREFIX)) {
-                        Cache::lock($key.LegacyCutoff::WARNING_LEASE_SUFFIX)->forceRelease();
+                    if (str_starts_with($key, LegacyCutoffService::WARNING_KEY_PREFIX)) {
+                        Cache::lock($key.LegacyCutoffService::WARNING_LEASE_SUFFIX)->forceRelease();
                     }
                 }
             }

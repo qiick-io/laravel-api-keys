@@ -2,14 +2,15 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\ApiKeyAuthenticator;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
+use Qiick\ApiKeys\ApiKeyUsageService;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
-use Qiick\ApiKeys\FailedAttemptLimiter;
-use Qiick\ApiKeys\IpAllowlist;
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\RateLimitDecision;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\IpAllowlistService;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\RateLimitDecisionData;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -20,11 +21,10 @@ use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\InterleavingAttemptLimiter;
 use Qiick\ApiKeys\Tests\Support\ReentrantApiKeyRepository;
-use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\UsageRecorder;
+use Qiick\ApiKeys\TokenCodecService;
 
-mutates(ApiKeyAuthenticator::class);
-mutates(FailedAttemptLimiter::class);
+mutates(ApiKeyAuthenticationService::class);
+mutates(FailedAttemptLimiterService::class);
 
 /**
  * Runs `$authenticate` and reports its outcome as a short label, so two
@@ -41,9 +41,9 @@ function concurrentOutcome(Closure $authenticate): string
     }
 }
 
-function concurrentCodec(): TokenCodec
+function concurrentCodec(): TokenCodecService
 {
-    return new TokenCodec(
+    return new TokenCodecService(
         productPrefix: 'tst',
         environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('concurrency-seed-for-deterministic-tests!'),
@@ -61,17 +61,17 @@ it('admits only maxAttempts requests when two requests race on one key bucket', 
         rateLimitPerMinute: 1,
     );
     $limiter = new InterleavingAttemptLimiter;
-    $authenticator = new ApiKeyAuthenticator(
+    $authenticator = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $limiter->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -92,18 +92,18 @@ it('evaluates only maxPerMinute guesses when two invalid guesses race from one I
         scopes: ['items:read'],
     );
     $failureLimiter = new InterleavingAttemptLimiter;
-    $authenticator = new ApiKeyAuthenticator(
+    $authenticator = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: new FakeAttemptLimiter,
-        failedAttemptLimiter: new FailedAttemptLimiter($failureLimiter, maxPerMinute: 1),
+        failedAttemptLimiter: new FailedAttemptLimiterService($failureLimiter, maxPerMinute: 1),
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $failureLimiter->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -125,19 +125,19 @@ it('never refuses a valid key because other valid requests from its IP are still
     );
     $repository = new ReentrantApiKeyRepository(new FakeApiKeyRepository([$record]));
     $failures = new FakeAttemptLimiter;
-    $authenticator = new ApiKeyAuthenticator(
+    $authenticator = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $repository,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: new FakeAttemptLimiter,
-        failedAttemptLimiter: new FailedAttemptLimiter($failures, maxPerMinute: 1),
+        failedAttemptLimiter: new FailedAttemptLimiterService($failures, maxPerMinute: 1),
         defaultRateLimitPerMinute: 0,
     );
-    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    $authenticate = fn () => $authenticator->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
     $secondOutcome = null;
     $repository->interleave(function () use (&$secondOutcome, $authenticate): void {
@@ -158,18 +158,18 @@ it('answers a matched key rate_limited when racing guesses fill its IP bucket wh
         scopes: ['items:read'],
     );
     $repository = new ReentrantApiKeyRepository(new FakeApiKeyRepository([$record]));
-    $authenticator = new ApiKeyAuthenticator(
+    $authenticator = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $repository,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: new FakeAttemptLimiter,
-        failedAttemptLimiter: new FailedAttemptLimiter(new FakeAttemptLimiter, maxPerMinute: 1),
+        failedAttemptLimiter: new FailedAttemptLimiterService(new FakeAttemptLimiter, maxPerMinute: 1),
     );
-    $context = new KeyContext('203.0.113.10', isPerimeterRequired: $isPerimeterRequired);
+    $context = new KeyContextData('203.0.113.10', isPerimeterRequired: $isPerimeterRequired);
     $wrongGuess = $codec->issue()->plainText;
 
     // The guess runs inside the correct key's lookup and fills the bucket before its outcome is known.
@@ -202,7 +202,7 @@ it('takes back the windows already counted when the store fails on a later one',
 
         public function hit(string $key, int $decaySeconds = 60): int
         {
-            if (str_ends_with($key, RateLimitDecision::DAY_BUCKET_SUFFIX)) {
+            if (str_ends_with($key, RateLimitDecisionData::DAY_BUCKET_SUFFIX)) {
                 throw new RuntimeException('store down');
             }
 
@@ -224,19 +224,19 @@ it('takes back the windows already counted when the store fails on a later one',
             return $this->counter->remaining($key, $maxAttempts);
         }
     };
-    $authenticator = new ApiKeyAuthenticator(
+    $authenticator = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $failingOnDayWindow,
         exceptionReporter: static function (Throwable $exception): void {},
     );
 
-    expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false))))
+    expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false))))
         ->toBe('service_unavailable')
-        ->and($counter->hitsFor(RateLimitDecision::API_KEY_BUCKET_PREFIX.'42'))->toBe(0);
+        ->and($counter->hitsFor(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'42'))->toBe(0);
 });

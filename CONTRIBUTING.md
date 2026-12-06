@@ -11,7 +11,8 @@ Thanks for helping. A few rules keep the codebase consistent:
    `develop` or `main` directly; never tag from a contributor branch.
 5. Before pushing run `composer test` (Pest), `composer lint` (Pint) and
    `composer analyse` (PHPStan level max). Security-critical classes also need
-   `pest --mutate` coverage (see the design §6 mutation targets).
+   `pest --mutate` coverage as described in the
+   [mutation gate decision](docs/decisions/2026-11-24-one-point-zero-checklist.md#mutation-scope-checked-again-on-2026-11-27).
 6. Red-first: add a failing test for the property, then the implementation.
    Tests are deterministic only (injectable clock, environment, CSPRNG; no
    network).

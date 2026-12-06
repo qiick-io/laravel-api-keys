@@ -30,10 +30,10 @@ abstract class ApiKeyNoticeNotification extends Notification
             return $mail->line('Key ID: '.$this->apiKeyId);
         }
 
-        $name = $record->name();
+        $name = self::literalMarkdown($record->name());
 
         if ($name !== '') {
-            $mail->line('Name: '.self::literalMarkdown($name));
+            $mail->line('Name: '.$name);
         }
 
         return $mail->line('Prefix: '.$record->keyPrefix());
@@ -47,6 +47,7 @@ abstract class ApiKeyNoticeNotification extends Notification
     {
         $singleLine = preg_replace('/\s+/u', ' ', $text) ?? '';
 
-        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? '';
+        // The fixed byte pattern has no UTF-8 validation or recursive matches.
+        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
     }
 }

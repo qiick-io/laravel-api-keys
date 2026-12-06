@@ -82,8 +82,8 @@ it('names the key by its display name in the expiry mail, next to the prefix', f
     ]);
 });
 
-it('leaves the name out of the expiry mail when the display name is empty', function (): void {
-    $record = notifiedRecord();
+it('leaves the name out of the expiry mail when the display name is empty or invalid UTF-8', function (string $name): void {
+    $record = notifiedRecord($name);
     $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
 
     expect($mail->introLines)->toBe([
@@ -91,7 +91,7 @@ it('leaves the name out of the expiry mail when the display name is empty', func
         'Prefix: tst_live_ABCDEFGH',
         'Expires at: 2027-01-01T00:00:00+00:00',
     ]);
-});
+})->with(['empty' => '', 'invalid UTF-8' => "bad\xFF"]);
 
 it('shows the name as literal text, so it cannot add a link or a heading to the mail', function (): void {
     $record = notifiedRecord("[Renew now](https://evil.example)\n# Urgent");

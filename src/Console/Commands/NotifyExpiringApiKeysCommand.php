@@ -64,7 +64,7 @@ final class NotifyExpiringApiKeysCommand extends Command
             return self::FAILURE;
         }
 
-        $now = $clock->now();
+        $now = $clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $roles = $this->recipientRoles();
         $notificationClass = config('api-keys.expiry.notification');
 
@@ -153,10 +153,10 @@ final class NotifyExpiringApiKeysCommand extends Command
         $claimsTried = 0;
         $claimsWon = 0;
 
-        foreach ($repository->expiringUnnotified($until) as $record) {
+        foreach ($repository->expiringUnnotified($now, $until) as $record) {
             $expiresAt = $record->expiresAt();
 
-            if ($expiresAt === null) {
+            if ($expiresAt === null || $expiresAt <= $now || $expiresAt > $until) {
                 continue;
             }
 
@@ -178,7 +178,8 @@ final class NotifyExpiringApiKeysCommand extends Command
 
             $claimsWon++;
 
-            $notification = new $notificationClass($record, $expiresAt);
+            $expiresAt = $expiresAt->setTimezone($now->getTimezone());
+            $notification = new $notificationClass($record->publicId(), $expiresAt);
 
             try {
                 Notification::send($recipients, $notification);
@@ -197,6 +198,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 apiKeyId: $record->publicId(),
                 expiresAt: $expiresAt,
                 notifiedAt: $now,
+                organisationId: $record->organisationId(),
             ));
             $notified++;
         }
@@ -265,7 +267,7 @@ final class NotifyExpiringApiKeysCommand extends Command
             }
 
             try {
-                Notification::send($recipients, new $notificationClass($record, $acceptUntil));
+                Notification::send($recipients, new $notificationClass($record->publicId(), $acceptUntil->setTimezone($now->getTimezone())));
             } catch (\Throwable $exception) {
                 $legacyWarningGate->release($idempotencyKey, $leaseOwner);
                 $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
@@ -276,8 +278,9 @@ final class NotifyExpiringApiKeysCommand extends Command
             $legacyWarningGate->markSent($idempotencyKey, $leaseOwner);
             $events->dispatch(new ApiKeyLegacyFormatWarningSentEvent(
                 apiKeyId: $record->publicId(),
-                acceptUntil: $acceptUntil,
+                acceptUntil: $acceptUntil->setTimezone($now->getTimezone()),
                 warnedAt: $now,
+                organisationId: $record->organisationId(),
             ));
             $warned++;
         }

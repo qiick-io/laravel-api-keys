@@ -11,12 +11,13 @@ use Qiick\ApiKeys\ApiKeyAuthenticationService;
  *
  * Payload never includes the plaintext token. `$apiKeyId` is the public UUID.
  */
-final class ApiKeyAuthenticatedEvent
+final readonly class ApiKeyAuthenticatedEvent
 {
     public function __construct(
         public string $apiKeyId,
         public string $keyPrefix,
         public bool $usedPreviousSecret,
         public ?string $clientIp,
+        public ?string $organisationId = null,
     ) {}
 }

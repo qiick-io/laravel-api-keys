@@ -20,10 +20,9 @@ use Qiick\ApiKeys\Enums\TokenMatchEnum;
  * - version 1: `{product}_{live|test}_{id}{secret}` (id 8, secret 32, A–Za–z0–9)
  * - version 2 (default): same plus a 6-character base62 CRC32 checksum (GitHub construction)
  *
- * The stored digest is SHA-256 of the full presented token (including checksum),
- * written self-describing as `$sha256$v=1$<64 lowercase hex>` so a later
- * algorithm or encoding is a new tag, not a table migration. A bare 64-character
- * lowercase hex digest (written before the tag existed) still verifies as SHA-256.
+ * The stored digest covers the full presented token, including checksum.
+ * New digests use a self-describing `$algorithm$v=1$<lowercase hex>` format.
+ * A bare 64-character lowercase hex digest still verifies as legacy SHA-256.
  * Each slot (current, previous) is verified by its own stored format; an unknown
  * tag or version fails closed.
  * Parsing is shape-based; the row's `token_version` is known only after prefix lookup.
@@ -48,13 +47,13 @@ final class TokenCodecService
 
     private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-    private const string KNOWN_HASH_ALGORITHM = 'sha256';
+    public const string DEFAULT_HASH_ALGORITHM = 'sha256';
 
-    /** Tag of the digest format new keys are written in: algorithm, then format version. */
+    /** Algorithms understood by both writers and readers of the v1 digest format. */
+    public const array SUPPORTED_HASH_ALGORITHMS = ['sha256', 'sha384', 'sha512']; // @pest-mutate-ignore: RemoveArrayItem
+
+    /** Tag for the default issuance algorithm. */
     public const string DIGEST_TAG = '$sha256$v=1$';
-
-    /** Untagged SHA-256 digest written before {@see self::DIGEST_TAG}; verified as legacy. */
-    private const string LEGACY_DIGEST_PATTERN = '/^[0-9a-f]{64}$/D';
 
     /**
      * Fixed miss digest so "no candidate" and "hash miss" spend comparable compare work.
@@ -81,6 +80,7 @@ final class TokenCodecService
         private mixed $onDummyMatch = null,
         private ?\DateTimeImmutable $legacyAcceptUntil = null,
         private int $defaultTokenVersion = self::DEFAULT_TOKEN_VERSION,
+        private string $hashAlgorithm = self::DEFAULT_HASH_ALGORITHM,
     ) {
         if (preg_match('/^[a-z]{3}$/D', $this->productPrefix) !== 1) {
             throw new \InvalidArgumentException('API key product prefix must be exactly three lowercase letters.');
@@ -88,6 +88,10 @@ final class TokenCodecService
 
         if (! in_array($this->defaultTokenVersion, self::ISSUABLE_TOKEN_VERSIONS, true)) {
             throw new \InvalidArgumentException('API key default token version must be 1 or 2.');
+        }
+
+        if (! in_array($this->hashAlgorithm, self::SUPPORTED_HASH_ALGORITHMS, true)) {
+            throw new \InvalidArgumentException('API key issuance uses an unsupported digest algorithm.');
         }
 
         $this->legacyMatchers = $legacyMatchers;
@@ -118,6 +122,7 @@ final class TokenCodecService
             keyPrefix: $keyPrefix,
             keyHash: $this->hash($plainText),
             tokenVersion: $version,
+            hashAlgorithm: $this->hashAlgorithm,
         );
     }
 
@@ -281,27 +286,34 @@ final class TokenCodecService
     }
 
     /**
-     * The value to store in `key_hash`: the tagged SHA-256 digest of the whole token.
+     * The tagged digest to store in `key_hash` for newly issued tokens.
      */
     public function hash(#[\SensitiveParameter] string $presentedToken): string
     {
-        return self::DIGEST_TAG.hash('sha256', $presentedToken);
+        return $this->taggedDigest($presentedToken, $this->hashAlgorithm);
     }
 
     /**
      * Every stored form of this token's digest, for a product query that looks a
      * row up by digest instead of by prefix (`whereIn('key_hash', ...)`, one
-     * indexed query): the tagged form first, then the bare legacy SHA-256 hex
-     * that rows written before the tag still hold. Verify the row found with
+     * indexed query): the writer's tagged form first, then other supported
+     * tagged forms and bare legacy SHA-256 hex. Verify the row found with
      * {@see self::match()}; the lookup alone authenticates nothing.
      *
      * @return list<string>
      */
     public function lookupDigests(#[\SensitiveParameter] string $presentedToken): array
     {
-        $sha256 = hash('sha256', $presentedToken);
+        $algorithms = array_unique([$this->hashAlgorithm, ...self::SUPPORTED_HASH_ALGORITHMS]);
+        $digests = [];
 
-        return [self::DIGEST_TAG.$sha256, $sha256];
+        foreach ($algorithms as $algorithm) {
+            $digests[] = $this->taggedDigest($presentedToken, $algorithm);
+        }
+
+        $digests[] = hash(self::DEFAULT_HASH_ALGORITHM, $presentedToken);
+
+        return $digests;
     }
 
     /**
@@ -319,18 +331,18 @@ final class TokenCodecService
         ?string $previousKeyHash,
         ?\DateTimeImmutable $previousKeyValidUntil,
         \DateTimeImmutable $now,
-        string $hashAlgorithm = self::KNOWN_HASH_ALGORITHM,
+        string $hashAlgorithm = self::DEFAULT_HASH_ALGORITHM,
     ): TokenMatchEnum {
-        $presentedSha256 = hash('sha256', $presentedToken);
-
-        if ($hashAlgorithm !== self::KNOWN_HASH_ALGORITHM) {
+        if (! in_array($hashAlgorithm, self::SUPPORTED_HASH_ALGORITHMS, true)) {
             // Timing-only (equivalent mutant): the compare evens out response time, no result depends on it.
-            $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
+            $this->spendCompare(hash(self::DEFAULT_HASH_ALGORITHM, $presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
 
             return TokenMatchEnum::None;
         }
 
-        if ($this->digestMatches($keyHash, $presentedSha256)) {
+        $presentedHash = hash($hashAlgorithm, $presentedToken);
+
+        if ($this->digestMatches($keyHash, $presentedHash, $hashAlgorithm)) {
             return TokenMatchEnum::Current;
         }
 
@@ -338,40 +350,58 @@ final class TokenCodecService
             $previousKeyHash !== null
             && $previousKeyValidUntil !== null
             && $now < $previousKeyValidUntil
-            && $this->digestMatches($previousKeyHash, $presentedSha256)
+            && $this->previousDigestMatches($previousKeyHash, $presentedToken, $presentedHash, $hashAlgorithm)
         ) {
             return TokenMatchEnum::Previous;
         }
 
         // Timing-only (equivalent mutant): evens out the miss path against a previous-hash hit.
-        $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
+        $this->spendCompare($presentedHash); // @pest-mutate-ignore: RemoveMethodCall
 
         return TokenMatchEnum::None;
     }
 
     /**
-     * Compares one stored slot in its own format: the current tag, or a bare
-     * legacy SHA-256 hex digest. Any other value (an unknown algorithm or
-     * version tag, uppercase hex) never matches, after a dummy compare. The
-     * constant-time guarantee covers comparing well-formed digests: a tagged
-     * value of the wrong length reaches hash_equals, which returns at once on
-     * unequal lengths, and {@see self::match()} adds its own dummy compare on
-     * every miss.
+     * Compare against the exact tagged representation. Bare digests belong to
+     * legacy SHA-256 only. The caller adds a dummy comparison on every miss.
      */
-    private function digestMatches(string $storedDigest, string $presentedSha256): bool
+    private function digestMatches(string $storedDigest, string $presentedHash, string $algorithm): bool
     {
-        if (str_starts_with($storedDigest, self::DIGEST_TAG)) {
-            return hash_equals($storedDigest, self::DIGEST_TAG.$presentedSha256);
+        return hash_equals($storedDigest, $this->digestTag($algorithm).$presentedHash)
+            || ($algorithm === self::DEFAULT_HASH_ALGORITHM && hash_equals($storedDigest, $presentedHash));
+    }
+
+    /**
+     * Inspect only the stored tag and select a supported verifier. Reuse the
+     * current slot's computation when the algorithms are the same.
+     */
+    private function previousDigestMatches(
+        string $storedDigest,
+        #[\SensitiveParameter] string $presentedToken,
+        string $presentedHash,
+        string $currentAlgorithm,
+    ): bool {
+        $algorithm = preg_match('/\A\$([a-z0-9-]+)\$v=1\$/', $storedDigest, $tag) === 1
+            ? $tag[1]
+            : self::DEFAULT_HASH_ALGORITHM;
+
+        if (! in_array($algorithm, self::SUPPORTED_HASH_ALGORITHMS, true)) {
+            return false;
         }
 
-        if (preg_match(self::LEGACY_DIGEST_PATTERN, $storedDigest) === 1) {
-            return hash_equals($storedDigest, $presentedSha256);
-        }
+        $previousHash = $algorithm === $currentAlgorithm ? $presentedHash : hash($algorithm, $presentedToken);
 
-        // Timing-only (equivalent mutant): an unknown format is refused either way.
-        $this->spendCompare($presentedSha256); // @pest-mutate-ignore: RemoveMethodCall
+        return $this->digestMatches($storedDigest, $previousHash, $algorithm);
+    }
 
-        return false;
+    private function taggedDigest(#[\SensitiveParameter] string $presentedToken, string $algorithm): string
+    {
+        return $this->digestTag($algorithm).hash($algorithm, $presentedToken);
+    }
+
+    private function digestTag(string $algorithm): string
+    {
+        return '$'.$algorithm.'$v=1$';
     }
 
     /**
@@ -384,13 +414,13 @@ final class TokenCodecService
         }
 
         // Timing-only (equivalent mutant): the onDummyMatch probe above is what tests observe.
-        $this->spendCompare(hash('sha256', $presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
+        $this->spendCompare(hash(self::DEFAULT_HASH_ALGORITHM, $presentedToken)); // @pest-mutate-ignore: RemoveMethodCall
     }
 
     private function spendCompare(string $presentedHash): void
     {
         // Equalises compare work on a miss; both branches are no-ops, so negating the condition is equivalent.
-        if (hash_equals(self::DUMMY_DIGEST, $presentedHash)) { // @pest-mutate-ignore: IfNegated
+        if (hash_equals(str_pad(self::DUMMY_DIGEST, strlen($presentedHash), '0'), $presentedHash)) { // @pest-mutate-ignore: IfNegated
             return;
         }
     }

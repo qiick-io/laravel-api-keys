@@ -9,11 +9,12 @@ namespace Qiick\ApiKeys\Events;
  *
  * Never carries secret material.
  */
-final class ApiKeyLegacyFormatWarningSentEvent
+final readonly class ApiKeyLegacyFormatWarningSentEvent
 {
     public function __construct(
         public string $apiKeyId,
         public \DateTimeImmutable $acceptUntil,
         public \DateTimeImmutable $warnedAt,
+        public ?string $organisationId = null,
     ) {}
 }

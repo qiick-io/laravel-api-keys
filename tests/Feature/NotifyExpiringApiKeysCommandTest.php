@@ -115,13 +115,50 @@ it('accepts the smallest window and lease, and looks ahead exactly notice_days',
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
 
     expect($repository->expiringUntil?->format(DateTimeInterface::ATOM))->toBe(COMMAND_NOW)
-        ->and($repository->claimLeaseSeconds)->toBe([1]);
+        ->and($repository->claimLeaseSeconds)->toBe([]);
 
-    config(['api-keys.expiry.notice_days' => 7, 'api-keys.expiry.claim_lease_seconds' => 900]);
+    config(['api-keys.expiry.notice_days' => 7]);
     $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
 
     expect($repository->expiringUntil?->format(DateTimeInterface::ATOM))->toBe('2026-11-08T00:00:00+00:00')
-        ->and($repository->claimLeaseSeconds)->toBe([1, 900]);
+        ->and($repository->claimLeaseSeconds)->toBe([1]);
+});
+
+it('selects only upcoming expiries and sends UTC timestamps under a non-UTC app timezone', function (): void {
+    Notification::fake();
+    Event::fake([ApiKeyExpiryNoticeSentEvent::class]);
+    $recipient = commandNotifiable(1);
+    $organisationId = '018f0000-0000-7000-8000-0000000000a2';
+    $upperBound = new DateTimeImmutable('2026-11-08T01:00:00+01:00');
+    $upcoming = new InMemoryApiKeyRecord(
+        publicId: '018f0000-0000-7000-8000-0000000000a3',
+        organisationId: $organisationId,
+        expiresAt: $upperBound,
+    );
+    $records = [
+        commandRecord('a1', '2026-10-31T23:59:59Z'),
+        commandRecord('a2', COMMAND_NOW),
+        $upcoming,
+        commandRecord('a4', '2026-11-08T00:00:01Z'),
+    ];
+    $repository = new ScriptedApiKeyRepository($records);
+    $resolver = new RecordingRecipientResolver([$upcoming->publicId() => [$recipient]]);
+    bindCommand($repository, $resolver);
+    config(['app.timezone' => 'Europe/Berlin']);
+    app()->instance(ClockContract::class, new FixedClock(new DateTimeImmutable('2026-11-01T01:00:00+01:00')));
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
+
+    expect($repository->expiringFrom?->format(DateTimeInterface::ATOM))->toBe(COMMAND_NOW)
+        ->and($repository->expiringUntil?->format(DateTimeInterface::ATOM))->toBe('2026-11-08T00:00:00+00:00')
+        ->and($resolver->requestedRoles)->toHaveCount(1)
+        ->and($repository->markedPublicIds)->toBe([$upcoming->publicId()]);
+    Notification::assertSentTo($recipient, ApiKeyExpiringNotification::class,
+        fn (ApiKeyExpiringNotification $notice): bool => $notice->expiresAt->getTimezone()->getName() === 'UTC');
+    Event::assertDispatched(ApiKeyExpiryNoticeSentEvent::class,
+        fn (ApiKeyExpiryNoticeSentEvent $event): bool => $event->organisationId === $organisationId
+            && $event->expiresAt->format(DateTimeInterface::ATOM) === '2026-11-08T00:00:00+00:00'
+            && $event->notifiedAt->format(DateTimeInterface::ATOM) === COMMAND_NOW);
 });
 
 it('notifies every eligible key, skipping the others without stopping the run', function (): void {
@@ -313,6 +350,7 @@ it('runs on a config published before the nested expiry and legacy keys existed'
     bindCommand(new ScriptedApiKeyRepository([$record]), new RecordingRecipientResolver([$record->publicId() => [commandNotifiable(1)]]));
     config(['api-keys.expiry' => ['notice_days' => 7], 'api-keys.legacy' => []]);
     app()->getProvider(ApiKeysServiceProvider::class)->register();
+    app()->instance(ClockContract::class, new FixedClock(new DateTimeImmutable(COMMAND_NOW)));
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
         ->expectsOutputToContain('Expiry notices sent: 1')

@@ -36,6 +36,7 @@ final class ExpiryNoticeClaimSqlService
      */
     public static function expiryWindow(\DateTimeImmutable $selected): array
     {
+        $selected = $selected->setTimezone(new \DateTimeZone('UTC'));
         $from = $selected->setTime(
             (int) $selected->format('G'),
             (int) $selected->format('i'),
@@ -50,12 +51,12 @@ final class ExpiryNoticeClaimSqlService
      * ({@see expiryWindow()} of the selected expiry), lease_cutoff
      * (claimed_at - lease). Win when rowCount() === 1.
      */
-    public static function claim(): string
+    public static function claim(string $table = 'api_keys', string $publicIdColumn = 'public_id'): string
     {
-        return <<<'SQL'
-            UPDATE api_keys
+        $statement = <<<'SQL'
+            UPDATE {table}
             SET expiry_notice_claimed_at = ?, expiry_notice_claim_token = ?
-            WHERE public_id = ?
+            WHERE {public_id} = ?
               AND expires_at >= ? AND expires_at <= ?
               AND revoked_at IS NULL
               AND expiry_notified_at IS NULL
@@ -64,37 +65,58 @@ final class ExpiryNoticeClaimSqlService
                   OR expiry_notice_claimed_at < ?
               )
             SQL;
+
+        return self::withIdentifiers($statement, $table, $publicIdColumn);
     }
 
     /**
      * Bindings: notified_at, public_id, expires_from, expires_until, claim_token.
      * rowCount() === 0 means the claim was lost: nothing was stamped.
      */
-    public static function markNotified(): string
+    public static function markNotified(string $table = 'api_keys', string $publicIdColumn = 'public_id'): string
     {
-        return <<<'SQL'
-            UPDATE api_keys
+        $statement = <<<'SQL'
+            UPDATE {table}
             SET expiry_notified_at = ?, expiry_notice_claimed_at = NULL, expiry_notice_claim_token = NULL
-            WHERE public_id = ?
+            WHERE {public_id} = ?
               AND expires_at >= ? AND expires_at <= ?
               AND expiry_notice_claim_token = ?
               AND expiry_notified_at IS NULL
             SQL;
+
+        return self::withIdentifiers($statement, $table, $publicIdColumn);
     }
 
     /**
      * Bindings: public_id, expires_from, expires_until, claim_token. A rotation
      * during the send leaves the claim in place until its lease expires.
      */
-    public static function release(): string
+    public static function release(string $table = 'api_keys', string $publicIdColumn = 'public_id'): string
     {
-        return <<<'SQL'
-            UPDATE api_keys
+        $statement = <<<'SQL'
+            UPDATE {table}
             SET expiry_notice_claimed_at = NULL, expiry_notice_claim_token = NULL
-            WHERE public_id = ?
+            WHERE {public_id} = ?
               AND expires_at >= ? AND expires_at <= ?
               AND expiry_notice_claim_token = ?
               AND expiry_notified_at IS NULL
             SQL;
+
+        return self::withIdentifiers($statement, $table, $publicIdColumn);
+    }
+
+    /**
+     * Bindings can only represent values. Accept portable identifiers for
+     * the table (including any prefix) and the immutable public ID column.
+     */
+    private static function withIdentifiers(string $statement, string $table, string $publicIdColumn): string
+    {
+        foreach ([$table, $publicIdColumn] as $identifier) {
+            if (preg_match('/\A[a-z_][a-z0-9_]*\z/', $identifier) !== 1) {
+                throw new \InvalidArgumentException('Expiry notice SQL requires simple lowercase table and column identifiers.');
+            }
+        }
+
+        return strtr($statement, ['{table}' => $table, '{public_id}' => $publicIdColumn]);
     }
 }

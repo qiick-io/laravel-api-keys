@@ -10,8 +10,7 @@ use Illuminate\Support\Str;
  * @api Merge the fleet audit property for activity written under an API key.
  *
  * The property name is exactly `api_key_id` and the value is the key's **public
- * UUID** (never the internal bigint). See knowledge decision 2026-11-20
- * core hardening.
+ * UUID** so it identifies the credential consistently across integrations.
  */
 final class ApiKeyAuditService
 {

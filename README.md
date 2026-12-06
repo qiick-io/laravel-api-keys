@@ -12,8 +12,6 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release (0.x).** The public API may still change before 1.0.0: pin an exact version and read UPGRADING.md when you update.
-
 Contract-only API key mechanics for qiick Laravel products: token issue/parse/verify,
 fail-closed scopes, IP allowlist, RFC 6750 refusals in the fleet error format, rotation
 grace, usage throttle, audit `api_key_id`, and test helpers.
@@ -22,28 +20,85 @@ grace, usage throttle, audit `api_key_id`, and test helpers.
 HTTP middleware. This package does not register middleware; it does register
 `api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
 
-Part of the qiick fleet. Binding design:
-`projects/qiick/packages/laravel-api-keys-design.md` in the knowledge base
-(overlay: `decisions/2026-11-20-core-hardening.md`).
-
 ## Status
 
-Beta `0.3.0-beta.4`. Public APIs may change in any 0.x release; see
-[UPGRADING.md](./UPGRADING.md). Pin an exact version.
+The `develop` branch contains changes for the first 1.0 release candidate.
+For a tagged beta, follow the README at that tag. See [UPGRADING.md](./UPGRADING.md)
+before moving an existing integration forward.
 
 ## Requirements
 
 - PHP `^8.4`
 - Illuminate console / contracts / http / notifications / support `^12.0 \|\| ^13.0` (never `laravel/framework`)
 
-## Install
+## Installation and quick start
 
-```bash
-composer require qiick/laravel-api-keys:0.3.0-beta.4
-php artisan vendor:publish --tag=api-keys-config
+1. Require the exact tag you are integrating and run
+   `php artisan vendor:publish --tag=api-keys-config`. Set
+   `API_KEYS_PRODUCT_PREFIX` to your three-letter product code.
+2. Copy the [create-table migration stub](database/stubs/create_api_keys_table.php.stub)
+   into your product's `database/migrations` directory as a dated
+   `create_api_keys_table.php` migration. It expects UUID `principals.id` and
+   bigint `users.id` tables. For a beta table that already exists, follow the
+   [beta upgrade steps](UPGRADING.md#upgrading-from-a-beta). Run the product
+   migrations on your development database, then run `php artisan api-keys:check`.
+3. Implement `ApiKeyRecordContract` on your `ApiKey` Eloquent model or a model
+   adapter. Return the public UUID from `publicId()`, the exact stored
+   organisation UUID from `organisationId()`, and the display name from
+   `name()`. Map the row fields in the [reference schema](docs/reference-schema.md)
+   to their contract getters. Use `immutable_datetime` casts for dates and
+   give the package the three JSON columns through `getRawOriginal()`.
+4. Bind your repository, authorization policy and scope vocabulary in your
+   app service provider. The repository looks up both current and grace
+   prefixes. Its `findByPublicId()` resolves the key when mail or database
+   notifications render. Use the UTC window and claim statements in the
+   [repository contract](src/Contracts/ApiKeyRepositoryContract.php).
+
+A model adapter can read the sensitive columns without exposing them through
+Eloquent serialization. For example, these methods belong on the product's
+`ApiKeyRecordContract` implementation.
+
+```php
+protected $hidden = ['key_hash', 'previous_key_hash', 'expiry_notice_claim_token'];
+
+public function name(): string
+{
+    return $this->getAttribute('name');
+}
+
+public function rawScopes(): mixed
+{
+    return $this->getRawOriginal('scopes');
+}
 ```
 
-Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
+```php
+$this->app->bind(ApiKeyRepositoryContract::class, ProductApiKeyRepositoryService::class);
+$this->app->bind(KeyAuthorizerContract::class, ProductApiKeyPolicy::class);
+$this->app->bind(ScopeVocabularyContract::class, ProductScopeVocabularyService::class);
+```
+
+In the product's authentication middleware, resolve the organisation by its
+immutable UUID from verified route context. For an organisation route with an
+Access-backed credential, leave the perimeter requirement enabled.
+
+```php
+$context = KeyContextService::fromRequest($request, organisationId: $organisationId);
+$requiredScope = new ScopeData('items', 'read');
+$result = $authenticator->authenticate(
+    $bearerTokenService->fromRequest($request) ?? '',
+    $context,
+    $requiredScope,
+);
+```
+
+Here `$authenticator` and `$bearerTokenService` are the injected
+`ApiKeyAuthenticationService` and `BearerTokenService`. Render
+`ApiKeyRejectionException` using the [error format](docs/error-codes.md).
+Apply the live credential perimeter to the protected queries.
+Issue a test credential with the [issuance recipe](#max-key-lifetime) and
+verify that a request with its bearer token reaches the protected route and
+that a request without credentials receives HTTP 401.
 
 ## Threat model (short)
 
@@ -63,11 +118,11 @@ Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
 `{product}_{live|test}_{id}{secret}` — three-letter product prefix, 8-character
 public id, 32-character secret (A–Za–z0–9). **Version 2** (default) appends a
 6-character base62 CRC32 checksum (GitHub construction); version 1 stays
-accepted. The row stores SHA-256 of the **full** plaintext (including checksum)
-as a self-describing digest, `$sha256$v=1$<hex>`, and records `token_version` /
-`hash_algorithm`. Each digest slot (current and grace) is verified by its own
-tag, and a bare 64-hex digest from before the tag still verifies as SHA-256, so
-a later algorithm or format change needs no table migration
+accepted. The row stores a tagged digest of the **full** plaintext including
+the checksum and records its `token_version` and `hash_algorithm`. Issuance
+defaults to SHA-256. Set `API_KEYS_HASH_ALGORITHM` to `sha384` or `sha512` to
+change new writes. Readers accept all three tagged digest algorithms and
+legacy bare SHA-256. Each slot verifies in its own format
 ([decision](docs/decisions/2026-12-01-self-describing-key-digests.md)).
 
 Scanner regex (product prefix `ppp`):
@@ -86,7 +141,10 @@ enforced as **fixed windows** opened by their first hit (decay 60 s /
 A refusal carries `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`
 and `X-RateLimit-Reset`; `X-RateLimit-Reset` is the number of **seconds** until
 the window resets (like `Retry-After`), not an epoch timestamp.
-Durable calendar quotas are LATER (standards review L4).
+Each stored limit must be a positive integer or null. A null minute limit
+uses the package default, and null day and month limits omit those windows.
+A stored zero or negative limit refuses the key with `403 request_not_allowed`.
+The separate package minute default still accepts zero to disable that default.
 
 The authenticator counts a request first with `AttemptLimiterContract::hit()` and
 refuses it when that count is over the limit. A refused request hands back the
@@ -128,7 +186,9 @@ $this->app->singleton(AttemptLimiterContract::class, fn () => new CacheAttemptLi
 
 ## Expiry notices (claim lease)
 
-`api-keys:notify-expiring` takes a CAS lease on `expiry_notice_claimed_at`
+`api-keys:notify-expiring` selects upcoming expiries with
+`now < expires_at <= now + notice_days`, using UTC bounds. A zero-day window
+selects none. It takes a CAS lease on `expiry_notice_claimed_at`
 before sending, with a fresh random `expiry_notice_claim_token`, for the
 `expires_at` it selected, while the key is still non-revoked. It stamps `expiry_notified_at` only after a
 successful send, and only while the row still holds that token and expiry (see
@@ -166,12 +226,19 @@ Issuance is product-owned (`TokenCodecService::issue()` persists nothing), so ch
 policy before inserting a new key; the same refusal is used on rotation:
 
 ```php
-$expiresAt = $request->date('expires_at')?->toImmutable();
+$expiresAt = $request->date('expires_at')?->utc()->toImmutable();
 
 LifetimeAssertionService::assertAllows(app(LifetimePolicyContract::class), $expiresAt, $clock->now());
 
 $token = $codec->issue();
-ApiKey::create([/* ... */ 'expires_at' => $expiresAt, 'key_hash' => $token->keyHash]);
+ApiKey::create([
+    // Product-owned public UUID, display name, owner, boundary, ceiling and scopes.
+    'expires_at' => $expiresAt,
+    'key_prefix' => $token->keyPrefix,
+    'key_hash' => $token->keyHash,
+    'hash_algorithm' => $token->hashAlgorithm,
+    'token_version' => $token->tokenVersion,
+]);
 ```
 
 ## Exposed keys
@@ -186,6 +253,7 @@ final class RevokeExposedKey implements CompromisedKeyRevokerContract
 {
     public function revokeExposed(ApiKeyRecordContract $record, string $exposureSource, DateTimeImmutable $exposedAt): void
     {
+        $exposedAt = $exposedAt->setTimezone(new DateTimeZone('UTC'));
         ApiKey::query()->whereKey($record->id())->update([
             'exposed_at' => $exposedAt,
             'exposure_source' => $exposureSource,
@@ -193,7 +261,7 @@ final class RevokeExposedKey implements CompromisedKeyRevokerContract
             'revocation_reason' => ApiKeyRevocationReasonEnum::Exposure->value,
         ]);
 
-        event(new ApiKeyExposedEvent($record->publicId(), $exposureSource, $exposedAt));
+        event(new ApiKeyExposedEvent($record->publicId(), $exposureSource, $exposedAt, $record->organisationId()));
     }
 }
 ```
@@ -201,7 +269,7 @@ final class RevokeExposedKey implements CompromisedKeyRevokerContract
 ## Rotation (product persistence)
 
 ```php
-DB::transaction(function () use ($key, $codec, $clock) {
+DB::transaction(function () use ($key, $codec, $clock, $rotationService) {
     $locked = ApiKey::query()->whereKey($key->id)->lockForUpdate()->firstOrFail();
     $rotation = $rotationService->rotate($locked, $codec, $clock, config('api-keys.rotation_grace_hours'));
 
@@ -210,6 +278,7 @@ DB::transaction(function () use ($key, $codec, $clock) {
     $locked->forceFill([
         'key_prefix' => $rotation->newKeyPrefix,
         'key_hash' => $rotation->newKeyHash,
+        'hash_algorithm' => $rotation->hashAlgorithm,
         'previous_key_hash' => $rotation->previousKeyHash,
         'previous_key_valid_until' => $rotation->previousKeyValidUntil,
         'previous_key_prefix' => $rotation->previousKeyPrefix,
@@ -221,6 +290,8 @@ DB::transaction(function () use ($key, $codec, $clock) {
 });
 ```
 
+Pass zero grace hours when a credential is compromised so the displaced
+secret stops working as soon as the rotation commits.
 
 ## IP allowlist
 
@@ -237,6 +308,9 @@ Atoms match `^[a-z][a-z0-9-]*:(read|write)$` exactly (no trim/case-fold).
 `ScopeSetData::parseStored` is fail-closed: unknown, duplicate, whitespace, or
 non-list input → empty set. `write` satisfies `read` on the same resource;
 highest-per-resource drops a sibling `read` when `write` is present.
+The 1.x grammar is `<resource>:read` or `<resource>:write`. Removing a scope
+from the product vocabulary invalidates the usable scope set of every key
+that still holds it.
 
 ## Evaluation order
 
@@ -246,8 +320,9 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
 
 1. Pre-auth `FailedAttemptLimiterService` (IPv4 `/32`, IPv6 `/64`; default 20/min in
    recipes): a full bucket refuses at once. Unusable token refusals count
-   against it, except when the secret matched and the credential binding
-   was refused. Attempts over the limit receive `429` →
+   against it, including a correct secret for an expired or revoked key.
+   A matched key with a refused credential binding keeps its 401 without a
+   counter hit. Attempts over the limit receive `429` →
 2. Token format (`TokenCodecService::prefixOf`, including legacy matchers when configured) →
 3. Lookup by `key_prefix` / in-grace `previous_key_prefix` + `hash_equals`
    (dummy compare on miss; row `hash_algorithm`) →
@@ -272,8 +347,9 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
     requested scope and the narrowed scope set for bound keys),
     followed by resource restrictions (`authorizeResources` when `restrictions.resources`
     is non-empty; denial → `403 request_not_allowed`) →
-11. Per-key rate limits (`KeyAuthorizerContract::rateLimit()` list, else minute/day/month
-    defaults from the row; `AttemptLimiterContract` buckets) →
+11. Validate stored quotas, then enforce the product's
+    `KeyAuthorizerContract::rateLimit()` decisions or the row's minute, day and
+    month limits through `AttemptLimiterContract` →
 12. Usage record (`ApiKeyUsageService` throttle; `last_used_user_agent`; write
     failures are reported, not thrown).
 
@@ -352,9 +428,11 @@ final class EkLegacyTokenMatcher implements LegacyTokenMatcherContract { /* ... 
 $result = $authenticator->authenticate($presented, $context);
 if ($result->legacyMatcherClass !== null) {
     event(new ApiKeyLegacyTokenUsedEvent(
-        $result->record->keyPrefix(),
-        $result->legacyMatcherClass,
-        /* matcher acceptUntil from your registry */,
+        apiKeyId: $result->record->publicId(),
+        keyPrefix: $result->record->keyPrefix(),
+        matcherClass: $result->legacyMatcherClass,
+        acceptUntil: $matcherAcceptUntil,
+        organisationId: $result->record->organisationId(),
     ));
 }
 event(new ApiKeyAuthenticatedEvent(
@@ -362,6 +440,7 @@ event(new ApiKeyAuthenticatedEvent(
     $result->record->keyPrefix(),
     $result->usedPreviousSecret,
     $context->ip,
+    $result->record->organisationId(),
 ));
 ```
 

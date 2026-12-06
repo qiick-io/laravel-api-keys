@@ -24,10 +24,11 @@ final readonly class RotationData implements \JsonSerializable
         public \DateTimeImmutable $lastRotatedAt,
         public int $tokenVersion = TokenCodecService::DEFAULT_TOKEN_VERSION,
         public ?string $previousKeyPrefix = null,
+        public string $hashAlgorithm = TokenCodecService::DEFAULT_HASH_ALGORITHM,
     ) {}
 
     /**
-     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, newPlainText: string}
+     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, hashAlgorithm: string, newPlainText: string}
      */
     public function __debugInfo(): array
     {
@@ -39,12 +40,13 @@ final readonly class RotationData implements \JsonSerializable
             'previousKeyPrefix' => $this->previousKeyPrefix,
             'lastRotatedAt' => $this->lastRotatedAt->format(\DateTimeInterface::ATOM),
             'tokenVersion' => $this->tokenVersion,
+            'hashAlgorithm' => $this->hashAlgorithm,
             'newPlainText' => '[REDACTED]',
         ];
     }
 
     /**
-     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, newPlainText: string}
+     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, hashAlgorithm: string, newPlainText: string}
      */
     public function jsonSerialize(): array
     {
@@ -52,7 +54,7 @@ final readonly class RotationData implements \JsonSerializable
     }
 
     /**
-     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, newPlainText: string}
+     * @return array{newKeyPrefix: string, newKeyHash: string, previousKeyHash: string|null, previousKeyValidUntil: string|null, previousKeyPrefix: string|null, lastRotatedAt: string, tokenVersion: int, hashAlgorithm: string, newPlainText: string}
      */
     public function __serialize(): array
     {

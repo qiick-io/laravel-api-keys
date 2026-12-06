@@ -46,7 +46,7 @@ final class RotationService
         int $graceHours,
         ?\DateTimeImmutable $newExpiresAt = null,
     ): RotationData {
-        $now = $clock->now();
+        $now = $clock->now()->setTimezone(new \DateTimeZone('UTC'));
 
         if ($record->credentialKind() === CredentialKindEnum::OauthGrant) {
             throw new \InvalidArgumentException('Cannot rotate an OAuth grant API key row.');
@@ -88,6 +88,7 @@ final class RotationService
                 lastRotatedAt: $now,
                 tokenVersion: $issued->tokenVersion,
                 previousKeyPrefix: null,
+                hashAlgorithm: $issued->hashAlgorithm,
             );
         }
 
@@ -95,12 +96,28 @@ final class RotationService
             newPlainText: $issued->plainText,
             newKeyPrefix: $issued->keyPrefix,
             newKeyHash: $issued->keyHash,
-            previousKeyHash: $record->keyHash(),
+            previousKeyHash: $this->graceDigest($record),
             previousKeyValidUntil: $now->add(new \DateInterval('PT'.$graceHours.'H')),
             lastRotatedAt: $now,
             tokenVersion: $issued->tokenVersion,
             previousKeyPrefix: $canonical ? null : $keyPrefix,
+            hashAlgorithm: $issued->hashAlgorithm,
         );
+    }
+
+    /**
+     * Rotation is a write. Promote a bare imported SHA-256 digest to its
+     * tagged form before storing it in the grace slot.
+     */
+    private function graceDigest(ApiKeyRecordContract $record): string
+    {
+        $digest = $record->keyHash();
+
+        if ($record->hashAlgorithm() === TokenCodecService::DEFAULT_HASH_ALGORITHM && preg_match('/\A[0-9a-f]{64}\z/', $digest) === 1) {
+            return TokenCodecService::DIGEST_TAG.$digest;
+        }
+
+        return $digest;
     }
 
     /**

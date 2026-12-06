@@ -47,6 +47,7 @@ it('shows a rotation without its secrets, with or without a grace window', funct
         'previousKeyPrefix' => 'ek_OLDPREFIX',
         'lastRotatedAt' => '2026-01-15T12:00:00+00:00',
         'tokenVersion' => 2,
+        'hashAlgorithm' => 'sha256',
         'newPlainText' => '[REDACTED]',
     ])
         ->and($withGrace->jsonSerialize())->toBe($withGrace->__debugInfo())
@@ -71,13 +72,13 @@ it('draws the requested number of random bytes, at least one', function (): void
         ->and(fn () => $source->bytes(0))->toThrow(InvalidArgumentException::class, 'Random byte length must be at least 1.');
 });
 
-it('allows any expiry when the lifetime policy is off', function (?int $maxLifetimeDays): void {
+it('allows any expiry when a directly constructed lifetime policy is unset or non-positive', function (?int $maxLifetimeDays): void {
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
     $policy = new ConfigLifetimePolicy($maxLifetimeDays);
 
     expect($policy->allowsExpiry(null, $now))->toBeTrue()
         ->and($policy->allowsExpiry($now->modify('+10 years'), $now))->toBeTrue();
-})->with(['unset' => [null], 'zero' => [0], 'negative' => [-1]]);
+})->with(['unset' => [null], 'zero' => [0], 'negative' => [-5]]);
 
 it('requires an expiry within the window when the lifetime policy is on', function (): void {
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');

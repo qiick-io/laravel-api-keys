@@ -23,6 +23,14 @@ it('treats only null as unrestricted', function (): void {
         ->and(KeyRestrictionsData::denied()->isDenied)->toBeTrue();
 });
 
+it('forwards a restriction with an empty resource values list to the product', function (): void {
+    $decoded = KeyRestrictionsData::parse('{"v":1,"resources":[{"type":"collection","values":[]}]}');
+
+    expect($decoded->isDenied)->toBeFalse()
+        ->and($decoded->resources->isEmpty())->toBeFalse()
+        ->and($decoded->resources->entries[0]->values)->toBe([]);
+});
+
 it('denies a document without version 1, empty ones included', function (mixed $raw): void {
     expect(KeyRestrictionsData::parse($raw)->isDenied)->toBeTrue();
 })->with([

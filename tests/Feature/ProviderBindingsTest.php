@@ -58,6 +58,21 @@ it('refuses any other token version', function (mixed $tokenVersion): void {
         ->toThrow(InvalidArgumentException::class, 'api-keys.token_version must be 1 or 2.');
 })->with(['zero' => [0], 'three' => [3], 'string' => ['2']]);
 
+it('issues the configured digest algorithm', function (): void {
+    config(['api-keys.hash_algorithm' => 'sha512']);
+    $token = freshBinding(TokenCodecService::class)->issue();
+
+    expect($token->hashAlgorithm)->toBe('sha512')->and($token->keyHash)->toStartWith('$sha512$v=1$');
+});
+
+it('rejects unknown or malformed issuance algorithms at boot and resolution', function (mixed $algorithm): void {
+    config(['api-keys.hash_algorithm' => $algorithm]);
+    $provider = app()->getProvider(ApiKeysServiceProvider::class);
+
+    expect(fn () => $provider->boot())->toThrow(InvalidArgumentException::class, 'api-keys.hash_algorithm')
+        ->and(fn () => freshBinding(TokenCodecService::class))->toThrow(InvalidArgumentException::class, 'api-keys.hash_algorithm');
+})->with(['SHA512', 'md5', null, 512]);
+
 it('takes legacy matchers as class names or instances, skipping anything else', function (): void {
     $cutOff = new DateTimeImmutable('2099-01-01T00:00:00Z');
     $otherMatcher = new RegexLegacyTokenMatcher('/^(?<prefix>zz_[A-Za-z0-9]{9})[A-Za-z0-9]{31}$/D', $cutOff);

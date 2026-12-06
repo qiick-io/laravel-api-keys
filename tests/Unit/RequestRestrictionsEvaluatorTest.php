@@ -24,6 +24,11 @@ function evaluatesOrigin(string $pattern, ?string $origin): bool
     );
 }
 
+it('matches a browser origin with an omitted default port only when the pattern also omits it', function (): void {
+    expect(evaluatesOrigin('https://app.example.com:443', 'https://app.example.com'))->toBeFalse()
+        ->and(evaluatesOrigin('https://app.example.com', 'https://app.example.com'))->toBeTrue();
+});
+
 it('refuses on construction the unparseable referrer patterns that used to match any unparseable referer', function (string $pattern): void {
     // Before RequestRestrictionsData validated itself, 'not a url' against the referer
     // '/relative/path' canonicalised both to null and the evaluator allowed it.

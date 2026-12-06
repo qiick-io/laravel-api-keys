@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 // Expected live metadata for the product-owned table in docs/reference-schema.md.
 // SQLite does not distinguish Laravel's string widths or dateTime from timestamp.
+$algorithmWidth = '(?:6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})';
+
 return [
     'tables' => [
         'api_keys' => [
@@ -15,7 +17,7 @@ return [
                 'key_prefix' => ['varchar(32)', false],
                 'key_hash' => ['varchar(255)', false],
                 'token_version' => ['smallint unsigned', false],
-                'hash_algorithm' => ['varchar(16)', false],
+                'hash_algorithm' => ['varchar(64+)', false],
                 'previous_key_prefix' => ['varchar(32)', true],
                 'previous_key_hash' => ['varchar(255)', true],
                 'previous_key_valid_until' => ['datetime', true],
@@ -70,6 +72,7 @@ return [
             'datetime' => 'datetime',
             'json' => 'json',
             'integer unsigned' => 'int(?:\(\d+\))? unsigned',
+            'varchar(64+)' => 'varchar\('.$algorithmWidth.'\)',
             'varchar(64)' => 'varchar\(64\)',
             'varchar(45)' => 'varchar\(45\)',
             'varchar(512)' => 'varchar\(512\)',
@@ -85,6 +88,7 @@ return [
             'datetime' => 'datetime',
             'json' => 'longtext',
             'integer unsigned' => 'int(?:\(\d+\))? unsigned',
+            'varchar(64+)' => 'varchar\('.$algorithmWidth.'\)',
             'varchar(64)' => 'varchar\(64\)',
             'varchar(45)' => 'varchar\(45\)',
             'varchar(512)' => 'varchar\(512\)',
@@ -100,6 +104,7 @@ return [
             'datetime' => 'timestamp(?:\(\d+\))? without time zone',
             'json' => 'json',
             'integer unsigned' => 'integer',
+            'varchar(64+)' => 'character varying\('.$algorithmWidth.'\)',
             'varchar(64)' => 'character varying\(64\)',
             'varchar(45)' => 'character varying\(45\)',
             'varchar(512)' => 'character varying\(512\)',
@@ -115,6 +120,7 @@ return [
             'datetime' => 'datetime',
             'json' => 'text|json',
             'integer unsigned' => 'integer',
+            'varchar(64+)' => 'varchar(?:\('.$algorithmWidth.'\))?|text',
             'varchar(64)' => 'varchar(?:\(\d+\))?',
             'varchar(45)' => 'varchar(?:\(\d+\))?',
             'varchar(512)' => 'varchar(?:\(\d+\))?',

@@ -4,8 +4,9 @@
 
 | Version | Security fixes |
 | --- | --- |
-| Untagged `develop` / pre-`0.1.0` | Best effort while the package is in development. |
-| Tagged `0.x` / `1.x` (once published) | Documented here when the first tag lands. |
+| Latest tagged prerelease | Best effort during the prerelease period. |
+| Earlier tags | Upgrade to the latest beta for current fixes. |
+| `develop` | Fixes land here ahead of tagged releases. |
 
 ## Reporting a vulnerability
 

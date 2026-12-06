@@ -234,7 +234,7 @@ it('F10: rotates an Externa ek_ row with previous_key_prefix grace across format
     // The maintainer, 2026-11-22: graceHours > 0 keeps the old hash and previous_key_prefix.
     $rotation = (new RotationService)->rotate($legacy, $codec, $clock, 24);
 
-    expect($rotation->previousKeyHash)->toBe($legacy->keyHash())
+    expect($rotation->previousKeyHash)->toBe(TokenCodecService::DIGEST_TAG.$legacy->keyHash())
         ->and($rotation->previousKeyPrefix)->toBe('ek_ABCDEFGHI')
         ->and($rotation->previousKeyValidUntil)->not->toBeNull()
         ->and($codec->isCanonicalKeyPrefix($rotation->newKeyPrefix))->toBeTrue()
@@ -290,19 +290,28 @@ it('checks the lifetime policy against the new expiry when one is given, else th
         ->toThrow(InvalidArgumentException::class, 'lifetime policy');
 });
 
-it('rotates a legacy bare digest into the grace slot verbatim, and both tokens verify', function (): void {
-    $codec = rotationCodec();
-    $issued = $codec->issue();
+it('tags the grace digest, returns the new algorithm and normalises rotation timestamps to UTC', function (): void {
+    config(['app.timezone' => 'Europe/Berlin']);
+    $codec = new TokenCodecService(
+        'tst',
+        new FixedEnvironment(TokenEnvironmentEnum::Test),
+        new FixedRandomSource(str_repeat('b', 32)),
+        hashAlgorithm: 'sha512',
+    );
+    $issued = rotationCodec()->issue();
     $legacyDigest = hash('sha256', $issued->plainText);
     $record = new InMemoryApiKeyRecord(id: '42', keyPrefix: $issued->keyPrefix, keyHash: $legacyDigest, scopes: ['items:read']);
-    $now = new DateTimeImmutable('2026-01-15 12:00:00');
+    $now = new DateTimeImmutable('2026-01-15T12:00:00+01:00');
 
     $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), 24);
 
-    expect($rotation->previousKeyHash)->toBe($legacyDigest)
-        ->and($rotation->newKeyHash)->toStartWith(TokenCodecService::DIGEST_TAG)
-        ->and($codec->match($issued->plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now))
+    expect($rotation->previousKeyHash)->toBe(TokenCodecService::DIGEST_TAG.$legacyDigest)
+        ->and($rotation->newKeyHash)->toStartWith('$sha512$v=1$')
+        ->and($rotation->hashAlgorithm)->toBe('sha512')
+        ->and($rotation->lastRotatedAt->format(DateTimeInterface::ATOM))->toBe('2026-01-15T11:00:00+00:00')
+        ->and($rotation->previousKeyValidUntil?->format(DateTimeInterface::ATOM))->toBe('2026-01-16T11:00:00+00:00')
+        ->and($codec->match($issued->plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
         ->toBe(TokenMatchEnum::Previous)
-        ->and($codec->match($rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now))
+        ->and($codec->match($rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
         ->toBe(TokenMatchEnum::Current);
 });

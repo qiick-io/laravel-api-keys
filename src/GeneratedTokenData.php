@@ -18,10 +18,11 @@ final readonly class GeneratedTokenData implements \JsonSerializable
         public string $keyPrefix,
         #[\SensitiveParameter] public string $keyHash,
         public int $tokenVersion = TokenCodecService::DEFAULT_TOKEN_VERSION,
+        public string $hashAlgorithm = TokenCodecService::DEFAULT_HASH_ALGORITHM,
     ) {}
 
     /**
-     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, plainText: string}
+     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, hashAlgorithm: string, plainText: string}
      */
     public function __debugInfo(): array
     {
@@ -29,12 +30,13 @@ final readonly class GeneratedTokenData implements \JsonSerializable
             'keyPrefix' => $this->keyPrefix,
             'keyHash' => '[REDACTED]',
             'tokenVersion' => $this->tokenVersion,
+            'hashAlgorithm' => $this->hashAlgorithm,
             'plainText' => '[REDACTED]',
         ];
     }
 
     /**
-     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, plainText: string}
+     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, hashAlgorithm: string, plainText: string}
      */
     public function jsonSerialize(): array
     {
@@ -42,7 +44,7 @@ final readonly class GeneratedTokenData implements \JsonSerializable
     }
 
     /**
-     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, plainText: string}
+     * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, hashAlgorithm: string, plainText: string}
      */
     public function __serialize(): array
     {
@@ -50,7 +52,7 @@ final readonly class GeneratedTokenData implements \JsonSerializable
     }
 
     /**
-     * @param  array{keyPrefix?: string, keyHash?: string, tokenVersion?: int, plainText?: string}  $data
+     * @param  array{keyPrefix?: string, keyHash?: string, tokenVersion?: int, hashAlgorithm?: string, plainText?: string}  $data
      */
     public function __unserialize(array $data): void
     {

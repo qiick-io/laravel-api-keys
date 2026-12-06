@@ -15,7 +15,7 @@ final class FailingForKeyLegacyWarningNotification extends ApiKeyLegacyFormatWar
 
     public function via(object $notifiable): array
     {
-        if ($this->record->publicId() === self::FAILING_PUBLIC_ID) {
+        if ($this->apiKeyId === self::FAILING_PUBLIC_ID) {
             throw new \RuntimeException('mail transport down');
         }
 

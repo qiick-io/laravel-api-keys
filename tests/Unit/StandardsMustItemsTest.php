@@ -243,7 +243,7 @@ it('L1/L2: day and month buckets are enforced and rateLimit returns a list', fun
     expect($authorizer->rateLimit($record, new KeyContextData('203.0.113.10')))->toHaveCount(1);
 });
 
-it('F3/F4: revocation attribution and last_used_user_agent are on the record contract', function (): void {
+it('F3/F4: revocation attribution and usage are available on the record adapter', function (): void {
     $record = (new InMemoryApiKeyRecord)
         ->withRevocation(
             new DateTimeImmutable('2026-01-01'),
@@ -261,9 +261,9 @@ it('F3/F4: revocation attribution and last_used_user_agent are on the record con
         ->and($record->metadata()['labels']['env'])->toBe('test');
 
     $repository = new FakeApiKeyRepository;
-    $repository->recordUsage($record, '203.0.113.10', str_repeat('a', 600), new DateTimeImmutable('now'));
+    $repository->recordUsage($record, '203.0.113.10', 'PestAgent/1.0', new DateTimeImmutable('2026-01-02T00:00:00Z'));
 
-    expect(strlen((string) $repository->recordedUsages[0]['userAgent']))->toBe(512);
+    expect($repository->recordedUsages[0]['userAgent'])->toBe('PestAgent/1.0');
 });
 
 it('KeyContextService fills method, route, origin and referer from a real request', function (): void {

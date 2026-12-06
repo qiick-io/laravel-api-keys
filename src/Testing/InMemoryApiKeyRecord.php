@@ -61,6 +61,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         private ?string $lastUsedUserAgent = null,
         private ?string $organisationId = null,
         private ?string $ceilingPrincipalId = null,
+        private string $name = '',
     ) {
         self::ensureTestingEnvironment();
     }
@@ -120,11 +121,17 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         return $this->oauthClientId;
     }
 
+    public function name(): string
+    {
+        return $this->name;
+    }
+
     public function description(): ?string
     {
         return $this->description;
     }
 
+    /** @return array<string, mixed> */
     public function metadata(): array
     {
         return $this->metadata;
@@ -240,6 +247,7 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         return $this->createdByIdentifier;
     }
 
+    /** @return array<string, mixed> */
     public function attributes(): array
     {
         return $this->attributes;

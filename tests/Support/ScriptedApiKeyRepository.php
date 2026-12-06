@@ -34,6 +34,8 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
      */
     public array $claimTokenCalls = [];
 
+    public ?DateTimeImmutable $expiringFrom = null;
+
     public ?DateTimeImmutable $expiringUntil = null;
 
     /**
@@ -59,8 +61,9 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
         return null;
     }
 
-    public function expiringUnnotified(DateTimeImmutable $until): iterable
+    public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
     {
+        $this->expiringFrom = $from;
         $this->expiringUntil = $until;
 
         return $this->expiring;

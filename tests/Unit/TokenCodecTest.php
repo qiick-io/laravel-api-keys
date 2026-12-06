@@ -48,6 +48,8 @@ it('pins ID_LENGTH and SECRET_LENGTH to the fleet sizes (A1)', function (): void
         ->and($remainder)->toBe(TokenCodecService::SECRET_LENGTH + TokenCodecService::CHECKSUM_LENGTH)
         // Consts stay aligned with the operational methods used at issue time.
         ->and(strlen($id))->toBe(TokenCodecService::ID_LENGTH)
+        ->and(round(strlen($id) * log(62, 2), 1))->toBe(47.6)
+        ->and(round(($remainder - TokenCodecService::CHECKSUM_LENGTH) * log(62, 2), 1))->toBe(190.5)
         ->and($token->tokenVersion)->toBe(2);
 });
 
@@ -437,6 +439,29 @@ it('verifies tagged and legacy bare SHA-256 digests side by side, in either slot
         ->and($codec->match($old->plainText, $legacyNewDigest, null, null, $now))->toBe(TokenMatchEnum::None);
 });
 
+it('issues the selected algorithm and verifies supported algorithms on either side of a rotation', function (string $algorithm): void {
+    $currentCodec = new TokenCodecService(
+        'tst',
+        new FixedEnvironment(TokenEnvironmentEnum::Test),
+        new FixedRandomSource(str_repeat('b', 32)),
+        hashAlgorithm: $algorithm,
+    );
+    $reader = new TokenCodecService('tst', new FixedEnvironment(TokenEnvironmentEnum::Test), new FixedRandomSource(str_repeat('a', 32)));
+    $old = $reader->issue();
+    $current = $currentCodec->reissueForPrefix($old->keyPrefix);
+    $now = new DateTimeImmutable('2026-12-01T00:00:00Z');
+    $graceUntil = $now->modify('+1 day');
+
+    expect($current->hashAlgorithm)->toBe($algorithm)
+        ->and($current->keyHash)->toBe('$'.$algorithm.'$v=1$'.hash($algorithm, $current->plainText))
+        ->and($reader->match($current->plainText, $current->keyHash, null, null, $now, $algorithm))->toBe(TokenMatchEnum::Current)
+        ->and($reader->match($current->plainText, $current->keyHash, null, null, $now, 'sha256'))->toBe(TokenMatchEnum::None)
+        ->and($reader->match($old->plainText, $current->keyHash, $old->keyHash, $graceUntil, $now, $algorithm))->toBe(TokenMatchEnum::Previous)
+        ->and($reader->match($current->plainText, $old->keyHash, $current->keyHash, $graceUntil, $now))->toBe(TokenMatchEnum::Previous)
+        ->and($reader->lookupDigests($current->plainText))->toContain($current->keyHash)
+        ->and($currentCodec->lookupDigests($current->plainText)[0])->toBe($current->keyHash);
+})->with(['sha384', 'sha512']);
+
 it('fails closed on an unknown digest tag, version or encoding', function (Closure $storedDigestFor): void {
     $codec = codec();
     $token = $codec->issue();
@@ -447,7 +472,7 @@ it('fails closed on an unknown digest tag, version or encoding', function (Closu
         ->and($codec->match($token->plainText, 'unused', $storedDigest, $now->modify('+1 hour'), $now))->toBe(TokenMatchEnum::None);
 })->with([
     'unknown format version' => [fn (string $raw): string => '$sha256$v=2$'.bin2hex($raw)],
-    'unknown algorithm tag' => [fn (string $raw): string => '$sha512$v=1$'.bin2hex($raw)],
+    'unknown algorithm tag' => [fn (string $raw): string => '$sha3-256$v=1$'.bin2hex($raw)],
     'uppercase tagged hex' => [fn (string $raw): string => '$sha256$v=1$'.strtoupper(bin2hex($raw))],
     'uppercase legacy hex' => [fn (string $raw): string => strtoupper(bin2hex($raw))],
     'truncated legacy hex' => [fn (string $raw): string => substr(bin2hex($raw), 0, 63)],

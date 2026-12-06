@@ -152,6 +152,79 @@ function keyContext(?string $ip = '203.0.113.10'): KeyContextData
     return new KeyContextData(ip: $ip, isPerimeterRequired: false);
 }
 
+it('passes a bounded UTF-8 user agent and UTC timestamp to the usage adapter', function (string $userAgent, ?string $expected): void {
+    config(['app.timezone' => 'Europe/Berlin']);
+    $clock = new FixedClock(new DateTimeImmutable('2026-03-29T04:30:00+02:00'));
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator(['clock' => $clock]);
+
+    $auth->authenticate($token, new KeyContextData(ip: '203.0.113.10', userAgent: $userAgent, isPerimeterRequired: false));
+
+    expect($repository->recordedUsages[0]['userAgent'])->toBe($expected)
+        ->and($repository->recordedUsages[0]['usedAt']->format(DateTimeInterface::ATOM))->toBe('2026-03-29T02:30:00+00:00');
+})->with([
+    'long ASCII' => [str_repeat('A', 5000), str_repeat('A', 512)],
+    'multibyte' => [str_repeat('é', 513), str_repeat('é', 512)],
+    'invalid UTF-8' => ["agent\xFF", null],
+    'NUL' => ["agent\0", null],
+]);
+
+it('refuses non-positive stored quotas in any window', function (string $setter, int $quota): void {
+    ['record' => $record] = authenticator();
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator([
+        'record' => $record->{$setter}($quota),
+        'defaultRate' => 0,
+    ]);
+
+    expect(fn () => $auth->authenticate($token, keyContext()))
+        ->toThrow(ApiKeyRejectionException::class, 'API key is not allowed');
+    expect($repository->recordedUsages)->toBe([]);
+})->with(['withRateLimitPerMinute', 'withRateLimitPerDay', 'withRateLimitPerMonth'])
+    ->with([0, -1]);
+
+it('authorizes the request before applying quota and skips usage on quota refusal', function (): void {
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->once()->ordered()->andReturn(AuthorizationDecisionData::allow());
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->once()->ordered()->andReturn(['items:read']);
+    $authorizer->shouldReceive('authorizeScopes')->once()->ordered()->andReturn(AuthorizationDecisionData::allow());
+    $authorizer->shouldReceive('rateLimit')->once()->ordered()->andReturn([]);
+    $limiter = new FakeAttemptLimiter;
+    $limiter->hit(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'42');
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator([
+        'authorizer' => $authorizer,
+        'limiter' => $limiter,
+        'defaultRate' => 1,
+    ]);
+
+    try {
+        $auth->authenticate($token, keyContext());
+        $this->fail('Expected quota refusal.');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->getStatusCode())->toBe(429)
+            ->and($repository->recordedUsages)->toBe([]);
+    }
+});
+
+it('enforces the inner restrictions of a previously double-encoded row', function (string $method, bool $isAllowed): void {
+    $restrictions = json_encode(json_encode(['v' => 1, 'request' => ['methods' => ['GET']]], JSON_THROW_ON_ERROR), JSON_THROW_ON_ERROR);
+    ['record' => $record] = authenticator();
+    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record->withRestrictions($restrictions)]);
+    $authenticate = fn () => $auth->authenticate($token, new KeyContextData(ip: null, method: $method, isPerimeterRequired: false));
+
+    if ($isAllowed) {
+        expect($authenticate()->record->publicId())->toBe($record->publicId());
+    } else {
+        expect($authenticate)->toThrow(ApiKeyRejectionException::class, 'API key is not allowed');
+    }
+})->with([['GET', true], ['POST', false]]);
+
+it('verifies a valid version-one token when the row records a supported version-two shape', function (): void {
+    $issued = makeCodec()->issue(tokenVersion: 1);
+    $record = new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, tokenVersion: 2);
+    ['auth' => $auth] = authenticator(['record' => $record]);
+
+    expect($auth->authenticate($issued->plainText, keyContext())->record)->toBe($record);
+});
+
 it('allows a bound key only when the owner scopes and the live credential perimeter both allow the request', function (?string $organisationId): void {
     $issued = makeCodec()->issue();
     $ceilingPrincipalId = '0195d7a4-6bd6-7000-8000-000000000001';
@@ -966,7 +1039,7 @@ it('keeps authentication when recordUsage throws (audit stamp must not 500)', fu
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
@@ -1055,7 +1128,7 @@ it('never leaks the presented token via SensitiveParameter in traces (A14)', fun
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
@@ -1120,7 +1193,7 @@ it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function ()
     }
 });
 
-it('hits the failed-attempt brake on every 401 path', function (): void {
+it('counts revoked and expired credentials and other unusable tokens as failed attempts', function (): void {
     $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $now = new DateTimeImmutable('2026-01-15 12:00:00');
 
@@ -1424,7 +1497,7 @@ it('reports usage failures via the Laravel report() helper when no reporter is w
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
@@ -1497,7 +1570,7 @@ it('does not count repository exceptions as failed attempts', function (): void 
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
@@ -1599,23 +1672,14 @@ it('accepts exactly the token versions it can verify', function (int $tokenVersi
     'negative' => [-1, false],
 ]);
 
-it('skips row windows that are unset or not positive', function (?int $perDay, ?int $perMonth): void {
+it('skips omitted quota windows when the package minute default is disabled', function (): void {
     $limiter = new FakeAttemptLimiter;
-    $fixture = authenticator(['limiter' => $limiter, 'defaultRate' => 0]);
-    $windowed = authenticator([
-        'limiter' => $limiter,
-        'defaultRate' => 0,
-        'record' => $fixture['record']->withRateLimitPerDay($perDay)->withRateLimitPerMonth($perMonth),
-    ]);
+    ['auth' => $auth, 'token' => $token] = authenticator(['limiter' => $limiter, 'defaultRate' => 0]);
 
-    $windowed['auth']->authenticate($windowed['token'], keyContext());
+    $auth->authenticate($token, keyContext());
 
     expect($limiter->lastDecaySeconds)->toBe([]);
-})->with([
-    'unset' => [null, null],
-    'zero' => [0, 0],
-    'negative' => [-1, -1],
-]);
+});
 
 it('gives back the hits it took on earlier windows when a later window refuses', function (): void {
     $limiter = new FakeAttemptLimiter;

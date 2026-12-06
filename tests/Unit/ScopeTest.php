@@ -23,7 +23,18 @@ it('parses well-formed scope atoms and rejects whitespace, case and junk (A5b)',
         ->and(ScopeData::tryFromString('users:READ'))->toBeNull()
         ->and(ScopeData::tryFromString("users:read\n"))->toBeNull()
         ->and(ScopeData::tryFromString('users:admin'))->toBeNull()
+        ->and(ScopeData::tryFromString('items:delete'))->toBeNull()
+        ->and(ScopeData::tryFromString('tools:call'))->toBeNull()
+        ->and(ScopeData::tryFromString('api_keys:read'))->toBeNull()
+        ->and(ScopeData::tryFromString('org.items:read'))->toBeNull()
         ->and(ScopeData::tryFromString(''))->toBeNull();
+});
+
+it('invalidates the entire stored scope set when one scope leaves the vocabulary', function (): void {
+    $stored = ['items:read', 'reports:read'];
+
+    expect(ScopeSetData::parseStored($stored, vocabulary($stored))->values())->toBe($stored)
+        ->and(ScopeSetData::parseStored($stored, vocabulary(['items:read']))->values())->toBe([]);
 });
 
 it('rejects crafted constructor atoms that would inject into WWW-Authenticate', function (): void {

@@ -206,6 +206,7 @@ documents each one.
 - `product_prefix`
 - `environment`
 - `token_version`
+- `hash_algorithm`
 - `rotation_grace_hours`
 - `rotation_max_grace_hours`
 - `usage_throttle_seconds`
@@ -236,6 +237,7 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 - `API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`
 - `API_KEYS_EXPIRY_NOTICE_DAYS`
 - `API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`
+- `API_KEYS_HASH_ALGORITHM`
 - `API_KEYS_LEGACY_ACCEPT_UNTIL`
 - `API_KEYS_LEGACY_WARN_DAYS_BEFORE`
 - `API_KEYS_MAX_LIFETIME_DAYS`
@@ -259,9 +261,11 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 
 ## Migrations
 
-None. Products own the `api_keys` table; the normative columns are in
-`docs/reference-schema.md`, and `Qiick\ApiKeys\ExpiryNoticeClaimSqlService` gives the
-claim statements for each engine.
+Products own the `api_keys` table. Copy the
+[create-table stub](../database/stubs/create_api_keys_table.php.stub) into the
+product and follow the [reference schema](reference-schema.md).
+`ExpiryNoticeClaimSqlService` supplies the claim statements and accepts the
+actual table name (including the connection prefix) and the public ID column.
 
 ## Translations
 
@@ -282,10 +286,12 @@ Products may define these keys; each refusal falls back to an English message:
 - `ApiKeyRejectionException::missingToken()` returns `401` with the `invalid_token` JSON
   body and `WWW-Authenticate: Bearer realm="api-keys"`, plus `resource_metadata`
   when configured.
-- Stored digests: `key_hash` and `previous_key_hash` are `TokenCodecService::DIGEST_TAG`
-  (`$sha256$v=1$`) followed by 64 lowercase hex characters; a bare 64-hex
-  SHA-256 digest still verifies as legacy, anything else fails closed.
-  `TokenCodecService::lookupDigests()` lists both forms for a product query by digest.
+- Stored digests use `$algorithm$v=1$<lowercase hex>`. The verifier also reads
+  bare 64-hex SHA-256. It refuses unknown tags, and the algorithm in the
+  current digest must match the row's `hash_algorithm`.
+  `TokenCodecService::lookupDigests()` returns all the supported lookup
+  values for a product query by digest. Support for new algorithms or
+  digest tags can be added in a minor release.
 - Stored values: `CredentialKindEnum`, `ApiKeyRevocationReasonEnum`, `TokenEnvironmentEnum` and
   `ExpiryRecipientEnum` backing values; the `restrictions` JSON shape version 1
   (`KeyRestrictionsData::VERSION`).
@@ -293,8 +299,15 @@ Products may define these keys; each refusal falls back to an English message:
 
 ## Events
 
-- `ApiKeyAuthenticatedEvent`
-- `ApiKeyExpiryNoticeSentEvent`
-- `ApiKeyExposedEvent`
-- `ApiKeyLegacyFormatWarningSentEvent`
-- `ApiKeyLegacyTokenUsedEvent`
+The package dispatches `ApiKeyExpiryNoticeSentEvent`,
+`ApiKeyLegacyFormatWarningSentEvent` and `SubjectErasedEvent`.
+Products dispatch `ApiKeyAuthenticatedEvent`, `ApiKeyExposedEvent` and
+`ApiKeyLegacyTokenUsedEvent`.
+
+Key events are readonly and carry the key's public UUID and its organisation
+UUID when scoped. Pass null for installation scope. The erasure event carries
+aggregate counts. Custom expiry and legacy-warning notification constructors
+receive the key's public UUID and a UTC deadline. Default notices resolve the
+record at render time through `ApiKeyRepositoryContract::findByPublicId()`.
+Keep queued payloads limited to identifiers and the metadata needed to render
+or handle the event.

@@ -19,9 +19,6 @@ namespace Qiick\ApiKeys;
  */
 final readonly class KeyContextData
 {
-    /**
-     * @param  array<string, mixed>  $attributes
-     */
     public function __construct(
         public ?string $ip,
         public ?string $userAgent = null,
@@ -29,7 +26,6 @@ final readonly class KeyContextData
         public ?string $routeName = null,
         public ?string $origin = null,
         public ?string $referer = null,
-        public array $attributes = [],
         public ?string $organisationId = null,
         public bool $isPerimeterRequired = true,
     ) {}

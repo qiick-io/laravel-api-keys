@@ -20,8 +20,6 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 {
     use EnsuresTestingEnvironmentTrait;
 
-    public const int USER_AGENT_MAX_LENGTH = 512;
-
     /** @var list<ApiKeyRecordContract> */
     private array $records;
 
@@ -110,10 +108,6 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         ?string $userAgent,
         \DateTimeImmutable $usedAt,
     ): void {
-        if ($userAgent !== null && strlen($userAgent) > self::USER_AGENT_MAX_LENGTH) {
-            $userAgent = substr($userAgent, 0, self::USER_AGENT_MAX_LENGTH);
-        }
-
         $this->recordedUsages[] = [
             'record' => $record,
             'ip' => $ip,
@@ -122,7 +116,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         ];
     }
 
-    public function expiringUnnotified(\DateTimeImmutable $until): iterable
+    public function expiringUnnotified(\DateTimeImmutable $from, \DateTimeImmutable $until): iterable
     {
         $matches = [];
 
@@ -141,7 +135,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 
             $expiresAt = $record->expiresAt();
 
-            if ($expiresAt === null || $expiresAt > $until) {
+            if ($expiresAt === null || $expiresAt <= $from || $expiresAt > $until) {
                 continue;
             }
 

@@ -84,12 +84,17 @@ it('builds ApiKeyLegacyTokenUsedEvent from legacyMatcherFor for product dispatch
     expect($hit)->not->toBeNull();
 
     $event = new ApiKeyLegacyTokenUsedEvent(
+        apiKeyId: '00000000-0000-7000-8000-000000000042',
         keyPrefix: $hit->prefixOf($token) ?? '',
         matcherClass: $hit::class,
         acceptUntil: $hit->acceptUntil(),
+        organisationId: '00000000-0000-7000-8000-000000000043',
     );
 
     assertLegacyTokenUsed($event, 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $acceptUntil);
+    expect($event->apiKeyId)->toBe('00000000-0000-7000-8000-000000000042')
+        ->and($event->organisationId)->toBe('00000000-0000-7000-8000-000000000043')
+        ->and(new ReflectionClass($event))->isReadOnly()->toBeTrue();
 });
 
 it('continues past an expired matcher to a still-accepting one', function (): void {

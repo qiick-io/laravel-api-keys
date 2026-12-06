@@ -1,8 +1,8 @@
 # Reference schema (products own migrations)
 
-This package ships **no migrations**. Products own Eloquent models and tables.
-The columns below are the fleet contract for adoption (see the approved
-`laravel-api-keys-standards-review` knowledge note, 2026-11-22).
+Products own Eloquent models and tables. Copy the
+[create-table stub](../database/stubs/create_api_keys_table.php.stub) into the
+product's migrations. The columns below define the storage contract.
 
 Excubia, Signaculum and Instituta put this contract in the migrations that
 create their `api_keys` tables while their schema is pre-1.0. Externa adopts
@@ -20,22 +20,22 @@ through additive migrations after the package is stable. See the product steps i
 | `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
 | `key_hash` | string(255), case-exact | no | — | unique | Self-describing digest of the full presented token (`$sha256$v=1$<hex>`; bare 64-hex legacy) |
 | `token_version` | unsignedSmallInteger | no | `1` | — | `0` product legacy, `1` canonical, `2` checksum (default for new issuance) |
-| `hash_algorithm` | string(16) | no | `'sha256'` | — | Verifier after lookup; unknown → fail closed |
+| `hash_algorithm` | string(64) or wider | no | `'sha256'` | — | Algorithm of the current digest. Persist the value returned on issuance and rotation. |
 | `previous_key_prefix` | string(32), case-exact | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
-| `previous_key_hash` | string(255), case-exact | yes | null | — | Grace digest after rotation, copied verbatim with its own format tag |
+| `previous_key_hash` | string(255), case-exact | yes | null | — | Grace digest after rotation. Tagged values keep their tag, and bare SHA-256 values gain one. |
 | `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |
 | `credential_kind` | string(16) | no | `'api_key'` | index (`credential_kind`, `revoked_at`) | `api_key` or `oauth_grant` |
 | `oauth_client_id` | uuid | yes | null | index | Set iff `credential_kind = oauth_grant` |
-| `organisation_id` | uuid | yes | null | index | Lowercase UUID of the exact boundary. Null is installation scope. Keep the row value available for export and erasure after organisation removal. |
+| `organisation_id` | uuid | yes | null | index | Immutable lowercase UUID of the exact boundary. Match by this UUID only. Null is installation scope. Keep the row value available for export and erasure after organisation removal. |
 | `owner_principal_id` | FK principals (uuid) | no\* | — | index | `restrictOnDelete`; reassign or erase referencing keys before deleting a principal |
 | `ceiling_principal_id` | FK `principals.id` (uuid) | yes | null | index | Dedicated Laravel Access `ceiling` principal, with `restrictOnDelete`. Required for a live perimeter key. |
 | `created_by` | FK users | yes | null | index | `nullOnDelete` |
 | `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSetData` |
 | `ip_allowlist` | json | yes | null | — | A JSON list. SQL NULL or `[]` → allow all; JSON `null`, an object (`{}` included) or anything malformed → deny |
 | `restrictions` | json | yes | null | — | Versioned object below; SQL NULL → unrestricted; JSON `null` or anything without `v` = 1 (`{}`, `[]` included) → deny |
-| `rate_limit_per_minute` | unsignedInteger | yes | null | — | Null → package default |
-| `rate_limit_per_day` | unsignedInteger | yes | null | — | Null → no day bucket (rolling 86_400 s, not calendar) |
-| `rate_limit_per_month` | unsignedInteger | yes | null | — | Null → no month bucket (rolling 2_592_000 s, not calendar) |
+| `rate_limit_per_minute` | unsignedInteger | yes | null | — | Positive integer or null to use the package default |
+| `rate_limit_per_day` | unsignedInteger | yes | null | — | Positive integer or null to omit the 86,400-second window |
+| `rate_limit_per_month` | unsignedInteger | yes | null | — | Positive integer or null to omit the 2,592,000-second window |
 | `metadata` | json | yes | null | — | Labels under `metadata.labels`; never secrets |
 | `expires_at` | dateTime | yes | null | index | Future-dated; index serves the expiry command |
 | `expiry_notified_at` | dateTime | yes | null | — | Final success stamp for expiry notices |
@@ -43,7 +43,7 @@ through additive migrations after the package is stable. See the product steps i
 | `expiry_notice_claim_token` | string(64), case-exact | yes | null | — | Token of the in-flight claim (random, from the command). Mark and release match it and the selected `expires_at`, so a run whose lease expired cannot touch the next run's claim and a rotation is never stamped as notified |
 | `last_used_at` | dateTime | yes | null | — | Written via `saveQuietly` |
 | `last_used_ip` | string(45) | yes | null | — | |
-| `last_used_user_agent` | string(512) | yes | null | — | Package truncates to 512 |
+| `last_used_user_agent` | string(512) | yes | null | — | Package truncates valid UTF-8 to 512 characters and supplies null for invalid UTF-8 or NUL |
 | `last_rotated_at` | dateTime | yes | null | — | Rotation-age policy |
 | `exposed_at` | dateTime | yes | null | index | Secret-scanning / manual exposure |
 | `exposure_source` | string(64) | yes | null | — | e.g. `github_secret_scanning`, `manual` |
@@ -72,17 +72,24 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
   a `LegacyTokenMatcherContract` until `accept_until`. `1` is
   `{product}_{env}_{id}{secret}`. `2` appends a 6-character base62 CRC32
   checksum (GitHub construction) and is the default for new issuance; `1` stays
-  accepted.
-- **`hash_algorithm`:** `sha256` (SHA-256 of the whole presented token), the only algorithm in 1.x; changing it needs a major release (`docs/decisions/2026-11-24-sha-256-only.md`).
+  accepted. The authenticator checks for a supported row version and parses
+  the presented token by its own shape.
+- **`hash_algorithm`:** `sha256`, `sha384` and `sha512` are supported today.
+  Products must allow additional algorithm names and digest tags in a minor
+  release, with readers deployed first. Store the algorithm returned by the
+  package and leave digest verification to the package.
 - **`key_hash` / `previous_key_hash` format:** each slot names its own algorithm
-  and format version, `$sha256$v=1$` followed by 64 lowercase hex characters
-  (76 characters). A bare 64-character lowercase hex digest is the format
+  and format version as `$algorithm$v=1$<lowercase hex>`. A bare
+  64-character lowercase hex digest is the format
   written before the tag (package 0.2 and earlier, product imports) and keeps
   verifying as SHA-256. Any other value (an unknown tag or version, uppercase
   hex, another encoding) never verifies (fail closed). The 255-character
   columns leave room for a later tag, such as a SHA-512 digest (140
   characters), without a table migration
   (`docs/decisions/2026-12-01-self-describing-key-digests.md`).
+- **Quota columns:** a stored zero or negative value refuses the request with
+  `403 request_not_allowed`. Product forms accept null or an integer of at
+  least one. The package's separate minute default can still be set to zero.
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
   `reconsent`, `system`, `client`, `expired`, `security`: a superset of

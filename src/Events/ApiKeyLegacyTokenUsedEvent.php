@@ -13,14 +13,16 @@ use Qiick\ApiKeys\AuthenticationResultData;
  * {@see AuthenticationResultData::$legacyMatcherClass} is non-null —
  * never on format/hash miss.
  */
-final class ApiKeyLegacyTokenUsedEvent
+final readonly class ApiKeyLegacyTokenUsedEvent
 {
     /**
      * @param  class-string  $matcherClass
      */
     public function __construct(
+        public string $apiKeyId,
         public string $keyPrefix,
         public string $matcherClass,
         public \DateTimeImmutable $acceptUntil,
+        public ?string $organisationId = null,
     ) {}
 }

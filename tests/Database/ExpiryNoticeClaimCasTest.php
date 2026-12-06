@@ -106,6 +106,33 @@ function expiryNoticeClaimWindow(PDO $pdo, DateTimeImmutable $selected): array
     return [expiryNoticeClaimBindTimestamp($pdo, $from), expiryNoticeClaimBindTimestamp($pdo, $until)];
 }
 
+it('runs claim, mark and release on a product-prefixed table with a legacy public UUID column', function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $ddl = str_replace(['api_keys', 'public_id'], ['product_api_keys', 'uuid'], ExpiryNoticeClaimSchema::createTableSqlite());
+    $pdo->exec($ddl);
+    $id = '018f0000-0000-7000-8000-00000000ca51';
+    $expires = new DateTimeImmutable('2026-01-15T01:00:00.500+01:00');
+    [$from, $until] = expiryNoticeClaimWindow($pdo, $expires);
+    $pdo->prepare('INSERT INTO product_api_keys (uuid, expires_at) VALUES (?, ?)')->execute([$id, $from]);
+    $now = '2026-01-14 00:00:00';
+    $claim = $pdo->prepare(ExpiryNoticeClaimSqlService::claim('product_api_keys', 'uuid'));
+    $release = $pdo->prepare(ExpiryNoticeClaimSqlService::release('product_api_keys', 'uuid'));
+    $mark = $pdo->prepare(ExpiryNoticeClaimSqlService::markNotified('product_api_keys', 'uuid'));
+
+    $claim->execute([$now, 'first-claim', $id, $from, $until, $now]);
+    expect($claim->rowCount())->toBe(1)->and($from)->toBe('2026-01-15 00:00:00');
+    $release->execute([$id, $from, $until, 'first-claim']);
+    expect($release->rowCount())->toBe(1);
+    $claim->execute([$now, 'second-claim', $id, $from, $until, $now]);
+    expect($claim->rowCount())->toBe(1);
+    $mark->execute([$now, $id, $from, $until, 'second-claim']);
+    expect($mark->rowCount())->toBe(1);
+});
+
+it('rejects invalid SQL identifiers at either argument', function (string $table, string $column): void {
+    expect(fn () => ExpiryNoticeClaimSqlService::claim($table, $column))->toThrow(InvalidArgumentException::class);
+})->with([['api keys', 'public_id'], ['api_keys', '']]);
+
 it('N2: ExpiryNoticeClaimSqlService claim is affected-row CAS, bound to the claim token and the selected expiry', function (): void {
     $engine = expiryNoticeClaimEngine();
     [$pdo, $createSql] = expiryNoticeClaimPdo();

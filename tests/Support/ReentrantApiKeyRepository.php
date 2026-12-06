@@ -44,9 +44,9 @@ final class ReentrantApiKeyRepository implements ApiKeyRepositoryContract
         return $this->inner->findByPublicId($publicId);
     }
 
-    public function expiringUnnotified(DateTimeImmutable $until): iterable
+    public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
     {
-        return $this->inner->expiringUnnotified($until);
+        return $this->inner->expiringUnnotified($from, $until);
     }
 
     public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool

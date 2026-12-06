@@ -3,6 +3,7 @@
 declare(strict_types=1);
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
+use Qiick\ApiKeys\TokenCodecService;
 
 /*
  * qiick/laravel-api-keys configuration.
@@ -35,6 +36,11 @@ return [
      * Default issuance token version: 2 (checksum). Version 1 stays accepted.
      */
     'token_version' => env('API_KEYS_TOKEN_VERSION', 2),
+
+    /*
+     * Digest algorithm for issuance and rotation. All supported algorithms are read.
+     */
+    'hash_algorithm' => env('API_KEYS_HASH_ALGORITHM', TokenCodecService::DEFAULT_HASH_ALGORITHM),
 
     /*
      * Hours the previous secret stays valid after rotation. Above

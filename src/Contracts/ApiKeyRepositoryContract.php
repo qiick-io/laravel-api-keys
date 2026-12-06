@@ -19,11 +19,13 @@ interface ApiKeyRepositoryContract
      */
     public function findCandidatesByPrefix(#[\SensitiveParameter] string $keyPrefix): iterable;
 
+    /** Resolve the public UUID when a notice renders, including on a queue worker. */
     public function findByPublicId(string $publicId): ?ApiKeyRecordContract;
 
     /**
      * Persist last_used_* via saveQuietly; must not bump updated_at.
-     * Truncate `$userAgent` to 512 characters before storage.
+     * The package supplies UTC and a valid UTF-8 user agent of at most 512
+     * characters, or null when the user agent cannot be stored.
      */
     public function recordUsage(
         ApiKeyRecordContract $record,
@@ -33,12 +35,12 @@ interface ApiKeyRepositoryContract
     ): void;
 
     /**
-     * Non-revoked `api_key` rows with `expires_at` ≤ `$until` and null
-     * `expiry_notified_at`.
+     * Non-revoked `api_key` rows with `$from < expires_at <= $until` and null
+     * `expiry_notified_at`. Both bounds are UTC.
      *
      * @return iterable<ApiKeyRecordContract>
      */
-    public function expiringUnnotified(\DateTimeImmutable $until): iterable;
+    public function expiringUnnotified(\DateTimeImmutable $from, \DateTimeImmutable $until): iterable;
 
     /**
      * Final success stamp: set `expiry_notified_at` and clear the claim

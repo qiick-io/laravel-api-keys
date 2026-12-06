@@ -66,7 +66,7 @@ it('unwraps IPv4-mapped IPv6 into the matching IPv4 bucket', function (): void {
         ->and($inner->hitsFor('api-keys:v1:failures:v6:::'))->toBe(0);
 });
 
-it('skips the brake for null, empty, or unparseable client IPs', function (?string $clientIp): void {
+it('keeps unresolved client IPs out of any shared failure bucket', function (?string $clientIp): void {
     $inner = new FakeAttemptLimiter;
     $limiter = new FailedAttemptLimiterService($inner, maxPerMinute: 1);
 

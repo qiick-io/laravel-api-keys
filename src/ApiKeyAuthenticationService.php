@@ -30,6 +30,8 @@ use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
  */
 final class ApiKeyAuthenticationService
 {
+    private const int USER_AGENT_MAX_LENGTH = 512;
+
     /** Attempts per minute for a key whose row and authorizer set no limit. */
     public const int DEFAULT_RATE_LIMIT_PER_MINUTE = 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
@@ -102,7 +104,7 @@ final class ApiKeyAuthenticationService
             throw ApiKeyRejectionException::missingToken();
         }
 
-        $now = $this->clock->now();
+        $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
         [$matched, $matchKind] = $this->findMatchingCandidate($presentedToken, $now);
         $this->assertCredentialUsable($matched, $context, $now);
 
@@ -421,12 +423,27 @@ final class ApiKeyAuthenticationService
         \DateTimeImmutable $usedAt,
         bool $wasFirstUse,
     ): void {
+        $userAgent = $this->userAgentForStorage($userAgent);
+
         try {
             $this->repository->recordUsage($record, $ip, $userAgent, $usedAt);
             $this->usageSideEffect?->afterRecorded($record, $ip, $userAgent, $wasFirstUse);
         } catch (\Throwable $exception) {
             $this->reportException($exception);
         }
+    }
+
+    /**
+     * PostgreSQL text rejects invalid UTF-8 and NUL. Keep the usage write
+     * when the client supplies a header that the database cannot store.
+     */
+    private function userAgentForStorage(?string $userAgent): ?string
+    {
+        if ($userAgent === null || ! mb_check_encoding($userAgent, 'UTF-8') || str_contains($userAgent, "\0")) {
+            return null;
+        }
+
+        return mb_substr($userAgent, 0, self::USER_AGENT_MAX_LENGTH, 'UTF-8');
     }
 
     /**
@@ -508,10 +525,18 @@ final class ApiKeyAuthenticationService
      */
     private function enforceRateLimits(ApiKeyRecordContract $record, KeyContextData $context): void
     {
+        $minute = $record->rateLimitPerMinute();
+        $day = $record->rateLimitPerDay();
+        $month = $record->rateLimitPerMonth();
+
+        if (min($minute ?? 1, $day ?? 1, $month ?? 1) < 1) {
+            throw ApiKeyRejectionException::requestNotAllowed();
+        }
+
         $decisions = $this->authorizer->rateLimit($record, $context);
 
         if ($decisions === []) {
-            $decisions = $this->defaultRateLimits($record);
+            $decisions = $this->defaultRateLimits($record->id(), $minute, $day, $month);
         }
 
         $countedBucketKeys = [];
@@ -569,20 +594,18 @@ final class ApiKeyAuthenticationService
     }
 
     /**
-     * The row's windows; a limit of 0 or below is skipped by {@see enforceRateLimits()}.
+     * Validated row limits, with the package default for a missing minute limit.
      *
      * @return list<RateLimitDecisionData>
      */
-    private function defaultRateLimits(ApiKeyRecordContract $record): array
+    private function defaultRateLimits(string|int $recordId, ?int $minute, ?int $day, ?int $month): array
     {
-        $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$record->id();
+        $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$recordId;
         $decisions = [new RateLimitDecisionData(
             bucketKey: $bucket,
-            maxAttempts: $record->rateLimitPerMinute() ?? $this->defaultRateLimitPerMinute,
+            maxAttempts: $minute ?? $this->defaultRateLimitPerMinute,
             decaySeconds: RateLimitDecisionData::MINUTE_WINDOW_SECONDS,
         )];
-
-        $day = $record->rateLimitPerDay();
 
         if ($day !== null) {
             $decisions[] = new RateLimitDecisionData(
@@ -591,8 +614,6 @@ final class ApiKeyAuthenticationService
                 decaySeconds: RateLimitDecisionData::DAY_WINDOW_SECONDS,
             );
         }
-
-        $month = $record->rateLimitPerMonth();
 
         if ($month !== null) {
             $decisions[] = new RateLimitDecisionData(

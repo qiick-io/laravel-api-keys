@@ -188,6 +188,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 legacyMatchers: $this->resolveLegacyMatchers($app, $legacyMatchers),
                 legacyAcceptUntil: $legacyAcceptUntil,
                 defaultTokenVersion: $tokenVersion,
+                hashAlgorithm: $this->validatedHashAlgorithm(),
             );
         });
     }
@@ -274,6 +275,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     public function validateConfiguration(): void
     {
         $this->validatedLegacyAcceptUntil();
+        $this->validatedHashAlgorithm();
         $this->validatedMaxLifetimeDays();
         $this->assertWholeNumberAtLeast('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 0);
         $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
@@ -361,6 +363,17 @@ final class ApiKeysServiceProvider extends ServiceProvider
     private function config(Application $app): ConfigRepository
     {
         return $app->make(ConfigRepository::class);
+    }
+
+    private function validatedHashAlgorithm(): string
+    {
+        $algorithm = $this->config($this->app)->get('api-keys.hash_algorithm', TokenCodecService::DEFAULT_HASH_ALGORITHM);
+
+        if (! in_array($algorithm, TokenCodecService::SUPPORTED_HASH_ALGORITHMS, true)) {
+            throw new \InvalidArgumentException('api-keys.hash_algorithm (API_KEYS_HASH_ALGORITHM) must be sha256, sha384 or sha512.');
+        }
+
+        return $algorithm;
     }
 
     /**

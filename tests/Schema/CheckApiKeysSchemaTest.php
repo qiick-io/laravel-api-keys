@@ -25,7 +25,8 @@ it('rejects the live beta.4 product table and accepts the current reference sche
     $driver = $schema->getConnection()->getDriverName();
 
     if ($driver !== 'sqlite') {
-        $check->expectsOutputToContain('Column [api_keys.key_hash] must use varchar(255)');
+        $check->expectsOutputToContain('Column [api_keys.key_hash] must use varchar(255)')
+            ->expectsOutputToContain('Column [api_keys.hash_algorithm] must use varchar(64+)');
     }
 
     if (isset(ReferenceApiKeysSchema::BINARY_COLLATIONS_BY_DRIVER[$driver])) {
@@ -36,9 +37,10 @@ it('rejects the live beta.4 product table and accepts the current reference sche
     $check->assertFailed()->run();
 
     $schema->drop('api_keys');
-    $schema->create('api_keys', static function (Blueprint $table) use ($schema): void {
-        ReferenceApiKeysSchema::define($table, $schema->getConnection()->getDriverName());
-        $table->foreign('owner_principal_id')->references('id')->on('principals')->restrictOnDelete();
+    $migration = require __DIR__.'/../../database/stubs/create_api_keys_table.php.stub';
+    $migration->up();
+    $schema->table('api_keys', static function (Blueprint $table): void {
+        $table->string('hash_algorithm', 96)->default('sha256')->change();
     });
 
     $this->artisan('api-keys:check')->assertSuccessful();

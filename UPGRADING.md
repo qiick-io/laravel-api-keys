@@ -291,9 +291,8 @@ remove.
 
 ## Role suffixes and clearer names (unreleased)
 
-Every public type now ends with its role suffix, as the qiick standard asks,
-and a few names that misled were replaced. Nothing else changed: payloads,
-error codes, enum backing values, config keys and stored data are the same.
+Public types follow the fleet role suffixes, including interfaces in Contracts.
+Update class references alongside the contract changes documented above.
 There are no aliases: update imports, bindings and type hints with the table
 below (a search and replace on the short name is enough), then rebuild the
 config, event and route caches.
@@ -323,6 +322,39 @@ config, event and route caches.
 | `Events\LegacyTokenUsedEvent` | `Events\ApiKeyLegacyTokenUsedEvent` |
 | `Audit` | `ApiKeyAuditProperties` |
 | `Console\Commands\CheckApiKeysConfigurationCommand` | `Console\Commands\CheckApiKeysCommand` |
+| `LegacyTokenMatcher` | `Contracts\LegacyTokenMatcherContract` |
+| `ApiKeyAuditProperties` | `ApiKeyAuditService` |
+| `ApiKeyAuthenticator` | `ApiKeyAuthenticationService` |
+| `AppEnvironmentResolver` | `AppEnvironmentService` |
+| `AuthenticationResult` | `AuthenticationResultData` |
+| `AuthorizationDecision` | `AuthorizationDecisionData` |
+| `Http\BearerTokenExtractor` | `Http\BearerTokenService` |
+| `CacheAttemptLimiter` | `CacheAttemptLimiterService` |
+| `CacheLegacyFormatWarningGate` | `CacheLegacyFormatWarningGateService` |
+| `Http\ClientIp` | `Http\ClientIpService` |
+| `ExpiryNoticeClaimSql` | `ExpiryNoticeClaimSqlService` |
+| `FailedAttemptLimiter` | `FailedAttemptLimiterService` |
+| `GeneratedToken` | `GeneratedTokenData` |
+| `IpAllowlist` | `IpAllowlistService` |
+| `KeyContext` | `KeyContextData` |
+| `Http\KeyContextFactory` | `Http\KeyContextService` |
+| `KeyRestrictions` | `KeyRestrictionsData` |
+| `LegacyCutoff` | `LegacyCutoffService` |
+| `LifetimeAssertion` | `LifetimeAssertionService` |
+| `ParsedToken` | `ParsedTokenData` |
+| `PublicSuffixList` | `PublicSuffixListService` |
+| `RandomBytesSource` | `RandomBytesService` |
+| `RateLimitDecision` | `RateLimitDecisionData` |
+| `RequestRestrictions` | `RequestRestrictionsData` |
+| `RequestRestrictionsEvaluator` | `RequestRestrictionsService` |
+| `ResourceRestriction` | `ResourceRestrictionData` |
+| `ResourceRestrictions` | `ResourceRestrictionsData` |
+| `Rotation` | `RotationData` |
+| `Scope` | `ScopeData` |
+| `ScopeSet` | `ScopeSetData` |
+| `SystemClock` | `SystemClockService` |
+| `TokenCodec` | `TokenCodecService` |
+| `UsageRecorder` | `ApiKeyUsageService` |
 
 All names are under `Qiick\ApiKeys\`. The Artisan signatures
 (`api-keys:check`, `api-keys:notify-expiring`) did not change. Drain queued

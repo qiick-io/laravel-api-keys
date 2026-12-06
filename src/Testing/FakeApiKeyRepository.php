@@ -7,7 +7,7 @@ namespace Qiick\ApiKeys\Testing;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
-use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
 
 /**
  * @api In-memory repository for authenticator tests.
@@ -257,7 +257,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     /**
-     * Like {@see ExpiryNoticeClaimSql::markNotified()} and `release()`: the row is
+     * Like {@see ExpiryNoticeClaimSqlService::markNotified()} and `release()`: the row is
      * unsent, still holds this claim's token, and still has the selected expiry.
      */
     private function holdsClaim(ApiKeyRecordContract $current, ApiKeyRecordContract $selected, string $claimToken): bool
@@ -268,7 +268,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     /**
-     * Within {@see ExpiryNoticeClaimSql::expiryWindow()}, as the SQL matches it.
+     * Within {@see ExpiryNoticeClaimSqlService::expiryWindow()}, as the SQL matches it.
      */
     private function isSameExpiry(ApiKeyRecordContract $current, ApiKeyRecordContract $selected): bool
     {
@@ -279,7 +279,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
             return $currentExpiry === $selectedExpiry;
         }
 
-        [$from, $until] = ExpiryNoticeClaimSql::expiryWindow($selectedExpiry);
+        [$from, $until] = ExpiryNoticeClaimSqlService::expiryWindow($selectedExpiry);
 
         return $currentExpiry >= $from && $currentExpiry <= $until;
     }

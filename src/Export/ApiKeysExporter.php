@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyExportRepositoryContract;
 use Qiick\ApiKeys\Erasure\OrganisationScopeUnsupportedException;
-use Qiick\ApiKeys\Erasure\SubjectCacheEntries;
+use Qiick\ApiKeys\Erasure\SubjectCacheService;
 use RuntimeException;
 use Throwable;
 
@@ -111,7 +111,7 @@ final class ApiKeysExporter
         // expire on their own: the export never touches the cache (a read can expire
         // or delete an entry) and lists those stores empty, so its store names stay
         // the eraser's (F37). The eraser still removes the entries.
-        foreach (array_keys(SubjectCacheEntries::byStore([], [])) as $cacheStore) {
+        foreach (array_keys(SubjectCacheService::byStore([], [])) as $cacheStore) {
             $stores['cache:'.$cacheStore] = ['basis' => self::OBSERVED, 'rows' => []];
         }
 

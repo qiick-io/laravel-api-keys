@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
-use Qiick\ApiKeys\Http\KeyContextFactory;
+use Qiick\ApiKeys\Http\KeyContextService;
 
-mutates(KeyContextFactory::class);
+mutates(KeyContextService::class);
 
 it('reads the request fields the restrictions need', function (): void {
     $request = Request::create('https://api.example.com/items', 'POST', server: [
@@ -19,7 +19,7 @@ it('reads the request fields the restrictions need', function (): void {
     $request->setRouteResolver(fn () => $route);
 
     $organisationId = '0195d7a4-6bd6-7000-8000-000000000001';
-    $context = KeyContextFactory::fromRequest($request, $organisationId, isPerimeterRequired: true);
+    $context = KeyContextService::fromRequest($request, $organisationId, isPerimeterRequired: true);
 
     expect($context->ip)->toBe('203.0.113.10')
         ->and($context->userAgent)->toBe('sdk/1.0')
@@ -39,7 +39,7 @@ it('treats missing or empty request fields as absent', function (): void {
     ]);
     $request->headers->remove('User-Agent');
 
-    $context = KeyContextFactory::fromRequest($request);
+    $context = KeyContextService::fromRequest($request);
 
     expect($context->userAgent)->toBeNull()
         ->and($context->routeName)->toBeNull()
@@ -53,11 +53,11 @@ it('reads a route without a name as no route name', function (): void {
     $request = Request::create('https://api.example.com/items');
     $request->setRouteResolver(fn () => new Route('GET', 'items', fn () => null));
 
-    expect(KeyContextFactory::fromRequest($request)->routeName)->toBeNull();
+    expect(KeyContextService::fromRequest($request)->routeName)->toBeNull();
 });
 
 it('preserves an explicit perimeter opt-out for an installation route', function (): void {
-    $context = KeyContextFactory::fromRequest(Request::create('https://api.example.com/items'), isPerimeterRequired: false);
+    $context = KeyContextService::fromRequest(Request::create('https://api.example.com/items'), isPerimeterRequired: false);
 
     expect($context->isPerimeterRequired)->toBeFalse();
 });

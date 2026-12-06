@@ -49,12 +49,12 @@ Set `API_KEYS_PRODUCT_PREFIX` (three-letter product code) before issuing tokens.
 
 | Topic | Contract |
 | --- | --- |
-| Proxies | `KeyContext::ip` / `ClientIp::from` MUST use `Request::ip()` only after `TrustProxies` is configured correctly. Never pass raw `X-Forwarded-For` / `X-Real-IP` from untrusted clients. |
-| Enumeration | Format-miss and hash-miss return the **same** `401 invalid_token` body/headers. A dummy `hash_equals` runs when no candidates match. Pre-auth `FailedAttemptLimiter` is default-on in recipes. The public `key_prefix` is non-secret by design. |
-| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlist`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContext::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
+| Proxies | `KeyContextData::ip` / `ClientIpService::from` MUST use `Request::ip()` only after `TrustProxies` is configured correctly. Never pass raw `X-Forwarded-For` / `X-Real-IP` from untrusted clients. |
+| Enumeration | Format-miss and hash-miss return the **same** `401 invalid_token` body/headers. A dummy `hash_equals` runs when no candidates match. Pre-auth `FailedAttemptLimiterService` is default-on in recipes. The public `key_prefix` is non-secret by design. |
+| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlistService`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContextData::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
-| Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditProperties::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
+| Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditService::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
 | Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; negative or above-max grace → 0 (max default 168h); a `rotation_grace_hours` that is not digits fails at boot. Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
 | Expiry claim lease | `api-keys:notify-expiring` claims with `expiry_notice_claimed_at` (app/worker clock, not DB `NOW()`), then stamps `expiry_notified_at` after send. Default lease is **900** s (`API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`). Keep worker clocks on shared NTP UTC — skew can reclaim a live claim early. Keep the lease above worst-case send latency — an in-flight send longer than the lease can be reclaimed and produce a **double notice**. |
 
@@ -93,7 +93,7 @@ refuses it when that count is over the limit. A refused request hands back the
 hits it took on every window, so it counts against none of them. It never
 checks and then counts in two steps.
 
-The package binds `CacheAttemptLimiter`, which counts with Laravel's own
+The package binds `CacheAttemptLimiterService`, which counts with Laravel's own
 `RateLimiter` on the cache store in `api-keys.cache_store`
 (`API_KEYS_CACHE_STORE`; null means the default store). Redis is not
 required: any Laravel cache store works, and the choice is yours. For
@@ -123,7 +123,7 @@ never skipped.
 To count on another store or connection than `api-keys.cache_store`, bind your own:
 
 ```php
-$this->app->singleton(AttemptLimiterContract::class, fn () => new CacheAttemptLimiter(Cache::store('redis')));
+$this->app->singleton(AttemptLimiterContract::class, fn () => new CacheAttemptLimiterService(Cache::store('redis')));
 ```
 
 ## Expiry notices (claim lease)
@@ -132,7 +132,7 @@ $this->app->singleton(AttemptLimiterContract::class, fn () => new CacheAttemptLi
 before sending, with a fresh random `expiry_notice_claim_token`, for the
 `expires_at` it selected, while the key is still non-revoked. It stamps `expiry_notified_at` only after a
 successful send, and only while the row still holds that token and expiry (see
-`ExpiryNoticeClaimSql`). A run whose lease expired therefore cannot mark or
+`ExpiryNoticeClaimSqlService`). A run whose lease expired therefore cannot mark or
 release the next run's claim, and a key rotated in between is not stamped as
 notified for its new expiry. The lease cutoff is computed from the worker's
 `ClockContract` (`$now`), not the database server clock.
@@ -162,13 +162,13 @@ it. Any other value must be a whole number >= 1; anything else (`0`, `30abc`,
 `thirty`) fails at boot instead of being silently cast. Bind your own
 `Contracts\LifetimePolicyContract` to replace the default.
 
-Issuance is product-owned (`TokenCodec::issue()` persists nothing), so check the
+Issuance is product-owned (`TokenCodecService::issue()` persists nothing), so check the
 policy before inserting a new key; the same refusal is used on rotation:
 
 ```php
 $expiresAt = $request->date('expires_at')?->toImmutable();
 
-LifetimeAssertion::assertAllows(app(LifetimePolicyContract::class), $expiresAt, $clock->now());
+LifetimeAssertionService::assertAllows(app(LifetimePolicyContract::class), $expiresAt, $clock->now());
 
 $token = $codec->issue();
 ApiKey::create([/* ... */ 'expires_at' => $expiresAt, 'key_hash' => $token->keyHash]);
@@ -224,31 +224,31 @@ DB::transaction(function () use ($key, $codec, $clock) {
 
 ## IP allowlist
 
-`IpAllowlist::allows($ip, $stored)`: null/empty → allow all; non-list or
+`IpAllowlistService::allows($ip, $stored)`: null/empty → allow all; non-list or
 non-string entries → deny; zone-id client IPs (`fe80::1%eth0`) → deny.
 IPv4-mapped forms (`::ffff:a.b.c.d`) expand to dotted IPv4 before
 `IpUtils::checkIp` (mapped CIDR prefixes subtract 96); `::1` / `::` stay IPv6.
 Prefix out of range (IPv4 0–32, IPv6 0–128) fails closed.
-`ClientIp::from($request)` is `Request::ip()` only (configure TrustProxies).
+`ClientIpService::from($request)` is `Request::ip()` only (configure TrustProxies).
 
 ## Scopes
 
 Atoms match `^[a-z][a-z0-9-]*:(read|write)$` exactly (no trim/case-fold).
-`ScopeSet::parseStored` is fail-closed: unknown, duplicate, whitespace, or
+`ScopeSetData::parseStored` is fail-closed: unknown, duplicate, whitespace, or
 non-list input → empty set. `write` satisfies `read` on the same resource;
 highest-per-resource drops a sibling `read` when `write` is present.
 
 ## Evaluation order
 
-Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
+Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
 `Bearer`), then call
-`ApiKeyAuthenticator::authenticate($presentedToken, $context, $requiredScope)`:
+`ApiKeyAuthenticationService::authenticate($presentedToken, $context, $requiredScope)`:
 
-1. Pre-auth `FailedAttemptLimiter` (IPv4 `/32`, IPv6 `/64`; default 20/min in
+1. Pre-auth `FailedAttemptLimiterService` (IPv4 `/32`, IPv6 `/64`; default 20/min in
    recipes): a full bucket refuses at once. Unusable token refusals count
    against it, except when the secret matched and the credential binding
    was refused. Attempts over the limit receive `429` →
-2. Token format (`TokenCodec::prefixOf`, including legacy matchers when configured) →
+2. Token format (`TokenCodecService::prefixOf`, including legacy matchers when configured) →
 3. Lookup by `key_prefix` / in-grace `previous_key_prefix` + `hash_equals`
    (dummy compare on miss; row `hash_algorithm`) →
 4. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
@@ -257,12 +257,12 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
    (`KeyAuthorizerContract::authorizeActor`); the credential being valid,
    a full failed-attempt bucket still answers `429` →
 7. IP allowlist →
-8. Request restrictions (`KeyRestrictions` / `RequestRestrictionsEvaluator`;
+8. Request restrictions (`KeyRestrictionsData` / `RequestRestrictionsService`;
    malformed or denied → `403 request_not_allowed`; scheme/host compared
    case-insensitively). Origin wildcards must sit on a registrable domain:
    `*.example.com` yes; `*.com`, `*.co.uk`, `*.github.io` (anyone can register
    a sibling there) no, per a bundled snapshot of the Public Suffix List.
-   `new RequestRestrictions(...)` validates its own lists
+   `new RequestRestrictionsData(...)` validates its own lists
    and throws `InvalidArgumentException` on a pattern the evaluator would not
    understand, so a hand-built instance cannot fail open →
 9. Scopes: expand → owner ceiling via `scopesCreatorMayGrant` on the **record**
@@ -274,7 +274,7 @@ Extract the bearer first (`BearerTokenExtractor`: no trim; case-insensitive
     is non-empty; denial → `403 request_not_allowed`) →
 11. Per-key rate limits (`KeyAuthorizerContract::rateLimit()` list, else minute/day/month
     defaults from the row; `AttemptLimiterContract` buckets) →
-12. Usage record (`UsageRecorder` throttle; `last_used_user_agent`; write
+12. Usage record (`ApiKeyUsageService` throttle; `last_used_user_agent`; write
     failures are reported, not thrown).
 
 See the [credential perimeter contract](docs/reference-schema.md#credential-perimeter)
@@ -282,15 +282,15 @@ for Access-backed keys, tenant boundaries and the product's protected queries.
 
 ### Wiring the failed-attempt limiter (recipe default ON)
 
-The package binds `FailedAttemptLimiter` on the bound `AttemptLimiterContract`, sized by
+The package binds `FailedAttemptLimiterService` on the bound `AttemptLimiterContract`, sized by
 `api-keys.failed_attempts_per_minute` (`API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`,
 default 20; `0` disables). Pass it to the authenticator; bind your own (for
 example with the IPv6 /48 tier) to replace it:
 
 ```php
-$auth = new ApiKeyAuthenticator(
+$auth = new ApiKeyAuthenticationService(
     // ...
-    failedAttemptLimiter: app(FailedAttemptLimiter::class),
+    failedAttemptLimiter: app(FailedAttemptLimiterService::class),
 );
 ```
 
@@ -298,7 +298,7 @@ $auth = new ApiKeyAuthenticator(
 `product_prefix`, a `token_version` other than 1 or 2, or an `environment` other
 than `live`/`test` fails the deploy check.
 
-Pass `KeyContext::ip` from `ClientIp::from($request)` only after `TrustProxies` is correct.
+Pass `KeyContextData::ip` from `ClientIpService::from($request)` only after `TrustProxies` is correct.
 Clients behind CGNAT / shared office egress share one IPv4 bucket — tune `maxPerMinute`
 up only if false lockouts outweigh credential-stuffing risk.
 
@@ -320,14 +320,14 @@ messages, `render()`, `__debugInfo`, JSON, or serialize output.
 
 ## Legacy matchers (product-owned)
 
-The package ships the `LegacyTokenMatcher` contract and registration point only —
+The package ships the `LegacyTokenMatcherContract` contract and registration point only —
 no product-specific matcher classes. Boot **fails** when `api-keys.legacy_matchers`
 is non-empty without an **absolute** ISO-8601 timestamp with offset (`DATE_ATOM`)
 or UTC `Z` (`API_KEYS_LEGACY_ACCEPT_UNTIL` / `api-keys.legacy.accept_until`), for
 example `2027-01-01T00:00:00Z` or `2027-01-01T00:00:00+00:00`. Relative strings
 (`now`, `tomorrow`, `+10 years`) and date-only values are rejected.
 
-`TokenCodec::prefixOf($token, $now)` / `legacyMatcherFor($token, $now)` require `$now`.
+`TokenCodecService::prefixOf($token, $now)` / `legacyMatcherFor($token, $now)` require `$now`.
 A matcher is used only when `isAccepting($now) && now < min(config, acceptUntil())`
 (exactly-at = rejected). Matcher output must be a **strict** prefix leaving at least
 `max(20, matcher->secretLength())` characters (Externa `ek_` secret = **31**).
@@ -335,12 +335,12 @@ A matcher is used only when `isAccepting($now) && now < min(config, acceptUntil(
 the row. `legacyMatcherFor` returns null for canonical tokens.
 
 Dispatch `Events\ApiKeyLegacyTokenUsedEvent` only after **successful** authentication, using
-`AuthenticationResult::$legacyMatcherClass`:
+`AuthenticationResultData::$legacyMatcherClass`:
 
 ```php
 // Product-owned matcher (example shape only — not shipped by this package):
 // ek_ + 9 alnum public id + 31 alnum secret (real Externa format)
-final class EkLegacyTokenMatcher implements LegacyTokenMatcher { /* ... */ }
+final class EkLegacyTokenMatcher implements LegacyTokenMatcherContract { /* ... */ }
 
 // config/api-keys.php
 'legacy_matchers' => [EkLegacyTokenMatcher::class],

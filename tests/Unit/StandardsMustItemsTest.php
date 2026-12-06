@@ -3,19 +3,20 @@
 declare(strict_types=1);
 
 use Illuminate\Http\Request;
-use Qiick\ApiKeys\ApiKeyAuthenticator;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
+use Qiick\ApiKeys\ApiKeyUsageService;
 use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
-use Qiick\ApiKeys\FailedAttemptLimiter;
-use Qiick\ApiKeys\Http\KeyContextFactory;
-use Qiick\ApiKeys\IpAllowlist;
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\KeyRestrictions;
-use Qiick\ApiKeys\RateLimitDecision;
-use Qiick\ApiKeys\RequestRestrictionsEvaluator;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\Http\KeyContextService;
+use Qiick\ApiKeys\IpAllowlistService;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\KeyRestrictionsData;
+use Qiick\ApiKeys\RateLimitDecisionData;
+use Qiick\ApiKeys\RequestRestrictionsService;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -24,31 +25,30 @@ use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
-use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\UsageRecorder;
+use Qiick\ApiKeys\TokenCodecService;
 
-mutates(KeyRestrictions::class);
-mutates(RequestRestrictionsEvaluator::class);
+mutates(KeyRestrictionsData::class);
+mutates(RequestRestrictionsService::class);
 
-function mustCodec(?int $tokenVersion = null): TokenCodec
+function mustCodec(?int $tokenVersion = null): TokenCodecService
 {
-    return new TokenCodec(
+    return new TokenCodecService(
         productPrefix: 'tst',
         environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('must-item-seed-for-deterministic-tests!!!'),
-        defaultTokenVersion: $tokenVersion ?? TokenCodec::DEFAULT_TOKEN_VERSION,
+        defaultTokenVersion: $tokenVersion ?? TokenCodecService::DEFAULT_TOKEN_VERSION,
     );
 }
 
-function mustAuth(InMemoryApiKeyRecord $record, string $token, ?FakeKeyAuthorizer $authorizer = null): ApiKeyAuthenticator
+function mustAuth(InMemoryApiKeyRecord $record, string $token, ?FakeKeyAuthorizer $authorizer = null): ApiKeyAuthenticationService
 {
-    return new ApiKeyAuthenticator(
+    return new ApiKeyAuthenticationService(
         codec: mustCodec(),
         repository: new FakeApiKeyRepository([$record], new DateTimeImmutable('2026-01-15 12:00:00')),
         authorizer: $authorizer ?? new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: new FakeAttemptLimiter,
         defaultRateLimitPerMinute: 0,
@@ -85,9 +85,9 @@ it('T1/T2: unknown token_version or hash_algorithm fail closed as invalid_token'
         scopes: ['items:read'],
     ))->withHashAlgorithm('md5');
 
-    expect(fn () => mustAuth($badVersion, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
+    expect(fn () => mustAuth($badVersion, $issued->plainText)->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(ApiKeyRejectionException::class)
-        ->and(fn () => mustAuth($badAlgo, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false)))
+        ->and(fn () => mustAuth($badAlgo, $issued->plainText)->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false)))
         ->toThrow(ApiKeyRejectionException::class);
 
     expect($codec->match(
@@ -136,7 +136,7 @@ it('O2: refuses oauth_grant rows as invalid_token even when the hash matches', f
     ))->withCredentialKind(CredentialKindEnum::OauthGrant);
 
     try {
-        mustAuth($grant, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+        mustAuth($grant, $issued->plainText)->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected rejection');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
@@ -154,7 +154,7 @@ it('C1: package no longer empties scopes for ownerless keys; FakeKeyAuthorizer s
     ))->withOwnerIdentifier(null)->withCreatedByIdentifier(null);
 
     try {
-        mustAuth($ownerless, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+        mustAuth($ownerless, $issued->plainText)->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected insufficient_scope from fail-closed fake');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope');
@@ -164,7 +164,7 @@ it('C1: package no longer empties scopes for ownerless keys; FakeKeyAuthorizer s
         $ownerless,
         $issued->plainText,
         (new FakeKeyAuthorizer)->allowingOwnerlessCeiling(),
-    )->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    )->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
     expect($allowed->record->publicId())->not->toBe('');
 });
@@ -179,7 +179,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
     ))->withRestrictions(['v' => 99]);
 
     try {
-        mustAuth($malformed, $issued->plainText)->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+        mustAuth($malformed, $issued->plainText)->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected request_not_allowed');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed')
@@ -199,7 +199,7 @@ it('L5/L6: malformed restrictions and request denials yield 403 request_not_allo
     try {
         mustAuth($restricted, $issued->plainText)->authenticate(
             $issued->plainText,
-            new KeyContext(ip: '203.0.113.10', method: 'GET', isPerimeterRequired: false),
+            new KeyContextData(ip: '203.0.113.10', method: 'GET', isPerimeterRequired: false),
         );
         test()->fail('expected method denial');
     } catch (ApiKeyRejectionException $rejection) {
@@ -217,19 +217,19 @@ it('L1/L2: day and month buckets are enforced and rateLimit returns a list', fun
         scopes: ['items:read'],
     ))->withRateLimitPerDay(1)->withRateLimitPerMonth(1);
     $limiter = new FakeAttemptLimiter;
-    $auth = new ApiKeyAuthenticator(
+    $auth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
         defaultRateLimitPerMinute: 0,
     );
 
-    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    $auth->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
     expect($limiter->hitsFor('api-keys:v1:key:quota-1:day'))->toBe(1)
         ->and($limiter->hitsFor('api-keys:v1:key:quota-1:month'))->toBe(1)
         ->and($limiter->lastDecaySeconds)->toBe([
@@ -238,9 +238,9 @@ it('L1/L2: day and month buckets are enforced and rateLimit returns a list', fun
         ]);
 
     $authorizer = (new FakeKeyAuthorizer)->withRateLimits([
-        new RateLimitDecision('custom:bucket', 1, 60),
+        new RateLimitDecisionData('custom:bucket', 1, 60),
     ]);
-    expect($authorizer->rateLimit($record, new KeyContext('203.0.113.10')))->toHaveCount(1);
+    expect($authorizer->rateLimit($record, new KeyContextData('203.0.113.10')))->toHaveCount(1);
 });
 
 it('F3/F4: revocation attribution and last_used_user_agent are on the record contract', function (): void {
@@ -266,14 +266,14 @@ it('F3/F4: revocation attribution and last_used_user_agent are on the record con
     expect(strlen((string) $repository->recordedUsages[0]['userAgent']))->toBe(512);
 });
 
-it('KeyContextFactory fills method, route, origin and referer from a real request', function (): void {
+it('KeyContextService fills method, route, origin and referer from a real request', function (): void {
     $request = Request::create('https://api.example.com/posts', 'POST', server: [
         'HTTP_ORIGIN' => 'https://app.example.com',
         'HTTP_REFERER' => 'https://app.example.com/edit',
         'HTTP_USER_AGENT' => 'FactoryTest/1.0',
     ]);
 
-    $context = KeyContextFactory::fromRequest($request);
+    $context = KeyContextService::fromRequest($request);
 
     expect($context->method)->toBe('POST')
         ->and($context->origin)->toBe('https://app.example.com')
@@ -281,8 +281,8 @@ it('KeyContextFactory fills method, route, origin and referer from a real reques
         ->and($context->userAgent)->toBe('FactoryTest/1.0');
 });
 
-it('L5: KeyRestrictions parses version 1 and denies unknown keys', function (): void {
-    $ok = KeyRestrictions::parse([
+it('L5: KeyRestrictionsData parses version 1 and denies unknown keys', function (): void {
+    $ok = KeyRestrictionsData::parse([
         'v' => 1,
         'request' => [
             'methods' => ['GET'],
@@ -298,8 +298,8 @@ it('L5: KeyRestrictions parses version 1 and denies unknown keys', function (): 
     expect($ok->isDenied)->toBeFalse()
         ->and($ok->request->methods)->toBe(['GET'])
         ->and($ok->resources->entries)->toHaveCount(1)
-        ->and(KeyRestrictions::parse(['v' => 1, 'extra' => true])->isDenied)->toBeTrue()
-        ->and(KeyRestrictions::parse(null)->request->isUnrestricted())->toBeTrue();
+        ->and(KeyRestrictionsData::parse(['v' => 1, 'extra' => true])->isDenied)->toBeTrue()
+        ->and(KeyRestrictionsData::parse(null)->request->isUnrestricted())->toBeTrue();
 });
 
 it('L7: product resource denial is 403 request_not_allowed', function (): void {
@@ -318,7 +318,7 @@ it('L7: product resource denial is 403 request_not_allowed', function (): void {
 
     try {
         mustAuth($record, $issued->plainText, (new FakeKeyAuthorizer)->denyResources())
-            ->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+            ->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
         test()->fail('expected resource denial');
     } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('request_not_allowed');
@@ -329,7 +329,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
     $codec = mustCodec();
     $issued = $codec->issue();
     $limiter = new FakeAttemptLimiter;
-    $failed = new FailedAttemptLimiter($limiter, maxPerMinute: 20);
+    $failed = new FailedAttemptLimiterService($limiter, maxPerMinute: 20);
 
     $cases = [
         (new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
@@ -341,13 +341,13 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
     ];
 
     foreach ($cases as $index => $record) {
-        $auth = new ApiKeyAuthenticator(
+        $auth = new ApiKeyAuthenticationService(
             codec: $codec,
             repository: new FakeApiKeyRepository([$record]),
             authorizer: new FakeKeyAuthorizer,
             vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write']),
-            ipAllowlist: new IpAllowlist,
-            usageRecorder: new UsageRecorder,
+            ipAllowlist: new IpAllowlistService,
+            usageRecorder: new ApiKeyUsageService,
             clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
             attemptLimiter: new FakeAttemptLimiter,
             failedAttemptLimiter: $failed,
@@ -355,7 +355,7 @@ it('O2/T1/T2: oauth, unknown version and unknown algorithm each hit the failed-a
         );
 
         try {
-            $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+            $auth->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
             test()->fail('expected invalid_token for case '.$index);
         } catch (ApiKeyRejectionException $rejection) {
             expect($rejection->errorCode())->toBe('invalid_token');
@@ -375,22 +375,22 @@ it('N1: a zero maxAttempts bucket is skipped so later buckets still run', functi
         scopes: ['items:read'],
     );
     $limiter = new FakeAttemptLimiter;
-    $auth = new ApiKeyAuthenticator(
+    $auth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: (new FakeKeyAuthorizer)->withRateLimits([
-            new RateLimitDecision('zero-bucket', 0, 60),
-            new RateLimitDecision('live-bucket', 5, 60),
+            new RateLimitDecisionData('zero-bucket', 0, 60),
+            new RateLimitDecisionData('live-bucket', 5, 60),
         ]),
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
         defaultRateLimitPerMinute: 0,
     );
 
-    $auth->authenticate($issued->plainText, new KeyContext('203.0.113.10', isPerimeterRequired: false));
+    $auth->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false));
 
     expect($limiter->hitsFor('zero-bucket'))->toBe(0)
         ->and($limiter->hitsFor('live-bucket'))->toBe(1);

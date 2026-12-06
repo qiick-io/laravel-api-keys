@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\LegacyCutoffService;
 
-mutates(LegacyCutoff::class);
+mutates(LegacyCutoffService::class);
 
 it('reads an unset cut-off as none', function (mixed $configured): void {
-    expect(LegacyCutoff::parse($configured))->toBeNull();
+    expect(LegacyCutoffService::parse($configured))->toBeNull();
 })->with([null, '']);
 
 it('parses an absolute timestamp with an offset or UTC Z', function (string $configured, string $expected): void {
-    expect(LegacyCutoff::parse($configured)?->format(DateTimeInterface::ATOM))->toBe($expected);
+    expect(LegacyCutoffService::parse($configured)?->format(DateTimeInterface::ATOM))->toBe($expected);
 })->with([
     'offset' => ['2027-01-01T00:00:00+02:00', '2027-01-01T00:00:00+02:00'],
     'utc offset' => ['2027-01-01T00:00:00+00:00', '2027-01-01T00:00:00+00:00'],
@@ -19,7 +19,7 @@ it('parses an absolute timestamp with an offset or UTC Z', function (string $con
 ]);
 
 it('refuses anything but an absolute timestamp', function (mixed $configured): void {
-    expect(fn () => LegacyCutoff::parse($configured))
+    expect(fn () => LegacyCutoffService::parse($configured))
         ->toThrow(RuntimeException::class, 'API_KEYS_LEGACY_ACCEPT_UNTIL');
 })->with([
     'relative' => ['+10 years'],

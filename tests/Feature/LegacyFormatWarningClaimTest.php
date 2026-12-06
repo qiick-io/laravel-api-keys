@@ -6,7 +6,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
-use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
+use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\ClockContract;
@@ -20,7 +20,7 @@ use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\ThrowingLegacyFormatWarningNotification;
 
-mutates(CacheLegacyFormatWarningGate::class);
+mutates(CacheLegacyFormatWarningGateService::class);
 
 /**
  * The legacy-format warning must follow the expiry-notice protocol: resolve

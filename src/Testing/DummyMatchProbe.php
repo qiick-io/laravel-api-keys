@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
 /**
- * @api Test seam for {@see TokenCodec::performDummyMatch}.
+ * @api Test seam for {@see TokenCodecService::performDummyMatch}.
  */
 final class DummyMatchProbe
 {

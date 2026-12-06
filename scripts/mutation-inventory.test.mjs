@@ -27,7 +27,7 @@ test('the full gate includes erasure and the real-store limiter, but no contract
     const result = inventory();
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^Qiick\\ApiKeys\\Erasure\\ApiKeysEraser$/m);
-    assert.match(result.stdout, /^Qiick\\ApiKeys\\CacheAttemptLimiter$/m);
+    assert.match(result.stdout, /^Qiick\\ApiKeys\\CacheAttemptLimiterService$/m);
     assert.doesNotMatch(result.stdout, /^Qiick\\ApiKeys\\(?:Contracts|Testing)\\/m);
     assert.ok(result.stdout.trim().split('\n').length >= 49);
 });
@@ -36,13 +36,13 @@ test('pull requests select only changed executable source paths', () => {
     const result = inventory({
         MUTATE_SCOPE: 'changed',
         MUTATE_CLASSES: JSON.stringify([
-            'src/ExpiryNoticeClaimSql.php',
+            'src/ExpiryNoticeClaimSqlService.php',
             'src/Contracts/ApiKeyRepositoryContract.php',
             'src/Testing/FakeApiKeyRepository.php',
         ]),
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), 'Qiick\\ApiKeys\\ExpiryNoticeClaimSql');
+    assert.equal(result.stdout.trim(), 'Qiick\\ApiKeys\\ExpiryNoticeClaimSqlService');
 });
 
 test('a misspelled explicit mutation target fails the gate', () => {
@@ -54,7 +54,7 @@ test('a misspelled explicit mutation target fails the gate', () => {
 test('a noncanonical changed path fails instead of selecting nothing', () => {
     const result = inventory({
         MUTATE_SCOPE: 'changed',
-        MUTATE_CLASSES: '["./src/ExpiryNoticeClaimSql.php"]',
+        MUTATE_CLASSES: '["./src/ExpiryNoticeClaimSqlService.php"]',
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Invalid mutation path/);

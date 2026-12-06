@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
 
 /**
  * @api Product binds the persistence adapter.
@@ -44,7 +44,7 @@ interface ApiKeyRepositoryContract
      * Final success stamp: set `expiry_notified_at` and clear the claim
      * (`expiry_notice_claimed_at`, `expiry_notice_claim_token`), only while the
      * row still holds this claim's token and the `expires_at` the record was
-     * selected with ({@see ExpiryNoticeClaimSql::markNotified()}). Call only
+     * selected with ({@see ExpiryNoticeClaimSqlService::markNotified()}). Call only
      * after a successful send.
      *
      * @return bool false when the claim was taken by another run (its lease
@@ -53,7 +53,7 @@ interface ApiKeyRepositoryContract
     public function markExpiryNotified(ApiKeyRecordContract $record, \DateTimeImmutable $notifiedAt, string $claimToken): bool;
 
     /**
-     * Atomic claim lease ({@see ExpiryNoticeClaimSql::claim()}): set
+     * Atomic claim lease ({@see ExpiryNoticeClaimSqlService::claim()}): set
      * `expiry_notice_claimed_at` to `$now` and `expiry_notice_claim_token` to
      * `$claimToken`. Wins when the row is still non-revoked, the notice is unsent,
      * the row still has the `expires_at` the record was selected with, and it is
@@ -72,7 +72,7 @@ interface ApiKeyRepositoryContract
     /**
      * Clear the claim after a failed send so the next run can reclaim at once
      * (without waiting for the lease), only while the row still holds this
-     * claim's token and selected `expires_at` ({@see ExpiryNoticeClaimSql::release()}).
+     * claim's token and selected `expires_at` ({@see ExpiryNoticeClaimSqlService::release()}).
      */
     public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void;
 

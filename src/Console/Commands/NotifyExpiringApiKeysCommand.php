@@ -16,7 +16,7 @@ use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
-use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\LegacyCutoffService;
 
 /**
  * @api Daily idempotent expiry notices and legacy-format warnings ahead of the cut-off.
@@ -203,7 +203,7 @@ final class NotifyExpiringApiKeysCommand extends Command
 
         // A widespread binding mismatch and a race can both leave no claims.
         if ($claimsTried > 0 && $claimsWon === 0) {
-            $this->warn("None of the {$claimsTried} expiry notices could be claimed. Keys may have been revoked, rotated, or claimed by another run. Check the expires_at binding format and time zone (see ExpiryNoticeClaimSql::expiryWindow()).");
+            $this->warn("None of the {$claimsTried} expiry notices could be claimed. Keys may have been revoked, rotated, or claimed by another run. Check the expires_at binding format and time zone (see ExpiryNoticeClaimSqlService::expiryWindow()).");
         }
 
         return $notified;
@@ -222,7 +222,7 @@ final class NotifyExpiringApiKeysCommand extends Command
         int $leaseSeconds,
     ): int {
         // Boot already refused an invalid value, so parse() cannot throw here.
-        $acceptUntil = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
+        $acceptUntil = LegacyCutoffService::parse(config('api-keys.legacy.accept_until'));
 
         if ($acceptUntil === null) {
             return 0;
@@ -249,7 +249,7 @@ final class NotifyExpiringApiKeysCommand extends Command
         $warned = 0;
 
         foreach ($repository->findActiveLegacy() as $record) {
-            $idempotencyKey = LegacyCutoff::warningKey($record->publicId(), $acceptUntil);
+            $idempotencyKey = LegacyCutoffService::warningKey($record->publicId(), $acceptUntil);
 
             // Resolve before claiming: a key with no recipient yet must stay claimable.
             $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);

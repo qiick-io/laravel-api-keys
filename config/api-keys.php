@@ -50,7 +50,7 @@ return [
 
     /*
      * Seconds between two writes of last_used_* for one key, used by the
-     * ApiKeyAuthenticator the package binds.
+     * ApiKeyAuthenticationService the package binds.
      */
     'usage_throttle_seconds' => env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
 

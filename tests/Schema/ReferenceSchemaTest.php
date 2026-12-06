@@ -12,7 +12,7 @@ use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
 require_once __DIR__.'/../Erasure/Support/ErasureFixture.php';
 require_once __DIR__.'/../Erasure/Support/ErasurePerson.php';
@@ -137,7 +137,7 @@ it('finds a legacy and a tagged row by digest in one indexed query, and both aut
     // One key per seeded person: two people give the legacy and the tagged row.
     $fixture->seed($fixture->makePerson(), null);
     $fixture->seed($fixture->makePerson(), null);
-    $codecSeededWith = static fn (string $seed): TokenCodec => new TokenCodec('tst', new FixedEnvironment(TokenEnvironmentEnum::Test), new FixedRandomSource($seed));
+    $codecSeededWith = static fn (string $seed): TokenCodecService => new TokenCodecService('tst', new FixedEnvironment(TokenEnvironmentEnum::Test), new FixedRandomSource($seed));
     $codec = $codecSeededWith(str_repeat("\x01", 64));
     $legacyToken = $codec->issue();
     $taggedToken = $codecSeededWith(str_repeat("\x02", 64))->issue();

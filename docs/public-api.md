@@ -10,40 +10,39 @@ missing from this page.
 
 Public means the class name, its public methods and constructor, and for enums
 the case names and backing values (backing values are wire or storage values).
-Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
-`RandomBytesSource`, `PublicSuffixList` and `EnsuresTestingEnvironmentTrait`.
-`UsageRecorder` and `TokenMatchEnum` stay public because public signatures use them
-(`ApiKeyAuthenticator::__construct()` and `TokenCodec::match()`).
+Internal on purpose: `RequestRestrictionsService`, `AppEnvironmentService`,
+`RandomBytesService`, `PublicSuffixListService` and `EnsuresTestingEnvironmentTrait`.
+`ApiKeyUsageService` and `TokenMatchEnum` stay public because public signatures use them
+(`ApiKeyAuthenticationService::__construct()` and `TokenCodecService::match()`).
 
 ### `Qiick\ApiKeys`
 
-- `ApiKeyAuthenticator` (class)
-- `ApiKeyAuditProperties` (class)
-- `AuthenticationResult` (class)
-- `AuthorizationDecision` (class)
-- `CacheAttemptLimiter` (class)
-- `CacheLegacyFormatWarningGate` (class)
+- `ApiKeyAuthenticationService` (class)
+- `ApiKeyAuditService` (class)
+- `AuthenticationResultData` (class)
+- `AuthorizationDecisionData` (class)
+- `CacheAttemptLimiterService` (class)
+- `CacheLegacyFormatWarningGateService` (class)
 - `ConfigLifetimePolicy` (class)
-- `ExpiryNoticeClaimSql` (class)
-- `FailedAttemptLimiter` (class)
-- `GeneratedToken` (class)
-- `IpAllowlist` (class)
-- `KeyContext` (class)
-- `KeyRestrictions` (class)
-- `LegacyTokenMatcher` (interface)
-- `LifetimeAssertion` (class)
-- `ParsedToken` (class)
-- `RateLimitDecision` (class)
-- `RequestRestrictions` (class)
-- `ResourceRestriction` (class)
-- `ResourceRestrictions` (class)
-- `Rotation` (class)
+- `ExpiryNoticeClaimSqlService` (class)
+- `FailedAttemptLimiterService` (class)
+- `GeneratedTokenData` (class)
+- `IpAllowlistService` (class)
+- `KeyContextData` (class)
+- `KeyRestrictionsData` (class)
+- `LifetimeAssertionService` (class)
+- `ParsedTokenData` (class)
+- `RateLimitDecisionData` (class)
+- `RequestRestrictionsData` (class)
+- `ResourceRestrictionData` (class)
+- `ResourceRestrictionsData` (class)
+- `RotationData` (class)
 - `RotationService` (class)
-- `Scope` (class)
-- `ScopeSet` (class)
-- `SystemClock` (class)
-- `TokenCodec` (class)
-- `UsageRecorder` (class)
+- `ScopeData` (class)
+- `ScopeSetData` (class)
+- `SystemClockService` (class)
+- `TokenCodecService` (class)
+- `ApiKeyUsageService` (class)
 
 ### `Qiick\ApiKeys\Console\Commands`
 
@@ -63,6 +62,7 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `ExpiryRecipientResolverContract` (interface)
 - `KeyAuthorizerContract` (interface)
 - `LegacyFormatWarningGateContract` (interface)
+- `LegacyTokenMatcherContract` (interface)
 - `LifetimePolicyContract` (interface)
 - `RandomSourceContract` (interface)
 - `ScopeVocabularyContract` (interface)
@@ -102,9 +102,9 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 
 ### `Qiick\ApiKeys\Http`
 
-- `BearerTokenExtractor` (class)
-- `ClientIp` (class)
-- `KeyContextFactory` (class)
+- `BearerTokenService` (class)
+- `ClientIpService` (class)
+- `KeyContextService` (class)
 
 ### `Qiick\ApiKeys\Laravel`
 
@@ -139,7 +139,7 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 
 ## Interface evolution
 
-Every interface above (`Contracts\*` and `LegacyTokenMatcher`) can be
+Every interface above (`Contracts\*`) can be
 implemented by the app: the product implements the record, repository,
 authorizer, revoker, recipient resolver, matcher, vocabulary, usage side
 effect, erasure and export adapters, and may rebind the clock, environment,
@@ -159,8 +159,8 @@ and protected query.
 
 The two `KeyAuthorizerContract` ceiling methods are the 1.0 contract: they change only in a major release.
 
-- `authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSet $granted, ?Scope $required, KeyContext $context): AuthorizationDecision` — applies the live Access perimeter for a bound credential on every call, intersecting actor, required owner and credential grants within the exact boundary, and denies missing or invalid inputs. Never cache issuance-time ceilings.
-- `scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContext $context): array` — returns every atom the principal may still hold, including implied reads when the owner retains write. The package does not empty the set itself.
+- `authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSetData $granted, ?ScopeData $required, KeyContextData $context): AuthorizationDecisionData` — applies the live Access perimeter for a bound credential on every call, intersecting actor, required owner and credential grants within the exact boundary, and denies missing or invalid inputs. Never cache issuance-time ceilings.
+- `scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContextData $context): array` — returns every atom the principal may still hold, including implied reads when the owner retains write. The package does not empty the set itself.
 
 Credential ceilings require laravel-access principals: both methods evaluate against live Access grants on the bound credential's `ceiling_principal_id` (`principals.id`, FK with `restrictOnDelete`). Products without laravel-access installed and migrated cannot adopt the live perimeter key.
 
@@ -260,7 +260,7 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 ## Migrations
 
 None. Products own the `api_keys` table; the normative columns are in
-`docs/reference-schema.md`, and `Qiick\ApiKeys\ExpiryNoticeClaimSql` gives the
+`docs/reference-schema.md`, and `Qiick\ApiKeys\ExpiryNoticeClaimSqlService` gives the
 claim statements for each engine.
 
 ## Translations
@@ -282,14 +282,14 @@ Products may define these keys; each refusal falls back to an English message:
 - `ApiKeyRejectionException::missingToken()` returns `401` with the `invalid_token` JSON
   body and `WWW-Authenticate: Bearer realm="api-keys"`, plus `resource_metadata`
   when configured.
-- Stored digests: `key_hash` and `previous_key_hash` are `TokenCodec::DIGEST_TAG`
+- Stored digests: `key_hash` and `previous_key_hash` are `TokenCodecService::DIGEST_TAG`
   (`$sha256$v=1$`) followed by 64 lowercase hex characters; a bare 64-hex
   SHA-256 digest still verifies as legacy, anything else fails closed.
-  `TokenCodec::lookupDigests()` lists both forms for a product query by digest.
+  `TokenCodecService::lookupDigests()` lists both forms for a product query by digest.
 - Stored values: `CredentialKindEnum`, `ApiKeyRevocationReasonEnum`, `TokenEnvironmentEnum` and
   `ExpiryRecipientEnum` backing values; the `restrictions` JSON shape version 1
-  (`KeyRestrictions::VERSION`).
-- Activity property `api_key_id` (`ApiKeyAuditProperties::withApiKeyId`).
+  (`KeyRestrictionsData::VERSION`).
+- Activity property `api_key_id` (`ApiKeyAuditService::withApiKeyId`).
 
 ## Events
 

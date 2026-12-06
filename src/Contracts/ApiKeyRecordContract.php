@@ -6,7 +6,7 @@ namespace Qiick\ApiKeys\Contracts;
 
 use Qiick\ApiKeys\Enums\ApiKeyRevocationReasonEnum;
 use Qiick\ApiKeys\Enums\CredentialKindEnum;
-use Qiick\ApiKeys\KeyRestrictions;
+use Qiick\ApiKeys\KeyRestrictionsData;
 
 /**
  * @api Product-owned key row as seen by the authenticator (no Eloquent coupling).
@@ -78,7 +78,7 @@ interface ApiKeyRecordContract
 
     /**
      * The `restrictions` column as stored (see {@see rawScopes()}), parsed by
-     * {@see KeyRestrictions}. Null means "unrestricted", so a cast that turns a
+     * {@see KeyRestrictionsData}. Null means "unrestricted", so a cast that turns a
      * corrupted value into null would fail open.
      */
     public function rawRestrictions(): mixed;

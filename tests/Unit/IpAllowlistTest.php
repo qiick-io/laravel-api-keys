@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\IpAllowlist;
+use Qiick\ApiKeys\IpAllowlistService;
 
-mutates(IpAllowlist::class);
+mutates(IpAllowlistService::class);
 
-function allowlist(): IpAllowlist
+function allowlist(): IpAllowlistService
 {
-    return new IpAllowlist;
+    return new IpAllowlistService;
 }
 
 it('allows every address when the allowlist is null or empty', function (): void {

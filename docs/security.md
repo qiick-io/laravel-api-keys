@@ -5,7 +5,7 @@ and the failed-attempt limiter count with Laravel's own
 `Illuminate\Cache\RateLimiter`, on whichever cache store the product picks
 (`api-keys.cache_store`, default store when null). The package adds no store
 code of its own: no Lua scripts, no Memcached calls, no attempt table. This
-replaces the 0.3.0-beta.1 `CacheAttemptLimiter`, which accepted only Redis and
+replaces the 0.3.0-beta.1 `CacheAttemptLimiterService`, which accepted only Redis and
 Memcached.
 
 ## The race we accept
@@ -35,9 +35,9 @@ holds. The cross-process tests in
   limit; it never checks and then counts in two steps.
 - A hit that returns a count below 1 means the store did not count: an
   unreachable Memcached or the null store, where Laravel casts `false` to 0.
-  `CacheAttemptLimiter::hit()` throws and the authenticator answers
+  `CacheAttemptLimiterService::hit()` throws and the authenticator answers
   `503 service_unavailable` instead of admitting the request.
-- `CacheAttemptLimiter::decrement()` only takes back a live counter above zero,
+- `CacheAttemptLimiterService::decrement()` only takes back a live counter above zero,
   through the cache repository's `decrement()`: `RateLimiter::decrement()` is an
   `increment()` by -1, which Memcached refuses (the refund would be lost).
 - A counter can expire between that check and the decrement. Redis, the file

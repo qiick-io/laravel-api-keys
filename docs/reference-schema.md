@@ -30,7 +30,7 @@ through additive migrations after the package is stable. See the product steps i
 | `owner_principal_id` | FK principals (uuid) | no\* | — | index | `restrictOnDelete`; reassign or erase referencing keys before deleting a principal |
 | `ceiling_principal_id` | FK `principals.id` (uuid) | yes | null | index | Dedicated Laravel Access `ceiling` principal, with `restrictOnDelete`. Required for a live perimeter key. |
 | `created_by` | FK users | yes | null | index | `nullOnDelete` |
-| `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSet` |
+| `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSetData` |
 | `ip_allowlist` | json | yes | null | — | A JSON list. SQL NULL or `[]` → allow all; JSON `null`, an object (`{}` included) or anything malformed → deny |
 | `restrictions` | json | yes | null | — | Versioned object below; SQL NULL → unrestricted; JSON `null` or anything without `v` = 1 (`{}`, `[]` included) → deny |
 | `rate_limit_per_minute` | unsignedInteger | yes | null | — | Null → package default |
@@ -69,7 +69,7 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
 ### Value sets (package-backed; products do not invent values)
 
 - **`token_version`:** `0` product legacy (e.g. externa `ek_`), accepted through
-  a `LegacyTokenMatcher` until `accept_until`. `1` is
+  a `LegacyTokenMatcherContract` until `accept_until`. `1` is
   `{product}_{env}_{id}{secret}`. `2` appends a 6-character base62 CRC32
   checksum (GitHub construction) and is the default for new issuance; `1` stays
   accepted.
@@ -128,7 +128,7 @@ $table->foreignUuid('ceiling_principal_id')->nullable()->index()
 ```
 
 Resolve the exact request boundary on the server and pass it in
-`KeyContext`. Both its constructor and `KeyContextFactory::fromRequest()`
+`KeyContextData`. Both its constructor and `KeyContextService::fromRequest()`
 require a perimeter by default, including for installation scope. Set
 `isPerimeterRequired: false` only for an installation route outside Access.
 The authenticator checks the binding before consulting the product authorizer.
@@ -143,7 +143,7 @@ Prefixes and current digests are globally unique, including across tenants.
 The product authorizer passes the verified actor, delegation state and
 audiences, the key's stored boundary and ceiling, and `isCredential: true`
 to Access as `PerimeterActorData`. Map the requested `?Scope $required` to
-the product action and require the narrowed `ScopeSet $granted` to cover it.
+the product action and require the narrowed `ScopeSetData $granted` to cover it.
 If `$required` is null, resolve an explicit action from trusted route policy
 and check its scope against `$granted`. Deny whenever this mapping is missing
 or ambiguous. For an
@@ -238,7 +238,7 @@ Products with different storage names can pass `table` and `publicIdColumn`.
   Raw trailing `*` on an origin (`https://app.example.com*`) is rejected at
   parse time so `app.example.com.evil.com` cannot sneak through.
 - `resources[].type` is an opaque product string. The package validates the
-  shape and hands a `ResourceRestrictions` value object to the product.
+  shape and hands a `ResourceRestrictionsData` value object to the product.
 - `mode` accepts only `allow` in version 1. Omitting it defaults to `allow`.
   An explicit null mode denies the key.
 - A product keeps **one** authoritative copy of each restriction: either this
@@ -260,7 +260,7 @@ formats stay in the product's own patterns.
 ## Audit property
 
 Every activity written under a key **must** carry `api_key_id` set to the key's
-**public UUID** via `Qiick\ApiKeys\ApiKeyAuditProperties::withApiKeyId`. Never the internal bigint.
+**public UUID** via `Qiick\ApiKeys\ApiKeyAuditService::withApiKeyId`. Never the internal bigint.
 
 ## Timestamps
 

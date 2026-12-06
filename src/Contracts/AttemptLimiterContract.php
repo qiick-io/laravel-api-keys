@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Contracts;
 
-use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\RateLimitDecision;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\RateLimitDecisionData;
 
 /**
  * @api Counter store behind the per-key rate limits and the pre-auth failed-attempt limiter.
@@ -17,7 +17,7 @@ use Qiick\ApiKeys\RateLimitDecision;
  * not to count (over the limit, or a successful key on the failed-attempt limiter) is
  * handed back with {@see decrement()}.
  *
- * The package binds {@see CacheAttemptLimiter}: Laravel's `RateLimiter` on
+ * The package binds {@see CacheAttemptLimiterService}: Laravel's `RateLimiter` on
  * `api-keys.cache_store`, with the window-start race accepted in
  * docs/security.md. Tests use the in-memory fake.
  */
@@ -28,7 +28,7 @@ interface AttemptLimiterContract
      * including it. The first hit opens a window of `$decaySeconds`; later
      * hits must not extend it.
      */
-    public function hit(string $key, int $decaySeconds = RateLimitDecision::MINUTE_WINDOW_SECONDS): int;
+    public function hit(string $key, int $decaySeconds = RateLimitDecisionData::MINUTE_WINDOW_SECONDS): int;
 
     /**
      * Atomically takes back one attempt previously added with {@see hit()}.

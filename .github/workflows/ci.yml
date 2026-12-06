@@ -66,7 +66,7 @@ jobs:
               compatibility_variant=full
             fi
             if ! git diff --quiet "$comparison" -- .github/workflows/ci.yml \
-                composer.json composer.lock src/ExpiryNoticeClaimSql.php src/CacheAttemptLimiter.php \
+                composer.json composer.lock src/ExpiryNoticeClaimSqlService.php src/CacheAttemptLimiterService.php \
                 src/Erasure src/Export tests/Database tests/Erasure tests/Export tests/Schema \
                 tests/Support; then
               run_databases=true
@@ -429,7 +429,7 @@ jobs:
           API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_ERASURE_DB_PASSWORD: password
 
-  # CacheAttemptLimiter's store branches need live Redis and Memcached, so its
+  # CacheAttemptLimiterService's store branches need live Redis and Memcached, so its
   # mutation score is gated here instead of in the tests matrix.
   mutate-cache-limiter:
     name: mutate (cache limiter)
@@ -437,7 +437,7 @@ jobs:
     timeout-minutes: 20
     needs: [package-matrix, validation-plan]
     env:
-      RUN_CACHE_MUTATION: ${{ needs.validation-plan.outputs.mutate-scope == 'all' || contains(fromJSON(needs.package-matrix.outputs.mutate-classes), 'src/CacheAttemptLimiter.php') }}
+      RUN_CACHE_MUTATION: ${{ needs.validation-plan.outputs.mutate-scope == 'all' || contains(fromJSON(needs.package-matrix.outputs.mutate-classes), 'src/CacheAttemptLimiterService.php') }}
     steps:
       - name: Checkout
         if: env.RUN_CACHE_MUTATION == 'true'
@@ -472,11 +472,11 @@ jobs:
           echo "Redis or Memcached did not become ready" >&2
           exit 1
 
-      - name: Pest mutate (CacheAttemptLimiter, min 95)
+      - name: Pest mutate (CacheAttemptLimiterService, min 95)
         if: env.RUN_CACHE_MUTATION == 'true'
         env:
           API_KEYS_LIMITER_STORE: both
-          MUTATE_ONLY: Qiick\ApiKeys\CacheAttemptLimiter
+          MUTATE_ONLY: Qiick\ApiKeys\CacheAttemptLimiterService
         run: bash scripts/mutate-per-class.sh
 
   # The one required check for mutation: green only when every shard and the

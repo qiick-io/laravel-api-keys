@@ -41,11 +41,11 @@ final class RotationService
      */
     public function rotate(
         ApiKeyRecordContract $record,
-        TokenCodec $codec,
+        TokenCodecService $codec,
         ClockContract $clock,
         int $graceHours,
         ?\DateTimeImmutable $newExpiresAt = null,
-    ): Rotation {
+    ): RotationData {
         $now = $clock->now();
 
         if ($record->credentialKind() === CredentialKindEnum::OauthGrant) {
@@ -63,7 +63,7 @@ final class RotationService
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
 
         if ($this->lifetimePolicy !== null) {
-            LifetimeAssertion::assertAllows($this->lifetimePolicy, $expiresAt, $now);
+            LifetimeAssertionService::assertAllows($this->lifetimePolicy, $expiresAt, $now);
         }
 
         $keyPrefix = $record->keyPrefix();
@@ -79,7 +79,7 @@ final class RotationService
         $issued = $canonical ? $codec->reissueForPrefix($keyPrefix) : $codec->issue();
 
         if ($graceHours <= 0) {
-            return new Rotation(
+            return new RotationData(
                 newPlainText: $issued->plainText,
                 newKeyPrefix: $issued->keyPrefix,
                 newKeyHash: $issued->keyHash,
@@ -91,7 +91,7 @@ final class RotationService
             );
         }
 
-        return new Rotation(
+        return new RotationData(
             newPlainText: $issued->plainText,
             newKeyPrefix: $issued->keyPrefix,
             newKeyHash: $issued->keyHash,

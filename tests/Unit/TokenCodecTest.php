@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
-use Qiick\ApiKeys\GeneratedToken;
+use Qiick\ApiKeys\GeneratedTokenData;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Tests\Support\RecordingLegacyTokenMatcher;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
-mutates(TokenCodec::class);
-mutates(GeneratedToken::class);
+mutates(TokenCodecService::class);
+mutates(GeneratedTokenData::class);
 
 function codec(
     string $product = 'tst',
@@ -19,8 +19,8 @@ function codec(
     string $seed = 'fixed-seed-for-deterministic-api-key-tests!!',
     array $legacyMatchers = [],
     ?DateTimeImmutable $legacyAcceptUntil = null,
-): TokenCodec {
-    return new TokenCodec(
+): TokenCodecService {
+    return new TokenCodecService(
         productPrefix: $product,
         environment: new FixedEnvironment($environment),
         random: new FixedRandomSource($seed),
@@ -35,19 +35,19 @@ function codecNow(): DateTimeImmutable
 }
 
 it('pins ID_LENGTH and SECRET_LENGTH to the fleet sizes (A1)', function (): void {
-    expect(TokenCodec::ID_LENGTH)->toBe(8)
-        ->and(TokenCodec::SECRET_LENGTH)->toBe(32)
-        ->and(TokenCodec::CHECKSUM_LENGTH)->toBe(6)
-        ->and(TokenCodec::DEFAULT_TOKEN_VERSION)->toBe(2);
+    expect(TokenCodecService::ID_LENGTH)->toBe(8)
+        ->and(TokenCodecService::SECRET_LENGTH)->toBe(32)
+        ->and(TokenCodecService::CHECKSUM_LENGTH)->toBe(6)
+        ->and(TokenCodecService::DEFAULT_TOKEN_VERSION)->toBe(2);
 
     $token = codec()->issue();
     $id = substr($token->keyPrefix, -8);
     $remainder = strlen($token->plainText) - strlen($token->keyPrefix);
 
     expect(strlen($id))->toBe(8)
-        ->and($remainder)->toBe(TokenCodec::SECRET_LENGTH + TokenCodec::CHECKSUM_LENGTH)
+        ->and($remainder)->toBe(TokenCodecService::SECRET_LENGTH + TokenCodecService::CHECKSUM_LENGTH)
         // Consts stay aligned with the operational methods used at issue time.
-        ->and(strlen($id))->toBe(TokenCodec::ID_LENGTH)
+        ->and(strlen($id))->toBe(TokenCodecService::ID_LENGTH)
         ->and($token->tokenVersion)->toBe(2);
 });
 
@@ -66,7 +66,7 @@ it('issues a token with the fleet shape and hashes the full plaintext', function
         ->and($codec->prefixOf($token->plainText, codecNow()))->toBe($token->keyPrefix);
 });
 
-it('redacts plaintext and hash in GeneratedToken debug output', function (): void {
+it('redacts plaintext and hash in GeneratedTokenData debug output', function (): void {
     $token = codec()->issue();
     $debug = $token->__debugInfo();
 
@@ -79,7 +79,7 @@ it('redacts plaintext and hash in GeneratedToken debug output', function (): voi
         ->and($debug['keyHash'])->not->toBe($token->keyHash);
 });
 
-it('redacts plaintext via json_encode and serialize on GeneratedToken', function (): void {
+it('redacts plaintext via json_encode and serialize on GeneratedTokenData', function (): void {
     $token = codec()->issue();
 
     expect(json_encode($token))->not->toContain($token->plainText)
@@ -90,7 +90,7 @@ it('redacts plaintext via json_encode and serialize on GeneratedToken', function
     expect(fn () => unserialize(serialize($token)))->toThrow(LogicException::class);
 });
 
-it('redacts the secret in ParsedToken debug, JSON, and serialize output', function (): void {
+it('redacts the secret in ParsedTokenData debug, JSON, and serialize output', function (): void {
     $codec = codec();
     $token = $codec->issue();
     $parsed = $codec->parse($token->plainText);
@@ -383,12 +383,12 @@ it('parses the secret out of a version 1 token', function (): void {
     $token = $codec->issue(tokenVersion: 1);
     $parsed = $codec->parse($token->plainText);
 
-    expect($parsed?->secret)->toBe(substr($token->plainText, -TokenCodec::SECRET_LENGTH))
+    expect($parsed?->secret)->toBe(substr($token->plainText, -TokenCodecService::SECRET_LENGTH))
         ->and($parsed?->keyPrefix)->toBe($token->keyPrefix);
 });
 
 it('accepts only token versions 1 and 2 as the default to issue', function (int $tokenVersion, bool $isAccepted): void {
-    $build = fn () => new TokenCodec(
+    $build = fn () => new TokenCodecService(
         productPrefix: 'tst',
         environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-api-key-tests!!'),
@@ -426,7 +426,7 @@ it('verifies tagged and legacy bare SHA-256 digests side by side, in either slot
     $legacyOldDigest = hash('sha256', $old->plainText);
     $legacyNewDigest = hash('sha256', $new->plainText);
 
-    expect($new->keyHash)->toBe(TokenCodec::DIGEST_TAG.$legacyNewDigest)
+    expect($new->keyHash)->toBe(TokenCodecService::DIGEST_TAG.$legacyNewDigest)
         ->and($codec->match($new->plainText, $new->keyHash, null, null, $now))->toBe(TokenMatchEnum::Current)
         ->and($codec->match($new->plainText, $legacyNewDigest, null, null, $now))->toBe(TokenMatchEnum::Current)
         // A legacy grace digest beside a tagged current digest, and the reverse.

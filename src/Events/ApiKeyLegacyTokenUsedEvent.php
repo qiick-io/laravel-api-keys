@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Events;
 
-use Qiick\ApiKeys\AuthenticationResult;
+use Qiick\ApiKeys\AuthenticationResultData;
 
 /**
  * @api Fired by products after successful authentication of a legacy token.
  *
  * Payload never includes the plaintext token. Dispatch only when
- * {@see AuthenticationResult::$legacyMatcherClass} is non-null —
+ * {@see AuthenticationResultData::$legacyMatcherClass} is non-null —
  * never on format/hash miss.
  */
 final class ApiKeyLegacyTokenUsedEvent

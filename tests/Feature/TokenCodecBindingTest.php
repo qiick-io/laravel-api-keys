@@ -7,7 +7,7 @@ use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
 use Qiick\ApiKeys\Contracts\RandomSourceContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
 mutates(ApiKeysServiceProvider::class);
 
@@ -16,7 +16,7 @@ it('binds clock, environment, random source and token codec', function (): void 
         ->and(app(EnvironmentResolverContract::class)->environment())->toBe(TokenEnvironmentEnum::Test)
         ->and(app(RandomSourceContract::class))->toBeInstanceOf(RandomSourceContract::class);
 
-    $codec = app(TokenCodec::class);
+    $codec = app(TokenCodecService::class);
     $token = $codec->issue();
 
     expect($token->keyPrefix)->toStartWith('tst_test_');
@@ -28,7 +28,7 @@ it('fails boot of the codec when legacy matchers lack accept_until', function ()
         'api-keys.legacy.accept_until' => null,
     ]);
 
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
 
-    expect(fn () => app(TokenCodec::class))->toThrow(RuntimeException::class);
+    expect(fn () => app(TokenCodecService::class))->toThrow(RuntimeException::class);
 });

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Events;
 
-use Qiick\ApiKeys\ApiKeyAuthenticator;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
 
 /**
- * @api Fired by products after a successful {@see ApiKeyAuthenticator} call.
+ * @api Fired by products after a successful {@see ApiKeyAuthenticationService} call.
  *
  * Payload never includes the plaintext token. `$apiKeyId` is the public UUID.
  */

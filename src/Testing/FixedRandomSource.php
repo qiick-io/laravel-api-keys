@@ -10,7 +10,7 @@ use Qiick\ApiKeys\Contracts\RandomSourceContract;
  * @api Deterministic CSPRNG seam for issuance tests.
  *
  * Each call to bytes() consumes the next chunk from the seed stream (repeating
- * when exhausted). Same seed → same alphabet lengths from TokenCodec.
+ * when exhausted). Same seed → same alphabet lengths from TokenCodecService.
  */
 final class FixedRandomSource implements RandomSourceContract
 {

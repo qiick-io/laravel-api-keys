@@ -7,7 +7,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
-use Qiick\ApiKeys\CacheAttemptLimiter;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -15,7 +15,7 @@ use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
-use Qiick\ApiKeys\FailedAttemptLimiter;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
@@ -24,7 +24,7 @@ use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
 mutates(ApiKeysServiceProvider::class);
 mutates(CheckApiKeysCommand::class);
@@ -142,14 +142,14 @@ it('rejects date-only accept_until values at boot', function (): void {
         ->toThrow(RuntimeException::class, 'DATE_ATOM');
 });
 
-it('fails at application start for an invalid accept_until without resolving TokenCodec', function (): void {
+it('fails at application start for an invalid accept_until without resolving TokenCodecService', function (): void {
     config([
         'api-keys.product_prefix' => 'tst',
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00',
     ]);
 
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
     $provider = app()->getProvider(ApiKeysServiceProvider::class);
 
     expect(fn () => $provider->boot())
@@ -172,13 +172,13 @@ it('accepts the UTC Z form in api-keys.legacy.accept_until at boot', function ()
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
     ]);
 
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(
         new DateTimeImmutable('2027-01-01T00:00:00Z'),
     ));
 
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class)
-        ->and(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+        ->and(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 });
 
 it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): void {
@@ -192,14 +192,14 @@ it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): vo
 
     // Empty matchers: codec boots without requiring accept_until.
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class);
-    app()->forgetInstance(TokenCodec::class);
-    expect(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
+    expect(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 
     config([
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00+00:00',
     ]);
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
 
     // RegexLegacyTokenMatcher needs acceptUntil via container — bind a fixture.
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(
@@ -207,7 +207,7 @@ it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): vo
     ));
 
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class)
-        ->and(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+        ->and(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 });
 
 it('enforces api-keys.max_lifetime_days on rotation without a product binding', function (): void {
@@ -215,7 +215,7 @@ it('enforces api-keys.max_lifetime_days on rotation without a product binding', 
     app()->forgetInstance(RotationService::class);
 
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
-    $codec = app(TokenCodec::class);
+    $codec = app(TokenCodecService::class);
     $issued = $codec->issue();
     $record = (new InMemoryApiKeyRecord(
         keyPrefix: $issued->keyPrefix,
@@ -235,7 +235,7 @@ it('keeps a product LifetimePolicyContract binding over the config default', fun
     app()->forgetInstance(RotationService::class);
 
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
-    $codec = app(TokenCodec::class);
+    $codec = app(TokenCodecService::class);
     $issued = $codec->issue();
     $record = (new InMemoryApiKeyRecord(
         keyPrefix: $issued->keyPrefix,
@@ -322,7 +322,7 @@ it('counts attempts with Laravel\'s RateLimiter on the default cache store, or o
     $limiter = app(AttemptLimiterContract::class);
     $limiter->hit('bucket');
 
-    expect($limiter)->toBeInstanceOf(CacheAttemptLimiter::class)
+    expect($limiter)->toBeInstanceOf(CacheAttemptLimiterService::class)
         ->and(Cache::store('array')->get('bucket'))->toBe(1);
 
     config(['api-keys.cache_store' => 'file', 'cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
@@ -429,7 +429,7 @@ it('fails api-keys:check when the application timezone is not UTC', function ():
 it('reports an unusable codec setting from api-keys:check', function (string $key, mixed $value, string $message): void {
     useDefaultCacheStore('array');
     config([$key => $value]);
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
     app()->forgetInstance(EnvironmentResolverContract::class);
 
     $this->artisan('api-keys:check')
@@ -445,9 +445,9 @@ it('builds the failed-attempt brake from api-keys.failed_attempts_per_minute', f
     config(['api-keys.failed_attempts_per_minute' => $configured, 'cache.default' => 'array']);
     app()->forgetInstance('cache.store');
     app()->forgetInstance(AttemptLimiterContract::class);
-    app()->forgetInstance(FailedAttemptLimiter::class);
+    app()->forgetInstance(FailedAttemptLimiterService::class);
 
-    $brake = app(FailedAttemptLimiter::class);
+    $brake = app(FailedAttemptLimiterService::class);
     $countedBeforeBlock = 0;
 
     while (! $brake->isBlocked('203.0.113.10') && $countedBeforeBlock < 10) {
@@ -493,7 +493,7 @@ it('fails api-keys:check when legacy warnings are on and the default store canno
         'cache.default' => 'none',
     ]);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The none cache store cannot hold the legacy-format warning claims')
@@ -527,7 +527,7 @@ function legacyWarningsOnStore(string $store): void
         'cache.default' => $store,
     ]);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
 }
 
 it('names the warning store, and warns about the array store outside tests', function (string $environment, bool $isWarned): void {

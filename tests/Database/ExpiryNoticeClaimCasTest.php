@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
 use Qiick\ApiKeys\Tests\Support\ExpiryNoticeClaimSchema;
 
 /**
- * Engine-level proof that ExpiryNoticeClaimSql::claim() is affected-row CAS.
+ * Engine-level proof that ExpiryNoticeClaimSqlService::claim() is affected-row CAS.
  *
  * Default engine is sqlite (in-memory). CI databases smoke sets
  * API_KEYS_CLAIM_ENGINE=mysql|mariadb|pgsql with a reachable PDO DSN.
@@ -101,12 +101,12 @@ function expiryNoticeClaimBindTimestamp(PDO $pdo, DateTimeImmutable $moment): st
  */
 function expiryNoticeClaimWindow(PDO $pdo, DateTimeImmutable $selected): array
 {
-    [$from, $until] = ExpiryNoticeClaimSql::expiryWindow($selected);
+    [$from, $until] = ExpiryNoticeClaimSqlService::expiryWindow($selected);
 
     return [expiryNoticeClaimBindTimestamp($pdo, $from), expiryNoticeClaimBindTimestamp($pdo, $until)];
 }
 
-it('N2: ExpiryNoticeClaimSql claim is affected-row CAS, bound to the claim token and the selected expiry', function (): void {
+it('N2: ExpiryNoticeClaimSqlService claim is affected-row CAS, bound to the claim token and the selected expiry', function (): void {
     $engine = expiryNoticeClaimEngine();
     [$pdo, $createSql] = expiryNoticeClaimPdo();
 
@@ -126,9 +126,9 @@ it('N2: ExpiryNoticeClaimSql claim is affected-row CAS, bound to the claim token
     $leaseSeconds = 900;
     $claimedAt = expiryNoticeClaimBindTimestamp($pdo, $now);
     $cutoff = expiryNoticeClaimBindTimestamp($pdo, $now->modify('-'.$leaseSeconds.' seconds'));
-    $claim = $pdo->prepare(ExpiryNoticeClaimSql::claim());
-    $mark = $pdo->prepare(ExpiryNoticeClaimSql::markNotified());
-    $release = $pdo->prepare(ExpiryNoticeClaimSql::release());
+    $claim = $pdo->prepare(ExpiryNoticeClaimSqlService::claim());
+    $mark = $pdo->prepare(ExpiryNoticeClaimSqlService::markNotified());
+    $release = $pdo->prepare(ExpiryNoticeClaimSqlService::release());
 
     // A revocation after selection must prevent the first claim for an unsent notice.
     $pdo->prepare('UPDATE api_keys SET revoked_at = ? WHERE public_id = ?')->execute([$claimedAt, $revokedUuid]);
@@ -202,7 +202,7 @@ it('N2: matches the selected expiry whatever sub-second precision the engine sto
 
     [$expiresFrom, $expiresUntil] = expiryNoticeClaimWindow($pdo, new DateTimeImmutable($selected));
     $now = new DateTimeImmutable('2026-01-10T12:00:00+00:00');
-    $claim = $pdo->prepare(ExpiryNoticeClaimSql::claim());
+    $claim = $pdo->prepare(ExpiryNoticeClaimSqlService::claim());
     $claim->execute([
         expiryNoticeClaimBindTimestamp($pdo, $now),
         'token-a',

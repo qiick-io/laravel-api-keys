@@ -12,14 +12,14 @@ use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
-use Qiick\ApiKeys\CacheAttemptLimiter;
-use Qiick\ApiKeys\CacheLegacyFormatWarningGate;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
-use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\Services\ApiKeySchemaService;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
@@ -27,7 +27,7 @@ use Symfony\Component\Console\Formatter\OutputFormatter;
  * package cannot work as configured.
  *
  * It re-validates the settings, checks that `app.timezone` is UTC, builds the
- * {@see TokenCodec} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
+ * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on the null cache store (no
  * counters at all) and warns on the file store (not atomic across workers) and
  * on the array store outside tests. Boot deliberately skips the store so
@@ -50,7 +50,7 @@ final class CheckApiKeysCommand extends Command
             $this->line('Attempt limiter: '.$this->describeAttemptLimiter($this->laravel->make(AttemptLimiterContract::class)));
             $this->checkLegacyWarningGate($this->laravel->make(LegacyFormatWarningGateContract::class));
             // Builds the environment resolver too: product prefix, token version and environment.
-            $this->laravel->make(TokenCodec::class);
+            $this->laravel->make(TokenCodecService::class);
 
             // Expiry, grace and lease comparisons assume UTC timestamps (RFC 3339 on the wire).
             if (config('app.timezone') !== 'UTC') {
@@ -101,11 +101,11 @@ final class CheckApiKeysCommand extends Command
     {
         /** @var ApiKeysServiceProvider $provider registers this command, so it is loaded */
         $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
-        $isSending = LegacyCutoff::parse(config('api-keys.legacy.accept_until')) !== null
+        $isSending = LegacyCutoffService::parse(config('api-keys.legacy.accept_until')) !== null
             // Boot already refused anything below 0, so the minimum here changes nothing.
             && $provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0) > 0; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-        if (! $gate instanceof CacheLegacyFormatWarningGate || ! $isSending) {
+        if (! $gate instanceof CacheLegacyFormatWarningGateService || ! $isSending) {
             return;
         }
 
@@ -132,7 +132,7 @@ final class CheckApiKeysCommand extends Command
      */
     private function describeAttemptLimiter(AttemptLimiterContract $limiter): string
     {
-        if (! $limiter instanceof CacheAttemptLimiter) {
+        if (! $limiter instanceof CacheAttemptLimiterService) {
             return $limiter::class.' (bound by the application).';
         }
 

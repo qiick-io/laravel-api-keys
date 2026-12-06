@@ -40,7 +40,7 @@ it('rejects the live beta.4 product table and accepts the current reference sche
     $migration = require __DIR__.'/../../database/stubs/create_api_keys_table.php.stub';
     $migration->up();
     $schema->table('api_keys', static function (Blueprint $table): void {
-        $table->string('hash_algorithm', 96)->default('sha256')->change();
+        $table->string('hash_algorithm', 96)->change();
     });
 
     $this->artisan('api-keys:check')->assertSuccessful();

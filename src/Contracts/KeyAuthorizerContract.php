@@ -62,6 +62,9 @@ interface KeyAuthorizerContract
      * Optional per-key limits (minute, day, month). Empty list → package builds
      * defaults from the record's rate_limit_per_* columns.
      *
+     * A decision with null `maxAttempts` leaves its bucket unlimited.
+     * A zero or negative `maxAttempts` is invalid configuration.
+     *
      * Each `bucketKey` MUST be derived from record id (and optionally IP) —
      * never from request body / user input.
      *

@@ -15,6 +15,6 @@ final readonly class ApiKeyLegacyFormatWarningSentEvent
         public string $apiKeyId,
         public \DateTimeImmutable $acceptUntil,
         public \DateTimeImmutable $warnedAt,
-        public ?string $organisationId = null,
+        public ?string $organisationId,
     ) {}
 }

@@ -19,6 +19,6 @@ final readonly class ApiKeyExpiryNoticeSentEvent
         public string $apiKeyId,
         public \DateTimeImmutable $expiresAt,
         public \DateTimeImmutable $notifiedAt,
-        public ?string $organisationId = null,
+        public ?string $organisationId,
     ) {}
 }

@@ -64,6 +64,11 @@ it('keeps a 60-second window by default and accepts a one-second window', functi
         ->and((new RateLimitDecisionData('bucket', 5, 1))->decaySeconds)->toBe(1);
 });
 
+it('rejects a non-positive authorizer quota decision', function (int $maxAttempts): void {
+    expect(fn () => new RateLimitDecisionData('bucket', $maxAttempts))
+        ->toThrow(InvalidArgumentException::class, 'RateLimitDecisionData maxAttempts must be null or at least 1.');
+})->with([0, -1]);
+
 it('draws the requested number of random bytes, at least one', function (): void {
     $source = new RandomBytesService;
 

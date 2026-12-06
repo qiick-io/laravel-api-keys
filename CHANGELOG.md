@@ -36,6 +36,10 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- Product quota decisions use null for unlimited and reject zero or negative
+  limits. Key event constructors require an explicit nullable
+  `organisationId`. The table stub requires explicit `token_version` and
+  `hash_algorithm` values on insert (#144).
 - **Pre-RC beta table reset (#142).** Update the product's create migration to
   use at least 64 characters for `hash_algorithm`, then recreate the disposable
   beta `api_keys` table and reissue credentials. Follow

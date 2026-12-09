@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Services\ApiKeySchemaService;
@@ -45,6 +47,52 @@ it('rejects the live beta.4 product table and accepts the current reference sche
 
     $this->artisan('api-keys:check')->assertSuccessful();
 });
+
+it('rejects a MariaDB JSON column replaced with unchecked longtext', function (): void {
+    $schema = Schema::connection(null);
+    $schema->table('api_keys', static function (Blueprint $table): void {
+        $table->dropColumn('scopes');
+    });
+    $schema->table('api_keys', static function (Blueprint $table): void {
+        $table->longText('scopes')->collation('utf8mb4_bin');
+    });
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Column [api_keys.scopes] must use json; found longtext.')
+        ->assertFailed();
+})->skip(fn (): bool => getenv('API_KEYS_ERASURE_DB_ENGINE') !== 'mariadb', 'MariaDB stores JSON as longtext.');
+
+it('checks JSON storage using the selected connection metadata', function (string $driver, string $scopesType, ?array $checkedColumns, array $expectedProblems): void {
+    $connection = Mockery::mock(Connection::class);
+    $connection->allows('getDriverName')->andReturn($driver);
+    $connection->allows('getTablePrefix')->andReturn('product_');
+
+    if ($checkedColumns === null) {
+        $connection->shouldNotReceive('selectFromWriteConnection');
+    } else {
+        $connection->expects('selectFromWriteConnection')
+            ->with(Mockery::type('string'), ['product_api_keys'])
+            ->andReturn($checkedColumns);
+    }
+
+    $schema = Mockery::mock(Builder::class);
+    $schema->allows('getConnection')->andReturn($connection);
+    $schema->allows('getColumns')->with('api_keys')->andReturn([
+        ['name' => 'scopes', 'type' => $scopesType, 'nullable' => false, 'collation' => 'utf8mb4_bin'],
+    ]);
+    $schema->allows('getIndexes')->with('api_keys')->andReturn([]);
+    $schema->allows('getForeignKeys')->with('api_keys')->andReturn([]);
+
+    $problems = (new ApiKeySchemaService)->problems($schema);
+
+    expect(array_values(array_filter($problems, fn (string $problem): bool => str_contains($problem, '[api_keys.scopes]'))))
+        ->toBe($expectedProblems);
+})->with([
+    'legacy MariaDB JSON' => ['mariadb', 'longtext', [(object) ['column_name' => 'scopes'], (object) ['column_name' => 'added_after_first_inspection']], []],
+    'legacy MariaDB plain longtext' => ['mariadb', 'longtext', [], ['Column [api_keys.scopes] must use json; found longtext.']],
+    'current MariaDB JSON' => ['mariadb', 'json', null, []],
+    'non-MariaDB longtext' => ['sqlite', 'longtext', null, ['Column [api_keys.scopes] must use json; found longtext.']],
+]);
 
 it('inspects the selected database and reports when its table is missing', function (): void {
     config(['database.connections.check-alternate' => ['driver' => 'sqlite', 'database' => ':memory:']]);

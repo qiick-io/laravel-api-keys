@@ -86,7 +86,7 @@ return [
             'smallint unsigned' => 'smallint(?:\(\d+\))? unsigned',
             'varchar(16)' => 'varchar\(16\)',
             'datetime' => 'datetime',
-            'json' => 'longtext',
+            'json' => 'json',
             'integer unsigned' => 'int(?:\(\d+\))? unsigned',
             'varchar(64+)' => 'varchar\('.$algorithmWidth.'\)',
             'varchar(64)' => 'varchar\(64\)',

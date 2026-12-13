@@ -304,7 +304,7 @@ it('fails boot when a brake or lease setting is not a whole number', function (s
 
 it('boots with digit-only brake, lease and warning settings at their smallest values', function (): void {
     config([
-        'api-keys.failed_attempts_per_minute' => '0',
+        'api-keys.failed_attempts_per_minute' => '1',
         'api-keys.expiry.claim_lease_seconds' => '1',
         'api-keys.legacy.warn_days_before' => '0',
         'api-keys.max_lifetime_days' => '1',
@@ -466,7 +466,7 @@ it('builds the failed-attempt brake from api-keys.failed_attempts_per_minute', f
     expect($brake->maxPerMinute())->toBe((int) $configured)
         ->and($countedBeforeBlock)->toBe($blockedAfter);
 })->with([
-    'off' => ['0', 10],
+    'minimum' => ['1', 1],
     'five' => ['5', 5],
 ]);
 

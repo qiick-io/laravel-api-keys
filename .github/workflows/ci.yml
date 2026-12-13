@@ -133,13 +133,18 @@ jobs:
       - name: Install dependencies
         if: steps.scope.outputs.audit == 'true'
         run: |
+          illuminate_constraint='${{ matrix.laravel == '12' && '^12.77' || '^13.0' }}'
           composer require --dev --no-interaction --no-update "orchestra/testbench:^${{ matrix.testbench }}.0"
           composer require --no-interaction --no-update \
-            "illuminate/console:^${{ matrix.laravel }}.0" \
-            "illuminate/contracts:^${{ matrix.laravel }}.0" \
-            "illuminate/http:^${{ matrix.laravel }}.0" \
-            "illuminate/notifications:^${{ matrix.laravel }}.0" \
-            "illuminate/support:^${{ matrix.laravel }}.0"
+            "illuminate/cache:$illuminate_constraint" \
+            "illuminate/config:$illuminate_constraint" \
+            "illuminate/console:$illuminate_constraint" \
+            "illuminate/container:$illuminate_constraint" \
+            "illuminate/contracts:$illuminate_constraint" \
+            "illuminate/database:$illuminate_constraint" \
+            "illuminate/http:$illuminate_constraint" \
+            "illuminate/notifications:$illuminate_constraint" \
+            "illuminate/support:$illuminate_constraint"
           if [ "${{ matrix.dependency-version }}" = "lowest" ]; then
             composer update --no-interaction --prefer-dist --prefer-lowest --with-all-dependencies
           else

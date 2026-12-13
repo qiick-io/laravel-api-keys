@@ -24,14 +24,14 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-The `develop` branch contains changes for the first 1.0 release candidate.
-For a tagged beta, follow the README at that tag. See [UPGRADING.md](./UPGRADING.md)
-before moving an existing integration forward.
+`1.0.0-rc.1` is the first 1.0 release candidate. Follow the README for your
+installed tag and read the upgrade notes before moving an existing integration
+forward. [UPGRADING.md](./UPGRADING.md#100-rc1)
 
 ## Requirements
 
 - PHP `^8.4`
-- Illuminate console / contracts / http / notifications / support `^12.0 \|\| ^13.0` (never `laravel/framework`)
+- Illuminate components `^12.77 || ^13.0`
 
 ## Installation and quick start
 
@@ -146,7 +146,8 @@ the window resets (like `Retry-After`), not an epoch timestamp.
 Each stored limit must be a positive integer or null. A null minute limit
 uses the package default, and null day and month limits omit those windows.
 A stored zero or negative limit refuses the key with `403 request_not_allowed`.
-The separate package minute default still accepts zero to disable that default.
+`API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE` tunes the package default within
+1–6,000 requests per minute. It defaults to 60.
 
 When `KeyAuthorizerContract::rateLimit()` supplies decisions, a null
 `maxAttempts` makes that bucket unlimited. A non-positive value throws
@@ -365,12 +366,12 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
 See the [credential perimeter contract](docs/reference-schema.md#credential-perimeter)
 for Access-backed keys, tenant boundaries and the product's protected queries.
 
-### Wiring the failed-attempt limiter (recipe default ON)
+### Wiring the failed-attempt limiter
 
 The package binds `FailedAttemptLimiterService` on the bound `AttemptLimiterContract`, sized by
 `api-keys.failed_attempts_per_minute` (`API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`,
-default 20; `0` disables). Pass it to the authenticator; bind your own (for
-example with the IPv6 /48 tier) to replace it:
+1–600 per minute, default 20). Pass it to the authenticator. A product can
+bind its own limiter to add the IPv6 /48 tier.
 
 ```php
 $auth = new ApiKeyAuthenticationService(
@@ -389,8 +390,8 @@ up only if false lockouts outweigh credential-stuffing risk.
 
 Refusals are `ApiKeyRejectionException`: `401 invalid_token` and `403 insufficient_scope`
 carry RFC 6750 `WWW-Authenticate`. The authenticator uses the generic `invalid_token`
-for IP denials. Products that render their own `403 ip_not_allowed` can still use the
-exception factory. That response, `403 request_not_allowed`, and rate-limit responses
+for IP denials. The frozen `ipNotAllowed()` factory is available for product-owned
+paths that return `403 ip_not_allowed`. That response, `403 request_not_allowed`, and rate-limit responses
 omit `WWW-Authenticate`. Pass an empty string to the authenticator when
 the extractor returns `null`. This case uses `ApiKeyRejectionException::missingToken()`
 and challenges with `Bearer realm="api-keys"` without an `error` parameter

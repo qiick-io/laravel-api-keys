@@ -1,8 +1,19 @@
 # Upgrading
 
-This package is **pre-release** (`0.x`). Breaking changes are allowed between
-minor versions while the major is `0`, and each break is recorded here before a
-tagged release.
+## 1.0.0-rc.1
+
+- On Laravel 12, upgrade Illuminate to 12.77 or later. Laravel 13 remains supported.
+- **Adopter gate.** A product with `API_KEYS_FAILED_ATTEMPTS_PER_MINUTE=0`
+  or `API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE=0` will not boot. Before adopting
+  the RC, check `.env`, `.env.example`, `phpunit.xml`, CI variables and published
+  `config/api-keys.php`. Use a whole number in 1–600 for the failed-attempt
+  limit and 1–6,000 for the default quota, or remove the overrides to use the
+  defaults of 20 and 60. Run `api-keys:check` before rebuilding the configuration
+  cache. If product or test code constructs `FailedAttemptLimiterService`
+  directly, pass a per-IP limit in 1–600. Other product-code quotas still use
+  the authorizer contract.
+- Review [product adoption](#product-adoption-for-10) and the
+  [beta schema upgrade](#upgrading-from-a-beta) before deploying.
 
 ## 0.3.0-beta.4
 
@@ -123,7 +134,7 @@ For Excubia and the second adopter, run product CI on the tagged version and
 record at least one week of real use, or one product release cycle, before
 the stable package release.
 
-## Pre-RC freeze (unreleased)
+## 1.0.0-rc.1 schema and contract changes
 
 The last schema and contract changes before the 1.0 release candidates. The
 products that adopted a beta (Excubia, Signaculum, Instituta) have unfrozen
@@ -282,11 +293,11 @@ after stable through forward migrations.
 | cache key `api-keys:legacy-format-warning:{uuid}:{cutoff}` | `api-keys:v1:legacy-format-warning:{uuid}:{cutoff}` |
 
 The role-suffix class renames of the betas are in the table under
-[Role suffixes and clearer names](#role-suffixes-and-clearer-names-unreleased).
+[Role suffixes and clearer names](#role-suffixes-and-clearer-names).
 The package has no class aliases, old config keys or old environment names to
 remove.
 
-## Strict settings and the bound authenticator (unreleased)
+## Strict settings and the bound authenticator
 
 - `config/api-keys.php` no longer casts the numbers and switches it reads
   from the environment. A value that is not digits (or not true / false for
@@ -302,10 +313,6 @@ remove.
   Remove the casts from a published copy anyway. Numbers past PHP_INT_MAX
   and a `token_version` other than 1 or 2 now fail at boot too. Code that
   reads the settings after boot still gets int / bool.
-- Until now `default_rate_limit_per_minute` was never read and every key
-  without its own limit got 60 per minute. It now applies: a published
-  config with `0` (or one whose cast turned a typo into 0 before this
-  release) switches the default limit off. Check the value before deploying.
 - `app(ApiKeyAuthenticationService::class)` now resolves with the configured usage
   throttle, IP switch and default rate limit, the bound
   `FailedAttemptLimiterService` and, when bound, `UsageSideEffectContract`. The
@@ -331,7 +338,7 @@ remove.
   of the exception message. Read the message in the application's own
   exception log, if it reports the exception.
 
-## Role suffixes and clearer names (unreleased)
+## Role suffixes and clearer names
 
 Public types follow the fleet role suffixes, including interfaces in Contracts.
 Update class references alongside the contract changes documented above.

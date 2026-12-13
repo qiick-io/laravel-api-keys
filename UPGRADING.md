@@ -3,12 +3,15 @@
 ## 1.0.0-rc.1
 
 - On Laravel 12, upgrade Illuminate to 12.77 or later. Laravel 13 remains supported.
-- Remove zero sentinels from `API_KEYS_FAILED_ATTEMPTS_PER_MINUTE` and
-  `API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE`, including published config and
-  deployment templates. They accept whole numbers in 1–600 and 1–6,000,
-  respectively, and default to 20 and 60 when unset. Boot and `api-keys:check`
-  refuse values outside those ranges. Run the check before rebuilding the
-  configuration cache. Product-code quotas still use the authorizer contract.
+- **Adopter gate.** A product with `API_KEYS_FAILED_ATTEMPTS_PER_MINUTE=0`
+  or `API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE=0` will not boot. Before adopting
+  the RC, check `.env`, `.env.example`, `phpunit.xml`, CI variables and published
+  `config/api-keys.php`. Use a whole number in 1–600 for the failed-attempt
+  limit and 1–6,000 for the default quota, or remove the overrides to use the
+  defaults of 20 and 60. Run `api-keys:check` before rebuilding the configuration
+  cache. If product or test code constructs `FailedAttemptLimiterService`
+  directly, pass a per-IP limit in 1–600. Other product-code quotas still use
+  the authorizer contract.
 - Review [product adoption](#product-adoption-for-10) and the
   [beta schema upgrade](#upgrading-from-a-beta) before deploying.
 

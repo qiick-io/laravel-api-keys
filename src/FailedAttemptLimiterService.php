@@ -15,8 +15,8 @@ use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
  * A null/empty/unparseable client IP does **not** share a bucket (that would
  * lock out everyone behind a misconfigured proxy): the limit is skipped.
  *
- * `maxPerMinute` ≤ 0 disables. Recipes should leave the default (20) on — see
- * README for NAT / shared-egress lockout risk.
+ * `maxPerMinute` accepts 1–600 per client IP and defaults to 20. See the
+ * README for NAT and shared-egress lockout risk.
  *
  * Optional second tier: `maxPerMinutePerIpv6Slash48` (null, the default, is
  * off; otherwise at least 1) also caps failures across a whole IPv6 /48, the usual size of a single allocation. Without it, an
@@ -24,7 +24,11 @@ use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
  */
 final class FailedAttemptLimiterService
 {
+    /** @internal Shared with deployment configuration validation. */
+    public const int MAX_ATTEMPTS_PER_MINUTE = 600;
+
     /**
+     * @throws \InvalidArgumentException when the per-IP limit is outside the deployment range
      * @throws \InvalidArgumentException when the /48 limit is below one (leave it null to turn the tier off)
      */
     public function __construct(
@@ -33,6 +37,10 @@ final class FailedAttemptLimiterService
         private IpAllowlistService $ipAllowlist = new IpAllowlistService,
         private ?int $maxPerMinutePerIpv6Slash48 = null,
     ) {
+        if ($maxPerMinute < 1 || $maxPerMinute > self::MAX_ATTEMPTS_PER_MINUTE) {
+            throw new \InvalidArgumentException('maxPerMinute must be between 1 and '.self::MAX_ATTEMPTS_PER_MINUTE.'.');
+        }
+
         if ($maxPerMinutePerIpv6Slash48 !== null && $maxPerMinutePerIpv6Slash48 < 1) {
             throw new \InvalidArgumentException('maxPerMinutePerIpv6Slash48 must be at least 1, or null to turn the /48 tier off.');
         }
@@ -92,7 +100,7 @@ final class FailedAttemptLimiterService
      */
     private function limitsByBucketKey(?string $clientIp): array
     {
-        $binary = $this->maxPerMinute > 0 ? $this->packedClientIp($clientIp) : null;
+        $binary = $this->packedClientIp($clientIp);
 
         if ($binary === null) {
             return [];

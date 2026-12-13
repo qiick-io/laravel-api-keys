@@ -46,8 +46,6 @@ use Qiick\ApiKeys\TokenCodecService;
  */
 final class ApiKeysServiceProvider extends ServiceProvider
 {
-    private const int MAX_FAILED_ATTEMPTS_PER_MINUTE = 600;
-
     private const int MAX_DEFAULT_RATE_LIMIT_PER_MINUTE = 6_000;
 
     /**
@@ -311,7 +309,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     private function failedAttemptsPerMinute(): int
     {
-        return $this->minuteLimitSetting('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', self::MAX_FAILED_ATTEMPTS_PER_MINUTE);
+        return $this->minuteLimitSetting('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', FailedAttemptLimiterService::MAX_ATTEMPTS_PER_MINUTE);
     }
 
     private function defaultRateLimitPerMinute(): int

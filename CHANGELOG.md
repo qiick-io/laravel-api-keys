@@ -118,6 +118,8 @@ First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.
   or negative remaining attempts.
 - Require a positive, bounded deployment value for both the failed-attempt
   limit and the default per-key quota. The defaults remain 20 and 60 per minute.
+- Refuse failed-attempt limiter instances constructed with a per-IP limit
+  outside the same 1–600 range.
 - Freeze the generic `401 invalid_token` for IP-denied authentication. Keep the
   `ip_not_allowed` factory available for product-owned paths (#149).
 - Rotation keeps no grace (no previous prefix, digest or deadline) when the
@@ -178,6 +180,7 @@ First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.
   used to call "Name" (#121).
 - The `ApiKeyExpiryNoticeSentEvent` docblock no longer promises that the row
   is marked: another run can take the claim in between (#121).
+
 ## [0.3.0-beta.4] - 2026-11-27
 
 Fourth beta: fleet names for events and rate-limit errors, a credential-free

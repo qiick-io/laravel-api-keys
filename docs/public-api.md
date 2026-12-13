@@ -234,6 +234,8 @@ documents each one.
 and defaults to 20. `default_rate_limit_per_minute` accepts 1–6,000 requests
 per key per minute and defaults to 60. The package validates the configured
 values and their environment variables at boot and in `api-keys:check`.
+Direct construction of `FailedAttemptLimiterService` also requires a per-IP
+limit in 1–600 and throws `InvalidArgumentException` outside that range.
 
 `usage_bypass_throttle_on_ip_change` is infrastructure tuning for writes of
 `last_used_*` after successful authentication. It defaults to `true` so

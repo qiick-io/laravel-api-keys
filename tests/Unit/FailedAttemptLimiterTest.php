@@ -94,15 +94,16 @@ it('keeps unresolved client IPs out of any shared failure bucket', function (?st
     'unparseable' => 'not-an-ip',
 ]);
 
-it('disables when maxPerMinute is zero or negative', function (int $maxPerMinute): void {
-    $inner = new FakeAttemptLimiter;
-    $limiter = new FailedAttemptLimiterService($inner, maxPerMinute: $maxPerMinute);
+it('rejects a product limit outside the deployment range', function (int $maxPerMinute): void {
+    expect(fn () => new FailedAttemptLimiterService(new FakeAttemptLimiter, maxPerMinute: $maxPerMinute))
+        ->toThrow(InvalidArgumentException::class, 'maxPerMinute must be between 1 and 600.');
+})->with([0, -1, 601]);
 
-    expect($limiter->countFailure('203.0.113.10'))->toBeTrue()
-        ->and($limiter->countFailure('203.0.113.10'))->toBeTrue()
-        ->and($limiter->isBlocked('203.0.113.10'))->toBeFalse()
-        ->and($inner->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
-})->with([0, -1]);
+it('accepts both inclusive bounds for a product limit', function (int $maxPerMinute): void {
+    $limiter = new FailedAttemptLimiterService(new FakeAttemptLimiter, maxPerMinute: $maxPerMinute);
+
+    expect($limiter->maxPerMinute())->toBe($maxPerMinute);
+})->with([1, 600]);
 
 it('defaults maxPerMinute to 20 and uses the exact v6 bucket prefix', function (): void {
     $inner = new FakeAttemptLimiter;

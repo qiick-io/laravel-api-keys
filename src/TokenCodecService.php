@@ -362,6 +362,27 @@ final class TokenCodecService
     }
 
     /**
+     * Whether a stored row's current secret can verify at all: a supported
+     * `token_version`, a supported `hash_algorithm` and a digest in the form
+     * {@see match()} compares for that algorithm (its own tag, or bare SHA-256).
+     * The grace slot trusts the digest's own tag instead of `hash_algorithm`, so
+     * rotation must move only a digest that passes this check; any other secret
+     * is already refused and must not come back as the previous secret.
+     */
+    public static function isVerifiableCurrentDigest(string $keyHash, string $hashAlgorithm, int $tokenVersion): bool
+    {
+        if (! in_array($tokenVersion, self::SUPPORTED_TOKEN_VERSIONS, true) || ! in_array($hashAlgorithm, self::SUPPORTED_HASH_ALGORITHMS, true)) {
+            return false;
+        }
+
+        // Equivalent mutant: any input gives the same digest length.
+        $hex = '[0-9a-f]{'.strlen(hash($hashAlgorithm, '')).'}'; // @pest-mutate-ignore: EmptyStringToNotEmpty
+
+        return preg_match('/\A\$'.$hashAlgorithm.'\$v=1\$'.$hex.'\z/', $keyHash) === 1
+            || ($hashAlgorithm === self::DEFAULT_HASH_ALGORITHM && preg_match('/\A'.$hex.'\z/', $keyHash) === 1);
+    }
+
+    /**
      * Compare against the exact tagged representation. Bare digests belong to
      * legacy SHA-256 only. The caller adds a dummy comparison on every miss.
      */

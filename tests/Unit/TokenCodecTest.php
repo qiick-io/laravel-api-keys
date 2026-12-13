@@ -481,3 +481,23 @@ it('fails closed on an unknown digest tag, version or encoding', function (Closu
     'base64 encoding' => [fn (string $raw): string => base64_encode($raw)],
     'tag without digest' => [fn (string $raw): string => '$sha256$v=1$'],
 ]);
+
+it('accepts a current digest only in a form match() can verify for its row', function (string $keyHash, string $hashAlgorithm, int $tokenVersion, bool $isVerifiable): void {
+    expect(TokenCodecService::isVerifiableCurrentDigest($keyHash, $hashAlgorithm, $tokenVersion))->toBe($isVerifiable);
+})->with([
+    'tagged sha256' => ['$sha256$v=1$'.hash('sha256', 'x'), 'sha256', 2, true],
+    'tagged sha384' => ['$sha384$v=1$'.hash('sha384', 'x'), 'sha384', 1, true],
+    'tagged sha512' => ['$sha512$v=1$'.hash('sha512', 'x'), 'sha512', 2, true],
+    'bare sha256 on a legacy row' => [hash('sha256', 'x'), 'sha256', 0, true],
+    'unsupported token version' => ['$sha256$v=1$'.hash('sha256', 'x'), 'sha256', 3, false],
+    'negative token version' => ['$sha256$v=1$'.hash('sha256', 'x'), 'sha256', -1, false],
+    'unsupported algorithm' => ['$md5$v=1$'.hash('md5', 'x'), 'md5', 2, false],
+    'tag for another algorithm' => ['$sha256$v=1$'.hash('sha256', 'x'), 'sha512', 2, false],
+    'bare digest on a sha384 row' => [hash('sha384', 'x'), 'sha384', 2, false],
+    'bare sha256 on a sha384 row' => [hash('sha256', 'x'), 'sha384', 2, false],
+    'unknown format version' => ['$sha256$v=2$'.hash('sha256', 'x'), 'sha256', 2, false],
+    'uppercase hex' => ['$sha256$v=1$'.strtoupper(hash('sha256', 'x')), 'sha256', 2, false],
+    'short hex' => ['$sha512$v=1$'.hash('sha256', 'x'), 'sha512', 2, false],
+    'trailing newline' => [hash('sha256', 'x')."\n", 'sha256', 2, false],
+    'leading text' => ['x'.hash('sha256', 'x'), 'sha256', 2, false],
+]);

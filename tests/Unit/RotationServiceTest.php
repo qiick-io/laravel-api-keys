@@ -315,3 +315,43 @@ it('tags the grace digest, returns the new algorithm and normalises rotation tim
         ->and($codec->match($rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
         ->toBe(TokenMatchEnum::Current);
 });
+
+it('rotates with no grace when the current secret cannot verify, so it never comes back as the previous secret', function (Closure $recordFor): void {
+    $codec = rotationCodec([RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00+00:00'))]);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
+    [$record, $plainText] = $recordFor($codec);
+
+    $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), 24);
+
+    expect($rotation->previousKeyHash)->toBeNull()
+        ->and($rotation->previousKeyValidUntil)->toBeNull()
+        ->and($rotation->previousKeyPrefix)->toBeNull()
+        ->and($codec->match($plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
+        ->toBe(TokenMatchEnum::None);
+})->with([
+    'unsupported hash algorithm' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, hashAlgorithm: 'md5'), $issued->plainText];
+    }],
+    'digest tagged for another algorithm' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, hashAlgorithm: 'sha512'), $issued->plainText];
+    }],
+    'bare digest on a sha384 row' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: hash('sha256', $issued->plainText), hashAlgorithm: 'sha384'), $issued->plainText];
+    }],
+    'unsupported token version' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, tokenVersion: 9), $issued->plainText];
+    }],
+    'legacy row with an unsupported token version' => [function (): array {
+        $plainText = 'ek_ABCDEFGHI'.str_repeat('y', 31);
+
+        return [new InMemoryApiKeyRecord(keyPrefix: 'ek_ABCDEFGHI', keyHash: hash('sha256', $plainText), tokenVersion: 9), $plainText];
+    }],
+]);

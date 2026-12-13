@@ -76,6 +76,12 @@ were added; see UPGRADING.md.
 
 ### Security
 
+- Rotation keeps no grace (no previous prefix, digest or deadline) when the
+  current secret cannot verify: an unsupported `token_version` or
+  `hash_algorithm`, or a digest whose form does not fit `hash_algorithm`.
+  Before, such a refused secret worked again as the previous secret for the
+  grace window, because the grace slot reads the digest's own tag. The new
+  `TokenCodecService::isVerifiableCurrentDigest()` states the rule.
 - Digests carry their algorithm and format version. Issuance and rotation
   return the algorithm for the current column. Issuance defaults to SHA-256
   and can select SHA-384 or SHA-512. Verification also accepts legacy bare

@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\PublicSuffixList;
+use Qiick\ApiKeys\PublicSuffixListService;
 
-mutates(PublicSuffixList::class);
+mutates(PublicSuffixListService::class);
 
 it('follows the Public Suffix List rules, private section included', function (string $domain, bool $isPublicSuffix): void {
-    expect(PublicSuffixList::isPublicSuffix($domain))->toBe($isPublicSuffix);
+    expect(PublicSuffixListService::isPublicSuffix($domain))->toBe($isPublicSuffix);
 })->with([
     'top-level domain' => ['com', true],
     'unlisted top-level label (implicit *)' => ['notatld', true],
@@ -25,9 +25,9 @@ it('follows the Public Suffix List rules, private section included', function (s
 
 it('keeps multi-label IDN rules whose UTF-8 bytes include 0x85', function (): void {
     // 公司.cn: "公" is e5 85 ac, and 0x85 is a line break to a byte-wise \R.
-    expect(PublicSuffixList::isPublicSuffix('xn--55qx5d.cn'))->toBeTrue()
-        ->and(PublicSuffixList::isPublicSuffix('xn--55qx5d.hk'))->toBeTrue()
-        ->and(PublicSuffixList::isPublicSuffix('example.xn--55qx5d.cn'))->toBeFalse();
+    expect(PublicSuffixListService::isPublicSuffix('xn--55qx5d.cn'))->toBeTrue()
+        ->and(PublicSuffixListService::isPublicSuffix('xn--55qx5d.hk'))->toBeTrue()
+        ->and(PublicSuffixListService::isPublicSuffix('example.xn--55qx5d.cn'))->toBeFalse();
 });
 
 it('holds only ASCII rules in the bundled snapshot', function (): void {

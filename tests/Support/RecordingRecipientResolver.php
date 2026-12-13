@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Tests\Support;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\ExpiryRecipient;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 
 /**
  * Test double: recipients per key public id, recording the roles it was asked for.
  */
-final class RecordingRecipientResolver implements ExpiryRecipientResolver
+final class RecordingRecipientResolver implements ExpiryRecipientResolverContract
 {
-    /** @var list<list<ExpiryRecipient>> */
+    /** @var list<list<ExpiryRecipientEnum>> */
     public array $requestedRoles = [];
 
     /**
@@ -24,7 +24,7 @@ final class RecordingRecipientResolver implements ExpiryRecipientResolver
         private bool $isYieldedOneByOne = false,
     ) {}
 
-    public function recipientsFor(ApiKeyRecord $record, array $roles): iterable
+    public function recipientsFor(ApiKeyRecordContract $record, array $roles): iterable
     {
         $this->requestedRoles[] = $roles;
         $recipients = $this->recipientsByPublicId[$record->publicId()] ?? [];

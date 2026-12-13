@@ -7,7 +7,7 @@
 # Excluded by docs/decisions/2026-11-24-one-point-zero-checklist.md: interfaces
 # (no executable code), enums without methods, and the Testing namespace.
 #
-# MUTATE_SHARD=i/n runs the i-th of n slices (CI shards). CacheAttemptLimiter's store
+# MUTATE_SHARD=i/n runs the i-th of n slices (CI shards). CacheAttemptLimiterService's store
 # tests need live Redis and Memcached: it runs only when API_KEYS_LIMITER_STORE=both (its own
 # CI job) and is skipped everywhere else. MUTATE_ONLY=<FQCN> runs a single class.
 # MUTATE_SCOPE=changed uses MUTATE_CLASSES, a JSON list of changed source paths.
@@ -67,7 +67,7 @@ while IFS= read -r file; do
     continue
   fi
 
-  if [[ "${class}" == 'Qiick\ApiKeys\CacheAttemptLimiter' && "${API_KEYS_LIMITER_STORE:-}" != 'both' ]]; then
+  if [[ "${class}" == 'Qiick\ApiKeys\CacheAttemptLimiterService' && "${API_KEYS_LIMITER_STORE:-}" != 'both' ]]; then
     continue
   fi
 

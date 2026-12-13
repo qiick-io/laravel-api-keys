@@ -19,17 +19,17 @@ concurrency:
 
 jobs:
   package-matrix:
-    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
-      app-ui-ref: 0d97ae1429a856411c76e6de1ec258cae0eabab6
+      app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
       variant: ${{ github.event.pull_request.base.ref == 'main' && 'full' || 'auto' }}
 
   # Keep all existing check names on both protected branches. On a develop PR
   # the shared plan decides which of those jobs actually install and run tests.
   compatibility-matrix:
-    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
-      app-ui-ref: 0d97ae1429a856411c76e6de1ec258cae0eabab6
+      app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
       variant: full
 
   validation-plan:
@@ -66,8 +66,9 @@ jobs:
               compatibility_variant=full
             fi
             if ! git diff --quiet "$comparison" -- .github/workflows/ci.yml \
-                composer.json composer.lock src/ExpiryNoticeClaimSql.php src/CacheAttemptLimiter.php \
-                src/Erasure tests/Database tests/Erasure; then
+                composer.json composer.lock src/ExpiryNoticeClaimSqlService.php src/CacheAttemptLimiterService.php \
+                src/Erasure src/Export tests/Database tests/Erasure tests/Export tests/Schema \
+                tests/Support; then
               run_databases=true
             fi
             # Tests can exercise classes outside the PR's changed source list.
@@ -132,13 +133,18 @@ jobs:
       - name: Install dependencies
         if: steps.scope.outputs.audit == 'true'
         run: |
+          illuminate_constraint='${{ matrix.laravel == '12' && '^12.77' || '^13.0' }}'
           composer require --dev --no-interaction --no-update "orchestra/testbench:^${{ matrix.testbench }}.0"
           composer require --no-interaction --no-update \
-            "illuminate/console:^${{ matrix.laravel }}.0" \
-            "illuminate/contracts:^${{ matrix.laravel }}.0" \
-            "illuminate/http:^${{ matrix.laravel }}.0" \
-            "illuminate/notifications:^${{ matrix.laravel }}.0" \
-            "illuminate/support:^${{ matrix.laravel }}.0"
+            "illuminate/cache:$illuminate_constraint" \
+            "illuminate/config:$illuminate_constraint" \
+            "illuminate/console:$illuminate_constraint" \
+            "illuminate/container:$illuminate_constraint" \
+            "illuminate/contracts:$illuminate_constraint" \
+            "illuminate/database:$illuminate_constraint" \
+            "illuminate/http:$illuminate_constraint" \
+            "illuminate/notifications:$illuminate_constraint" \
+            "illuminate/support:$illuminate_constraint"
           if [ "${{ matrix.dependency-version }}" = "lowest" ]; then
             composer update --no-interaction --prefer-dist --prefer-lowest --with-all-dependencies
           else
@@ -272,6 +278,10 @@ jobs:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
         include:
           - database:
+              connection: mariadb-10.11
+              engine: mariadb
+              image: mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
+          - database:
               connection: redis
           - database:
               connection: memcached
@@ -313,7 +323,7 @@ jobs:
           exit 1
 
       - name: Start MariaDB
-        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mariadb')
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mariadb' || matrix.database.engine == 'mariadb')
         run: |
           docker run -d --name claim-mariadb \
             -e MARIADB_ROOT_PASSWORD=password \
@@ -381,23 +391,23 @@ jobs:
       - name: Attempt limiter races on the database cache store (${{ matrix.database.connection }})
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_LIMITER_STORE: ${{ matrix.database.connection }}
+          API_KEYS_LIMITER_STORE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_CLAIM_PASSWORD: password
         run: vendor/bin/pest --filter=CacheAttemptLimiterConcurrency
 
       - name: Expiry notice claim CAS (${{ matrix.database.connection }})
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_CLAIM_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_CLAIM_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_CLAIM_PASSWORD: password
         run: vendor/bin/pest --filter=ExpiryNoticeClaimCas
 
       - name: Create the erasure run's private database
-        if: env.RUN_DATABASES == 'true' && (matrix.database.connection == 'mysql' || matrix.database.connection == 'mariadb' || matrix.database.connection == 'pgsql')
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
           ERASURE_DATABASE: api_keys_erasure_${{ github.run_id }}_${{ github.run_attempt }}
         run: |
-          case "${{ matrix.database.connection }}" in
+          case "${{ matrix.database.engine || matrix.database.connection }}" in
             mysql)
               docker exec claim-mysql mysql -uroot -ppassword -e "CREATE DATABASE $ERASURE_DATABASE"
               ;;
@@ -413,10 +423,18 @@ jobs:
       - run: node tests/Erasure/run.mjs
         if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
         env:
-          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.connection }}
+          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
           API_KEYS_ERASURE_DB_PASSWORD: password
 
-  # CacheAttemptLimiter's store branches need live Redis and Memcached, so its
+      # Reference schema types and NO PAD collations, and the GDPR export, on the same private database.
+      - name: Reference schema and export (${{ matrix.database.connection }})
+        run: vendor/bin/pest tests/Schema tests/Export
+        if: env.RUN_DATABASES == 'true' && (matrix.database.connection != 'redis' && matrix.database.connection != 'memcached')
+        env:
+          API_KEYS_ERASURE_DB_ENGINE: ${{ matrix.database.engine || matrix.database.connection }}
+          API_KEYS_ERASURE_DB_PASSWORD: password
+
+  # CacheAttemptLimiterService's store branches need live Redis and Memcached, so its
   # mutation score is gated here instead of in the tests matrix.
   mutate-cache-limiter:
     name: mutate (cache limiter)
@@ -424,7 +442,7 @@ jobs:
     timeout-minutes: 20
     needs: [package-matrix, validation-plan]
     env:
-      RUN_CACHE_MUTATION: ${{ needs.validation-plan.outputs.mutate-scope == 'all' || contains(fromJSON(needs.package-matrix.outputs.mutate-classes), 'src/CacheAttemptLimiter.php') }}
+      RUN_CACHE_MUTATION: ${{ needs.validation-plan.outputs.mutate-scope == 'all' || contains(fromJSON(needs.package-matrix.outputs.mutate-classes), 'src/CacheAttemptLimiterService.php') }}
     steps:
       - name: Checkout
         if: env.RUN_CACHE_MUTATION == 'true'
@@ -459,11 +477,11 @@ jobs:
           echo "Redis or Memcached did not become ready" >&2
           exit 1
 
-      - name: Pest mutate (CacheAttemptLimiter, min 95)
+      - name: Pest mutate (CacheAttemptLimiterService, min 95)
         if: env.RUN_CACHE_MUTATION == 'true'
         env:
           API_KEYS_LIMITER_STORE: both
-          MUTATE_ONLY: Qiick\ApiKeys\CacheAttemptLimiter
+          MUTATE_ONLY: Qiick\ApiKeys\CacheAttemptLimiterService
         run: bash scripts/mutate-per-class.sh
 
   # The one required check for mutation: green only when every shard and the
@@ -483,13 +501,15 @@ jobs:
           fi
 
   # Pinned by commit like every action (1.0 checklist item 7); keep it on the
-  # tag qiick-standards.json "ref" names.
+  # ref qiick-standards.json "ref" names.
   standards:
-    # qiick-io/app-ui v0.15.0
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
     with:
       standards: true
       registry: false
+
+  reuse:
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
 
   nightly-failure:
     needs: [tests, sqlite, databases, mutation-gate, standards]

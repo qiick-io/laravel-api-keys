@@ -4,57 +4,63 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\AuthorizationDecision;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\KeyAuthorizer;
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\RateLimitDecision;
-use Qiick\ApiKeys\ResourceRestrictions;
-use Qiick\ApiKeys\Scope;
-use Qiick\ApiKeys\ScopeSet;
+use Qiick\ApiKeys\AuthorizationDecisionData;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\RateLimitDecisionData;
+use Qiick\ApiKeys\ResourceRestrictionsData;
+use Qiick\ApiKeys\ScopeData;
+use Qiick\ApiKeys\ScopeSetData;
 
 /**
- * @api Configurable {@see KeyAuthorizer} for tests.
+ * @api Configurable {@see KeyAuthorizerContract} for tests.
  *
  * Fail-closed for ownerless and creator-less keys unless the test sets an
- * explicit ceiling (C1: the product decides; the fake stays safe by default).
+ * explicit ceiling (the product decides the ceiling; the fake stays safe by default).
  */
-final class FakeKeyAuthorizer implements KeyAuthorizer
+final class FakeKeyAuthorizer implements KeyAuthorizerContract
 {
     use EnsuresTestingEnvironmentTrait;
 
     /**
      * @param  list<string>  $creatorMayGrant
      * @param  array<string|int, list<string>>  $creatorMayGrantById
-     * @param  list<RateLimitDecision>  $rateLimits
+     * @param  list<RateLimitDecisionData>  $rateLimits
      */
     public function __construct(
-        private AuthorizationDecision $actor = new AuthorizationDecision(true),
-        private AuthorizationDecision $scopes = new AuthorizationDecision(true),
-        private AuthorizationDecision $resources = new AuthorizationDecision(true),
+        private AuthorizationDecisionData $actor = new AuthorizationDecisionData(true),
+        private AuthorizationDecisionData $scopes = new AuthorizationDecisionData(true),
+        private AuthorizationDecisionData $resources = new AuthorizationDecisionData(true),
         private array $rateLimits = [],
         private array $creatorMayGrant = [],
         private array $creatorMayGrantById = [],
         private bool $allowOwnerlessCeiling = false,
+        private AuthorizationDecisionData $credentialCeiling = new AuthorizationDecisionData(false),
     ) {
         self::ensureTestingEnvironment();
     }
 
-    public function authorizeActor(ApiKeyRecord $record, KeyContext $context): AuthorizationDecision
+    public function authorizeActor(ApiKeyRecordContract $record, KeyContextData $context): AuthorizationDecisionData
     {
         return $this->actor;
     }
 
     public function authorizeScopes(
-        ApiKeyRecord $record,
-        ScopeSet $granted,
-        ?Scope $required,
-        KeyContext $context,
-    ): AuthorizationDecision {
+        ApiKeyRecordContract $record,
+        ScopeSetData $granted,
+        ?ScopeData $required,
+        KeyContextData $context,
+    ): AuthorizationDecisionData {
         return $this->scopes;
     }
 
-    public function scopesCreatorMayGrant(ApiKeyRecord $record, array $knownScopes, KeyContext $context): array
+    public function authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSetData $granted, ?ScopeData $required, KeyContextData $context): AuthorizationDecisionData
+    {
+        return $this->credentialCeiling;
+    }
+
+    public function scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContextData $context): array
     {
         $ceilingId = $record->ownerIdentifier() ?? $record->createdByIdentifier();
 
@@ -73,23 +79,23 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
         return $knownScopes;
     }
 
-    public function rateLimit(ApiKeyRecord $record, KeyContext $context): array
+    public function rateLimit(ApiKeyRecordContract $record, KeyContextData $context): array
     {
         return $this->rateLimits;
     }
 
     public function authorizeResources(
-        ApiKeyRecord $record,
-        ResourceRestrictions $resources,
-        KeyContext $context,
-    ): AuthorizationDecision {
+        ApiKeyRecordContract $record,
+        ResourceRestrictionsData $resources,
+        KeyContextData $context,
+    ): AuthorizationDecisionData {
         return $this->resources;
     }
 
     public function denyActor(string $message = 'The API key owner is no longer active.'): self
     {
         $clone = clone $this;
-        $clone->actor = AuthorizationDecision::deny($message);
+        $clone->actor = AuthorizationDecisionData::deny($message);
 
         return $clone;
     }
@@ -97,7 +103,7 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
     public function denyScopes(): self
     {
         $clone = clone $this;
-        $clone->scopes = AuthorizationDecision::deny('ceiling');
+        $clone->scopes = AuthorizationDecisionData::deny('ceiling');
 
         return $clone;
     }
@@ -105,13 +111,13 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
     public function denyResources(): self
     {
         $clone = clone $this;
-        $clone->resources = AuthorizationDecision::deny('resources');
+        $clone->resources = AuthorizationDecisionData::deny('resources');
 
         return $clone;
     }
 
     /**
-     * @param  list<RateLimitDecision>  $rateLimits
+     * @param  list<RateLimitDecisionData>  $rateLimits
      */
     public function withRateLimits(array $rateLimits): self
     {
@@ -119,14 +125,6 @@ final class FakeKeyAuthorizer implements KeyAuthorizer
         $clone->rateLimits = $rateLimits;
 
         return $clone;
-    }
-
-    /**
-     * @deprecated Use {@see withRateLimits()}; kept for short test rewrites.
-     */
-    public function withRateLimit(?RateLimitDecision $rateLimit): self
-    {
-        return $this->withRateLimits($rateLimit === null ? [] : [$rateLimit]);
     }
 
     /**

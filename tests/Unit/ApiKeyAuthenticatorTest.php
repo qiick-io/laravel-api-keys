@@ -9,20 +9,24 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
-use Qiick\ApiKeys\ApiKeyAuthenticator;
-use Qiick\ApiKeys\AuthorizationDecision;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
-use Qiick\ApiKeys\Contracts\UsageSideEffect;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
-use Qiick\ApiKeys\FailedAttemptLimiter;
-use Qiick\ApiKeys\Http\BearerTokenExtractor;
-use Qiick\ApiKeys\Http\KeyContextFactory;
-use Qiick\ApiKeys\IpAllowlist;
-use Qiick\ApiKeys\KeyContext;
-use Qiick\ApiKeys\RateLimitDecision;
-use Qiick\ApiKeys\Scope;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
+use Qiick\ApiKeys\ApiKeyUsageService;
+use Qiick\ApiKeys\AuthorizationDecisionData;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
+use Qiick\ApiKeys\Contracts\UsageSideEffectContract;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\Http\BearerTokenService;
+use Qiick\ApiKeys\Http\KeyContextService;
+use Qiick\ApiKeys\IpAllowlistService;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\RateLimitDecisionData;
+use Qiick\ApiKeys\ScopeData;
+use Qiick\ApiKeys\ScopeSetData;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
 use Qiick\ApiKeys\Testing\DummyMatchProbe;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
@@ -34,18 +38,16 @@ use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
 use Qiick\ApiKeys\Tests\Support\UnavailableAttemptLimiter;
-use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
-use Qiick\ApiKeys\UsageRecorder;
+use Qiick\ApiKeys\TokenCodecService;
 
-mutates(ApiKeyAuthenticator::class);
-mutates(AuthorizationDecision::class);
+mutates(ApiKeyAuthenticationService::class);
+mutates(AuthorizationDecisionData::class);
 
-function makeCodec(?DummyMatchProbe $probe = null): TokenCodec
+function makeCodec(?DummyMatchProbe $probe = null): TokenCodecService
 {
-    return new TokenCodec(
+    return new TokenCodecService(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-api-key-tests!!'),
         onDummyMatch: $probe !== null ? $probe->record(...) : null,
     );
@@ -54,9 +56,9 @@ function makeCodec(?DummyMatchProbe $probe = null): TokenCodec
 /**
  * @param  array{
  *     repository?: FakeApiKeyRepository,
- *     authorizer?: FakeKeyAuthorizer,
- *     limiter?: AttemptLimiter,
- *     failedLimiter?: FailedAttemptLimiter|null,
+ *     authorizer?: KeyAuthorizerContract,
+ *     limiter?: AttemptLimiterContract,
+ *     failedLimiter?: FailedAttemptLimiterService|null,
  *     clock?: FixedClock,
  *     throttle?: int,
  *     bypassIp?: bool,
@@ -67,14 +69,14 @@ function makeCodec(?DummyMatchProbe $probe = null): TokenCodec
  *     probe?: DummyMatchProbe,
  * }  $overrides
  * @return array{
- *     auth: ApiKeyAuthenticator,
- *     codec: TokenCodec,
+ *     auth: ApiKeyAuthenticationService,
+ *     codec: TokenCodecService,
  *     token: string,
  *     prefix: string,
  *     hash: string,
  *     record: InMemoryApiKeyRecord,
  *     repository: FakeApiKeyRepository,
- *     authorizer: FakeKeyAuthorizer,
+ *     authorizer: KeyAuthorizerContract,
  *     limiter: FakeAttemptLimiter,
  *     clock: FixedClock,
  *     now: DateTimeImmutable,
@@ -107,24 +109,27 @@ function authenticator(array $overrides = []): array
         'repository' => $repository,
         'authorizer' => $authorizer,
         'vocabulary' => new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        'ipAllowlist' => new IpAllowlist,
-        'usageRecorder' => new UsageRecorder,
+        'ipAllowlist' => new IpAllowlistService,
+        'usageRecorder' => new ApiKeyUsageService,
         'clock' => $clock,
         'attemptLimiter' => $limiter,
         'failedAttemptLimiter' => $overrides['failedLimiter'] ?? null,
         'exceptionReporter' => $overrides['exceptionReporter'] ?? null,
     ];
+
     if (array_key_exists('throttle', $overrides)) {
         $params['usageThrottleSeconds'] = $overrides['throttle'];
     }
+
     if (array_key_exists('bypassIp', $overrides)) {
         $params['bypassThrottleOnIpChange'] = $overrides['bypassIp'];
     }
+
     if (array_key_exists('defaultRate', $overrides)) {
         $params['defaultRateLimitPerMinute'] = $overrides['defaultRate'];
     }
 
-    $auth = new ApiKeyAuthenticator(...$params);
+    $auth = new ApiKeyAuthenticationService(...$params);
 
     return [
         'auth' => $auth,
@@ -142,18 +147,175 @@ function authenticator(array $overrides = []): array
     ];
 }
 
-function keyContext(?string $ip = '203.0.113.10'): KeyContext
+function keyContext(?string $ip = '203.0.113.10'): KeyContextData
 {
-    return new KeyContext(ip: $ip);
+    return new KeyContextData(ip: $ip, isPerimeterRequired: false);
 }
 
+it('passes a bounded UTF-8 user agent and UTC timestamp to the usage adapter', function (string $userAgent, ?string $expected): void {
+    config(['app.timezone' => 'Europe/Berlin']);
+    $clock = new FixedClock(new DateTimeImmutable('2026-03-29T04:30:00+02:00'));
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator(['clock' => $clock]);
+
+    $auth->authenticate($token, new KeyContextData(ip: '203.0.113.10', userAgent: $userAgent, isPerimeterRequired: false));
+
+    expect($repository->recordedUsages[0]['userAgent'])->toBe($expected)
+        ->and($repository->recordedUsages[0]['usedAt']->format(DateTimeInterface::ATOM))->toBe('2026-03-29T02:30:00+00:00');
+})->with([
+    'long ASCII' => [str_repeat('A', 5000), str_repeat('A', 512)],
+    'multibyte' => [str_repeat('é', 513), str_repeat('é', 512)],
+    'invalid UTF-8' => ["agent\xFF", null],
+    'NUL' => ["agent\0", null],
+]);
+
+it('refuses non-positive stored quotas in any window', function (string $setter, int $quota): void {
+    ['record' => $record] = authenticator();
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator([
+        'record' => $record->{$setter}($quota),
+        'defaultRate' => 0,
+    ]);
+
+    expect(fn () => $auth->authenticate($token, keyContext()))
+        ->toThrow(ApiKeyRejectionException::class, 'API key is not allowed');
+    expect($repository->recordedUsages)->toBe([]);
+})->with(['withRateLimitPerMinute', 'withRateLimitPerDay', 'withRateLimitPerMonth'])
+    ->with([0, -1]);
+
+it('authorizes the request before applying quota and skips usage on quota refusal', function (): void {
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->once()->ordered()->andReturn(AuthorizationDecisionData::allow());
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->once()->ordered()->andReturn(['items:read']);
+    $authorizer->shouldReceive('authorizeScopes')->once()->ordered()->andReturn(AuthorizationDecisionData::allow());
+    $authorizer->shouldReceive('rateLimit')->once()->ordered()->andReturn([]);
+    $limiter = new FakeAttemptLimiter;
+    $limiter->hit(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'42');
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator([
+        'authorizer' => $authorizer,
+        'limiter' => $limiter,
+        'defaultRate' => 1,
+    ]);
+
+    try {
+        $auth->authenticate($token, keyContext());
+        $this->fail('Expected quota refusal.');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->getStatusCode())->toBe(429)
+            ->and($repository->recordedUsages)->toBe([]);
+    }
+});
+
+it('enforces the inner restrictions of a previously double-encoded row', function (string $method, bool $isAllowed): void {
+    $restrictions = json_encode(json_encode(['v' => 1, 'request' => ['methods' => ['GET']]], JSON_THROW_ON_ERROR), JSON_THROW_ON_ERROR);
+    ['record' => $record] = authenticator();
+    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record->withRestrictions($restrictions)]);
+    $authenticate = fn () => $auth->authenticate($token, new KeyContextData(ip: null, method: $method, isPerimeterRequired: false));
+
+    if ($isAllowed) {
+        expect($authenticate()->record->publicId())->toBe($record->publicId());
+    } else {
+        expect($authenticate)->toThrow(ApiKeyRejectionException::class, 'API key is not allowed');
+    }
+})->with([['GET', true], ['POST', false]]);
+
+it('verifies a valid version-one token when the row records a supported version-two shape', function (): void {
+    $issued = makeCodec()->issue(tokenVersion: 1);
+    $record = new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, tokenVersion: 2);
+    ['auth' => $auth] = authenticator(['record' => $record]);
+
+    expect($auth->authenticate($issued->plainText, keyContext())->record)->toBe($record);
+});
+
+it('allows a bound key only when the owner scopes and the live credential perimeter both allow the request', function (?string $organisationId): void {
+    $issued = makeCodec()->issue();
+    $ceilingPrincipalId = '0195d7a4-6bd6-7000-8000-000000000001';
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:write', 'files:read'],
+        organisationId: $organisationId,
+        ceilingPrincipalId: $ceilingPrincipalId,
+    );
+    $context = new KeyContextData(ip: '203.0.113.10', organisationId: $organisationId, isPerimeterRequired: $organisationId === null);
+    $read = ScopeData::tryFromString('items:read');
+    $write = ScopeData::tryFromString('items:write');
+    $issuerScopes = ['items:read'];
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->with($record, $context)->times(3)->andReturn(new AuthorizationDecisionData(true));
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->times(3)->andReturn($issuerScopes);
+    $authorizer->shouldReceive('authorizeScopes')->twice()->andReturn(new AuthorizationDecisionData(true));
+    $hasIssuerScopes = Mockery::on(fn (ScopeSetData $scopes): bool => $scopes->values() === $issuerScopes);
+    $authorizer->shouldReceive('authorizeCredentialCeiling')
+        ->with($record, $hasIssuerScopes, $read, $context)->once()->andReturn(new AuthorizationDecisionData(true));
+    $authorizer->shouldReceive('authorizeCredentialCeiling')
+        ->with($record, $hasIssuerScopes, null, $context)->once()->andReturn(new AuthorizationDecisionData(false));
+    $authorizer->shouldReceive('rateLimit')->with($record, $context)->once()->andReturn([]);
+    ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+
+    $result = $auth->authenticate($token, $context, $read);
+    expect($result->record->ceilingPrincipalId())->toBe($ceilingPrincipalId)
+        ->and($result->grantedScopes->valuesOfferedToAuthorizer())->toBe($issuerScopes)
+        ->and(fn () => $auth->authenticate($token, $context, $write))
+        ->toThrow(ApiKeyRejectionException::class, ApiKeyRejectionException::insufficientScope('items:write')->getMessage());
+
+    // The next authorization re-evaluates the perimeter even without legacy
+    // resource restrictions or a route-specific coarse scope.
+    expect(fn () => $auth->authenticate($token, $context))->toThrow(function (ApiKeyRejectionException $exception): void {
+        expect($exception->errorCode())->toBe('request_not_allowed');
+    })->and($repository->recordedUsages)->toHaveCount(1);
+})->with([
+    'tenant' => ['0195d7a4-6bd6-7000-8000-000000000002'],
+    'installation' => [null],
+]);
+
+it('refuses invalid credential bindings before consulting product policy', function (
+    ?string $storedOrganisationId,
+    ?string $verifiedOrganisationId,
+    ?string $ceilingPrincipalId,
+    bool $isPerimeterRequired,
+): void {
+    $issued = makeCodec()->issue();
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        organisationId: $storedOrganisationId,
+        ceilingPrincipalId: $ceilingPrincipalId,
+    );
+    $context = new KeyContextData(ip: '203.0.113.10', organisationId: $verifiedOrganisationId, isPerimeterRequired: $isPerimeterRequired);
+    $authorizer = new FakeKeyAuthorizer(
+        actor: new AuthorizationDecisionData(false, 'Product policy was consulted.'),
+        credentialCeiling: new AuthorizationDecisionData(true),
+    );
+    $failures = new FakeAttemptLimiter;
+    ['auth' => $auth, 'token' => $token] = authenticator([
+        'record' => $record,
+        'authorizer' => $authorizer,
+        'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: 1),
+    ]);
+
+    expect(fn () => $auth->authenticate($token, $context))->toThrow(function (ApiKeyRejectionException $exception): void {
+        expect($exception->errorCode())->toBe('invalid_token')
+            ->and($exception->getMessage())->toBe(ApiKeyRejectionException::invalidToken()->getMessage())
+            ->and($exception->getHeaders())->toBe(ApiKeyRejectionException::invalidToken()->getHeaders());
+    })->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
+})->with([
+    'different tenant' => ['0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000002', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'tenant key in installation' => ['0195d7a4-6bd6-7000-8000-000000000001', null, '0195d7a4-6bd6-7000-8000-000000000003', false],
+    'installation key in tenant' => [null, '0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000003', false],
+    'invalid tenant' => ['invalid', 'invalid', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'uppercase tenant' => ['0195D7A4-6BD6-7000-8000-000000000001', '0195D7A4-6BD6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000003', true],
+    'tenant key missing ceiling' => ['0195d7a4-6bd6-7000-8000-000000000001', '0195d7a4-6bd6-7000-8000-000000000001', null, false],
+    'installation perimeter missing ceiling' => [null, null, null, true],
+    'invalid ceiling' => [null, null, 'invalid', false],
+    'uppercase ceiling' => [null, null, '0195D7A4-6BD6-7000-8000-000000000003', false],
+]);
+
 it('authenticates a valid current secret and records usage', function (): void {
-    $sideEffect = new class implements UsageSideEffect
+    $sideEffect = new class implements UsageSideEffectContract
     {
         public ?bool $wasFirstUse = null;
 
         public function afterRecorded(
-            ApiKeyRecord $record,
+            ApiKeyRecordContract $record,
             ?string $ip,
             ?string $userAgent,
             bool $wasFirstUse,
@@ -172,13 +334,13 @@ it('authenticates a valid current secret and records usage', function (): void {
     );
     $repository = new FakeApiKeyRepository([$record]);
     $limiter = new FakeAttemptLimiter;
-    $auth = new ApiKeyAuthenticator(
+    $auth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $repository,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
         attemptLimiter: $limiter,
         usageSideEffect: $sideEffect,
@@ -189,17 +351,17 @@ it('authenticates a valid current secret and records usage', function (): void {
     expect($result->record->id())->toBe('42')
         ->and($result->usedPreviousSecret)->toBeFalse()
         ->and($result->legacyMatcherClass)->toBeNull()
-        ->and($result->grantedScopes->allows(Scope::tryFromString('items:read')))->toBeTrue()
+        ->and($result->grantedScopes->allows(ScopeData::tryFromString('items:read')))->toBeTrue()
         ->and($repository->recordedUsages)->toHaveCount(1)
-        ->and($limiter->hitsFor('api-key:42'))->toBe(1)
+        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1)
         ->and($sideEffect->wasFirstUse)->toBeTrue();
 });
 
 it('authenticates a real Externa ek_+9+31 legacy token', function (): void {
     $matcher = RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00+00:00'));
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-api-key-tests!!'),
         legacyMatchers: [$matcher],
     );
@@ -210,13 +372,13 @@ it('authenticates a real Externa ek_+9+31 legacy token', function (): void {
         keyHash: hash('sha256', $legacyPlain),
         scopes: ['items:read'],
     );
-    $auth = new ApiKeyAuthenticator(
+    $auth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: new FakeApiKeyRepository([$record]),
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock(new DateTimeImmutable('2026-01-15T12:00:00+00:00')),
         attemptLimiter: new FakeAttemptLimiter,
         defaultRateLimitPerMinute: 0,
@@ -229,7 +391,7 @@ it('authenticates a real Externa ek_+9+31 legacy token', function (): void {
         ->and($result->usedPreviousSecret)->toBeFalse();
 
     expect(fn () => $auth->authenticate('ek_ABCDEFGHI', keyContext()))
-        ->toThrow(ApiKeyRejection::class);
+        ->toThrow(ApiKeyRejectionException::class);
 });
 
 it('accepts the previous secret inside the grace window (A3)', function (): void {
@@ -262,16 +424,16 @@ it('accepts the previous secret inside the grace window (A3)', function (): void
 it('challenges a request without credentials without a Bearer error and still counts the refusal', function (): void {
     $failures = new FakeAttemptLimiter;
     $fixture = authenticator([
-        'failedLimiter' => new FailedAttemptLimiter($failures, maxPerMinute: 2),
+        'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: 2),
     ]);
-    $extractor = new BearerTokenExtractor;
+    $extractor = new BearerTokenService;
     $ip = '203.0.113.10';
 
     $challenge = function (Request $request) use ($extractor, $fixture): JsonResponse {
         try {
-            $fixture['auth']->authenticate($extractor->fromRequest($request) ?? '', KeyContextFactory::fromRequest($request));
+            $fixture['auth']->authenticate($extractor->fromRequest($request) ?? '', KeyContextService::fromRequest($request));
             $this->fail('expected an authentication refusal');
-        } catch (ApiKeyRejection $rejection) {
+        } catch (ApiKeyRejectionException $rejection) {
             return $rejection->render();
         }
     };
@@ -286,7 +448,7 @@ it('challenges a request without credentials without a Bearer error and still co
         ->and($missing->headers->get('WWW-Authenticate'))->toBe('Bearer realm="api-keys"')
         ->and($missing->getData(true))->toBe($malformed->getData(true))
         ->and($malformed->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
-        ->and($failures->hitsFor('api-key-failures:v4:'.$ip))->toBe(2);
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:'.$ip))->toBe(2);
 });
 
 it('returns identical invalid_token for format-miss and hash-miss (A2b)', function (): void {
@@ -295,11 +457,11 @@ it('returns identical invalid_token for format-miss and hash-miss (A2b)', functi
     try {
         $fixture['auth']->authenticate('not-a-token', keyContext());
         $this->fail('expected format miss');
-    } catch (ApiKeyRejection $formatMiss) {
+    } catch (ApiKeyRejectionException $formatMiss) {
         try {
             $fixture['auth']->authenticate($fixture['prefix'].str_repeat('x', 32), keyContext());
             $this->fail('expected hash miss');
-        } catch (ApiKeyRejection $hashMiss) {
+        } catch (ApiKeyRejectionException $hashMiss) {
             expect($formatMiss->render()->getData(true))->toBe($hashMiss->render()->getData(true))
                 ->and($formatMiss->render()->headers->get('WWW-Authenticate'))
                 ->toBe($hashMiss->render()->headers->get('WWW-Authenticate'))
@@ -318,7 +480,7 @@ it('rejects with invalid_token and a dummy compare when the prefix has no candid
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
             ->and($rejection->getMessage())->toBe('The API key is not valid.');
     }
@@ -345,7 +507,7 @@ it('denies revoked and expired keys after a successful match (A3b)', function ()
     try {
         $revokedOnly['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected revoked rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
             ->and($rejection->getMessage())->toBe('The API key has been revoked.');
     }
@@ -367,7 +529,7 @@ it('denies revoked and expired keys after a successful match (A3b)', function ()
     try {
         $expiredOnly['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected expired rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getMessage())->toBe('The API key has expired.');
     }
 
@@ -391,7 +553,7 @@ it('denies revoked and expired keys after a successful match (A3b)', function ()
     ]);
 
     expect(fn () => $revokedPrevious['auth']->authenticate($old->plainText, keyContext()))
-        ->toThrow(ApiKeyRejection::class);
+        ->toThrow(ApiKeyRejectionException::class);
 });
 
 it('denies when the actor authorizer refuses (401 invalid_token)', function (): void {
@@ -403,7 +565,7 @@ it('denies when the actor authorizer refuses (401 invalid_token)', function (): 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('invalid_token')
             ->and($rejection->getMessage())->toBe('owner inactive');
     }
@@ -428,9 +590,47 @@ it('checks IP before scopes when both would fail (A7)', function (): void {
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext('203.0.113.10'));
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
+});
+
+it('treats a disallowed IP like a lookup miss for every key state (A7)', function (): void {
+    $seed = authenticator();
+    $previous = $seed['codec']->reissueForPrefix($seed['prefix']);
+    $record = $seed['record']->withIpAllowlist(['198.51.100.0/24']);
+    $inGrace = $record->withPrevious($previous->keyHash, $seed['now']->modify('+1 hour'));
+    $elapsed = $seed['now']->modify('-1 second');
+    $failures = new FakeAttemptLimiter;
+    $cases = [
+        [$record, $seed['token']],
+        [$inGrace, $previous->plainText],
+        [$record->withPrevious($previous->keyHash, $elapsed), $previous->plainText],
+        [$record, $previous->plainText],
+        [$record->withExpiresAt($elapsed), $seed['token']],
+        [$record->withRevokedAt($elapsed), $seed['token']],
+        [$record, $seed['codec']->issue()->plainText],
+    ];
+
+    foreach ($cases as [$candidate, $token]) {
+        $fixture = authenticator([
+            'record' => $candidate,
+            'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: count($cases)),
+        ]);
+
+        try {
+            $fixture['auth']->authenticate($token, keyContext());
+            $this->fail('expected invalid token');
+        } catch (ApiKeyRejectionException $rejection) {
+            $response = $rejection->render();
+            expect($rejection->getMessage())->toBe('The API key is not valid.')
+                ->and($rejection->errorCode())->toBe('invalid_token')
+                ->and($response->getStatusCode())->toBe(401)
+                ->and($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"');
+        }
+    }
+
+    expect($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(count($cases));
 });
 
 it('returns 403 insufficient_scope for empty scopes, never 401 (A8)', function (): void {
@@ -452,7 +652,7 @@ it('returns 403 insufficient_scope for empty scopes, never 401 (A8)', function (
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getStatusCode())->toBe(403)
             ->and($rejection->errorCode())->toBe('insufficient_scope');
     }
@@ -460,7 +660,7 @@ it('returns 403 insufficient_scope for empty scopes, never 401 (A8)', function (
 
 it('enforces required scope and authorizer ceiling (A6)', function (): void {
     $fixture = authenticator(['defaultRate' => 0]);
-    $required = Scope::tryFromString('items:write');
+    $required = ScopeData::tryFromString('items:write');
 
     $ok = $fixture['auth']->authenticate($fixture['token'], keyContext(), $required);
     expect($ok->grantedScopes->allows($required))->toBeTrue();
@@ -469,10 +669,10 @@ it('enforces required scope and authorizer ceiling (A6)', function (): void {
         $fixture['auth']->authenticate(
             $fixture['token'],
             keyContext(),
-            Scope::tryFromString('files:read'),
+            ScopeData::tryFromString('files:read'),
         );
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope')
             ->and($rejection->render()->getData(true)['scope'])->toBe('files:read');
     }
@@ -483,14 +683,14 @@ it('enforces required scope and authorizer ceiling (A6)', function (): void {
     ]);
 
     try {
-        $ceiling['auth']->authenticate($ceiling['token'], keyContext(), Scope::tryFromString('items:read'));
+        $ceiling['auth']->authenticate($ceiling['token'], keyContext(), ScopeData::tryFromString('items:read'));
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope');
     }
 });
 
-it('rate-limits with default api-key:{id} bucket and rejects over limit (A17)', function (): void {
+it('rate-limits with default api-keys:v1:key:{id} bucket and rejects over limit (A17)', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
@@ -500,12 +700,12 @@ it('rate-limits with default api-key:{id} bucket and rejects over limit (A17)', 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(2);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(2);
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rate limit');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getStatusCode())->toBe(429)
             ->and($rejection->errorCode())->toBe('too_many_requests')
             ->and($rejection->render()->headers->get('Retry-After'))->not->toBeNull();
@@ -516,15 +716,15 @@ it('uses the authorizer rate-limit decision when provided', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
-        'authorizer' => (new FakeKeyAuthorizer)->withRateLimit(
-            new RateLimitDecision('custom-bucket', 1, 30),
-        ),
+        'authorizer' => (new FakeKeyAuthorizer)->withRateLimits([
+            new RateLimitDecisionData('custom-bucket', 1, 30),
+        ]),
     ]);
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
     expect($limiter->hitsFor('custom-bucket'))->toBe(1)
-        ->and($limiter->hitsFor('api-key:42'))->toBe(0);
+        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
 });
 
 it('skips rate limiting when default is 0 and authorizer returns null', function (): void {
@@ -536,7 +736,7 @@ it('skips rate limiting when default is 0 and authorizer returns null', function
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(0);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
 });
 
 it('throttles usage writes and bypasses on IP change (A12)', function (): void {
@@ -577,7 +777,7 @@ it('never puts the presented token into rejection output (A14)', function (): vo
         try {
             $fixture['auth']->authenticate($presented, keyContext());
             $this->fail('expected rejection');
-        } catch (ApiKeyRejection $rejection) {
+        } catch (ApiKeyRejectionException $rejection) {
             $json = json_encode($rejection->render()->getData(true), JSON_THROW_ON_ERROR);
             expect($rejection->getMessage())->not->toContain($token)
                 ->and($json)->not->toContain($token)
@@ -586,11 +786,11 @@ it('never puts the presented token into rejection output (A14)', function (): vo
     }
 });
 
-it('builds AuthorizationDecision allow and deny helpers', function (): void {
-    expect(AuthorizationDecision::allow()->allowed)->toBeTrue()
-        ->and(AuthorizationDecision::allow()->denialMessage)->toBeNull()
-        ->and(AuthorizationDecision::deny('nope')->allowed)->toBeFalse()
-        ->and(AuthorizationDecision::deny('nope')->denialMessage)->toBe('nope');
+it('builds AuthorizationDecisionData allow and deny helpers', function (): void {
+    expect(AuthorizationDecisionData::allow()->allowed)->toBeTrue()
+        ->and(AuthorizationDecisionData::allow()->denialMessage)->toBeNull()
+        ->and(AuthorizationDecisionData::deny('nope')->allowed)->toBeFalse()
+        ->and(AuthorizationDecisionData::deny('nope')->denialMessage)->toBe('nope');
 });
 
 it('keeps the first matching candidate when several share a prefix', function (): void {
@@ -640,7 +840,7 @@ it('treats expiresAt equal to now as expired', function (): void {
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected expired');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getMessage())->toBe('The API key has expired.');
     }
 });
@@ -664,8 +864,8 @@ it('denies a null client IP against a non-empty allowlist', function (): void {
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext(null));
         $this->fail('expected ip denial');
-    } catch (ApiKeyRejection $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
 });
 
@@ -678,7 +878,7 @@ it('maps authorizer scope denial without a required scope to noUsableScopes', fu
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope')
             ->and($rejection->getMessage())->toBe('The API key holds no scopes.');
     }
@@ -703,12 +903,12 @@ it('prefers the record rate_limit_per_minute over the package default', function
     ]);
 
     $auth['auth']->authenticate($fixture['token'], keyContext());
-    expect($limiter->hitsFor('api-key:99'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:99'))->toBe(1);
 
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rate limit');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('too_many_requests');
     }
 });
@@ -779,7 +979,7 @@ it('runs performDummyMatch when no candidates match the prefix', function (): vo
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection) {
+    } catch (ApiKeyRejectionException) {
         expect($probe->calls)->toBe(1);
     }
 });
@@ -805,8 +1005,8 @@ it('narrows grantedScopes to the owner ceiling before highest-per-resource (A6)'
     $result = $auth['auth']->authenticate($fixture['token'], keyContext());
 
     expect($result->grantedScopes->values())->toBe(['items:read'])
-        ->and($result->grantedScopes->allows(Scope::tryFromString('items:read')))->toBeTrue()
-        ->and($result->grantedScopes->allows(Scope::tryFromString('items:write')))->toBeFalse();
+        ->and($result->grantedScopes->allows(ScopeData::tryFromString('items:read')))->toBeTrue()
+        ->and($result->grantedScopes->allows(ScopeData::tryFromString('items:write')))->toBeFalse();
 });
 
 it('dedupes grantedScopes when stored read+write both demote to read', function (): void {
@@ -848,7 +1048,7 @@ it('fail-closes when the key has no owner and no creator', function (): void {
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('insufficient_scope');
     }
 });
@@ -858,7 +1058,7 @@ it('keeps authentication when recordUsage throws (audit stamp must not 500)', fu
     $fixture = authenticator(['defaultRate' => 0]);
 
     $matching = authenticator([
-        'repository' => new class($fixture['hash'], $fixture['prefix']) implements ApiKeyRepository
+        'repository' => new class($fixture['hash'], $fixture['prefix']) implements ApiKeyRepositoryContract
         {
             public function __construct(private string $hash, private string $prefix) {}
 
@@ -872,34 +1072,34 @@ it('keeps authentication when recordUsage throws (audit stamp must not 500)', fu
                 )];
             }
 
-            public function findByPublicId(string $publicId): ?ApiKeyRecord
+            public function findByPublicId(string $publicId): ?ApiKeyRecordContract
             {
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
 
-            public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+            public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
             {
                 return false;
             }
 
-            public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+            public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
             {
                 return true;
             }
 
-            public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void {}
+            public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void {}
 
             public function findActiveLegacy(): iterable
             {
                 return [];
             }
 
-            public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
+            public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
             {
                 throw new RuntimeException('usage write failed');
             }
@@ -949,46 +1149,46 @@ it('never leaks the presented token via SensitiveParameter in traces (A14)', fun
     try {
         $fixture['auth']->authenticate($token.'-bad', keyContext());
         $this->fail('expected rejection');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         $assertClean($rejection);
     }
 
     $exploding = authenticator([
-        'repository' => new class implements ApiKeyRepository
+        'repository' => new class implements ApiKeyRepositoryContract
         {
             public function findCandidatesByPrefix(string $keyPrefix): iterable
             {
                 throw new RuntimeException('repository boom');
             }
 
-            public function findByPublicId(string $publicId): ?ApiKeyRecord
+            public function findByPublicId(string $publicId): ?ApiKeyRecordContract
             {
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
 
-            public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+            public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
             {
                 return false;
             }
 
-            public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+            public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
             {
                 return true;
             }
 
-            public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void {}
+            public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void {}
 
             public function findActiveLegacy(): iterable
             {
                 return [];
             }
 
-            public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
+            public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
         },
         'token' => $token,
         'defaultRate' => 0,
@@ -1004,7 +1204,7 @@ it('never leaks the presented token via SensitiveParameter in traces (A14)', fun
 
 it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function (): void {
     $limiter = new FakeAttemptLimiter;
-    $failed = new FailedAttemptLimiter($limiter, maxPerMinute: 2);
+    $failed = new FailedAttemptLimiterService($limiter, maxPerMinute: 2);
     $fixture = authenticator([
         'failedLimiter' => $failed,
         'defaultRate' => 0,
@@ -1012,26 +1212,27 @@ it('applies the pre-auth failed-attempt limiter on 401 paths (A15)', function ()
 
     try {
         $fixture['auth']->authenticate('bad-1', keyContext('203.0.113.10'));
-    } catch (ApiKeyRejection) {
-    }
-    try {
-        $fixture['auth']->authenticate('bad-2', keyContext('203.0.113.10'));
-    } catch (ApiKeyRejection) {
+    } catch (ApiKeyRejectionException) {
     }
 
-    expect($limiter->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(2);
+    try {
+        $fixture['auth']->authenticate('bad-2', keyContext('203.0.113.10'));
+    } catch (ApiKeyRejectionException) {
+    }
+
+    expect($limiter->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(2);
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext('203.0.113.10'));
         $this->fail('expected rate limit');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->errorCode())->toBe('too_many_requests')
             ->and($rejection->getStatusCode())->toBe(429);
     }
 });
 
-it('hits the failed-attempt brake on every 401 path', function (): void {
-    $bucket = 'api-key-failures:v4:203.0.113.10';
+it('counts revoked and expired credentials and other unusable tokens as failed attempts', function (): void {
+    $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $now = new DateTimeImmutable('2026-01-15 12:00:00');
 
     $assertHit = function (callable $build) use ($bucket): void {
@@ -1042,25 +1243,27 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
 
     $assertHit(function (FakeAttemptLimiter $limiter) use ($now): void {
         $auth = authenticator([
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate('not-a-token', keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 
     $assertHit(function (FakeAttemptLimiter $limiter) use ($now): void {
         $auth = authenticator([
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['prefix'].str_repeat('x', 32), keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 
@@ -1076,13 +1279,14 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
                 ))->withRevokedAt($now->modify('-1 minute')),
             ]),
             'token' => $base['token'],
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($base['token'], keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 
@@ -1098,39 +1302,42 @@ it('hits the failed-attempt brake on every 401 path', function (): void {
                 ))->withExpiresAt($now->modify('-1 second')),
             ]),
             'token' => $base['token'],
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($base['token'], keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 
     $assertHit(function (FakeAttemptLimiter $limiter) use ($now): void {
         $auth = authenticator([
             'authorizer' => (new FakeKeyAuthorizer)->denyActor('gone'),
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['token'], keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 
     $assertHit(function (FakeAttemptLimiter $limiter) use ($now): void {
         $auth = authenticator([
             'repository' => new FakeApiKeyRepository([]),
-            'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+            'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
             'defaultRate' => 0,
             'clock' => new FixedClock($now),
         ]);
+
         try {
             $auth['auth']->authenticate($auth['token'], keyContext());
-        } catch (ApiKeyRejection) {
+        } catch (ApiKeyRejectionException) {
         }
     });
 });
@@ -1149,13 +1356,13 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     ))->withLastUsed($now->modify('-59 seconds'), '203.0.113.10');
 
     $repository = new FakeApiKeyRepository([$record]);
-    $auth = new ApiKeyAuthenticator(
+    $auth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $repository,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock($now),
         attemptLimiter: $limiter,
     );
@@ -1163,7 +1370,7 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     // Default throttle 60: 59s elapsed, same IP → no usage write (kills Decrement 60→59).
     $auth->authenticate($issued->plainText, keyContext('203.0.113.10'));
     expect($repository->recordedUsages)->toHaveCount(0)
-        ->and($limiter->lastDecaySeconds['api-key:42'])->toBe(60);
+        ->and($limiter->lastDecaySeconds['api-keys:v1:key:42'])->toBe(60);
 
     // Exactly 60s elapsed must record under default 60 (kills Increment 60→61).
     $boundaryRecord = (new InMemoryApiKeyRecord(
@@ -1173,13 +1380,13 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
         scopes: ['items:read'],
     ))->withLastUsed($now->modify('-60 seconds'), '203.0.113.10');
     $boundaryRepo = new FakeApiKeyRepository([$boundaryRecord]);
-    $atBoundary = new ApiKeyAuthenticator(
+    $atBoundary = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $boundaryRepo,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock($now),
         attemptLimiter: new FakeAttemptLimiter,
     );
@@ -1192,13 +1399,13 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
 
     // Fresh limiter for the default rate=60 ceiling (tooMany when hits >= 60).
     $rateLimiter = new FakeAttemptLimiter;
-    $rateAuth = new ApiKeyAuthenticator(
+    $rateAuth = new ApiKeyAuthenticationService(
         codec: $codec,
         repository: $repository,
         authorizer: new FakeKeyAuthorizer,
         vocabulary: new ArrayScopeVocabulary(['items:read', 'items:write', 'files:read']),
-        ipAllowlist: new IpAllowlist,
-        usageRecorder: new UsageRecorder,
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
         clock: new FixedClock($now),
         attemptLimiter: $rateLimiter,
     );
@@ -1206,12 +1413,12 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     for ($i = 0; $i < 60; $i++) {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
     }
-    expect($rateLimiter->hitsFor('api-key:42'))->toBe(60);
+    expect($rateLimiter->hitsFor('api-keys:v1:key:42'))->toBe(60);
 
     try {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
         $this->fail('expected rate limit');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getStatusCode())->toBe(429)
             ->and($rejection->render()->headers->get('X-RateLimit-Remaining'))->toBe('0');
     }
@@ -1285,8 +1492,8 @@ it('passes the real client IP into the allowlist (null coalesce is load-bearing)
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext('198.51.100.1'));
         $this->fail('expected IP denial');
-    } catch (ApiKeyRejection $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
 });
 
@@ -1309,7 +1516,7 @@ it('reports usage failures via the Laravel report() helper when no reporter is w
     $fixture = authenticator(['defaultRate' => 0]);
 
     $matching = authenticator([
-        'repository' => new class($fixture['hash'], $fixture['prefix']) implements ApiKeyRepository
+        'repository' => new class($fixture['hash'], $fixture['prefix']) implements ApiKeyRepositoryContract
         {
             public function __construct(private string $hash, private string $prefix) {}
 
@@ -1323,34 +1530,34 @@ it('reports usage failures via the Laravel report() helper when no reporter is w
                 )];
             }
 
-            public function findByPublicId(string $publicId): ?ApiKeyRecord
+            public function findByPublicId(string $publicId): ?ApiKeyRecordContract
             {
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
 
-            public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+            public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
             {
                 return false;
             }
 
-            public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+            public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
             {
                 return true;
             }
 
-            public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void {}
+            public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void {}
 
             public function findActiveLegacy(): iterable
             {
                 return [];
             }
 
-            public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
+            public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void
             {
                 throw new RuntimeException('usage write failed');
             }
@@ -1367,7 +1574,7 @@ it('reports usage failures via the Laravel report() helper when no reporter is w
 
 it('asserts remaining=0 on the pre-auth failed-attempt 429', function (): void {
     $limiter = new FakeAttemptLimiter;
-    $failed = new FailedAttemptLimiter($limiter, maxPerMinute: 1);
+    $failed = new FailedAttemptLimiterService($limiter, maxPerMinute: 1);
     $fixture = authenticator([
         'failedLimiter' => $failed,
         'defaultRate' => 0,
@@ -1375,13 +1582,13 @@ it('asserts remaining=0 on the pre-auth failed-attempt 429', function (): void {
 
     try {
         $fixture['auth']->authenticate('bad', keyContext('203.0.113.10'));
-    } catch (ApiKeyRejection) {
+    } catch (ApiKeyRejectionException) {
     }
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext('203.0.113.10'));
         $this->fail('expected rate limit');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->render()->headers->get('X-RateLimit-Remaining'))->toBe('0');
     }
 });
@@ -1389,43 +1596,43 @@ it('asserts remaining=0 on the pre-auth failed-attempt 429', function (): void {
 it('does not count repository exceptions as failed attempts', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
-        'repository' => new class implements ApiKeyRepository
+        'repository' => new class implements ApiKeyRepositoryContract
         {
             public function findCandidatesByPrefix(string $keyPrefix): iterable
             {
                 throw new RuntimeException('db down');
             }
 
-            public function findByPublicId(string $publicId): ?ApiKeyRecord
+            public function findByPublicId(string $publicId): ?ApiKeyRecordContract
             {
                 return null;
             }
 
-            public function expiringUnnotified(DateTimeImmutable $until): iterable
+            public function expiringUnnotified(DateTimeImmutable $from, DateTimeImmutable $until): iterable
             {
                 return [];
             }
 
-            public function markExpiryNotified(ApiKeyRecord $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
+            public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
             {
                 return false;
             }
 
-            public function claimExpiryNotice(ApiKeyRecord $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
+            public function claimExpiryNotice(ApiKeyRecordContract $record, DateTimeImmutable $now, int $leaseSeconds, string $claimToken): bool
             {
                 return true;
             }
 
-            public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void {}
+            public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void {}
 
             public function findActiveLegacy(): iterable
             {
                 return [];
             }
 
-            public function recordUsage(ApiKeyRecord $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
+            public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
         },
-        'failedLimiter' => new FailedAttemptLimiter($limiter, 20),
+        'failedLimiter' => new FailedAttemptLimiterService($limiter, 20),
         'defaultRate' => 0,
     ]);
 
@@ -1433,15 +1640,15 @@ it('does not count repository exceptions as failed attempts', function (): void 
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected repository boom');
     } catch (RuntimeException) {
-        expect($limiter->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(0);
+        expect($limiter->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
     }
 });
 
-it('hands the brake slot back when the key authenticates or is refused for a non-credential reason', function (): void {
-    $bucket = 'api-key-failures:v4:203.0.113.10';
+it('counts IP denials against the failure budget and leaves authenticated requests uncounted', function (): void {
+    $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
-        'failedLimiter' => new FailedAttemptLimiter($limiter, maxPerMinute: 1),
+        'failedLimiter' => new FailedAttemptLimiterService($limiter, maxPerMinute: 1),
         'defaultRate' => 0,
     ]);
 
@@ -1452,16 +1659,16 @@ it('hands the brake slot back when the key authenticates or is refused for a non
 
     $allowlisted = authenticator([
         'record' => $fixture['record']->withIpAllowlist(['198.51.100.0/24']),
-        'failedLimiter' => new FailedAttemptLimiter($limiter, maxPerMinute: 1),
+        'failedLimiter' => new FailedAttemptLimiterService($limiter, maxPerMinute: 1),
         'defaultRate' => 0,
     ]);
 
     try {
         $allowlisted['auth']->authenticate($allowlisted['token'], keyContext('203.0.113.10'));
-        $this->fail('expected ip_not_allowed');
-    } catch (ApiKeyRejection $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed')
-            ->and($limiter->hitsFor($bucket))->toBe(0);
+        $this->fail('expected invalid_token');
+    } catch (ApiKeyRejectionException $rejection) {
+        expect($rejection->errorCode())->toBe('invalid_token')
+            ->and($limiter->hitsFor($bucket))->toBe(1);
     }
 });
 
@@ -1473,10 +1680,10 @@ it('does not count a request refused by the per-key limit against that limit', f
 
     foreach (range(1, 3) as $refusedAttempt) {
         expect(fn () => $fixture['auth']->authenticate($fixture['token'], keyContext()))
-            ->toThrow(ApiKeyRejection::class);
+            ->toThrow(ApiKeyRejectionException::class);
     }
 
-    expect($limiter->hitsFor('api-key:42'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1);
 });
 
 it('accepts exactly the token versions it can verify', function (int $tokenVersion, bool $isAccepted): void {
@@ -1494,7 +1701,7 @@ it('accepts exactly the token versions it can verify', function (int $tokenVersi
         return;
     }
 
-    expect($outcome)->toThrow(ApiKeyRejection::class, 'The API key is not valid.');
+    expect($outcome)->toThrow(ApiKeyRejectionException::class, 'The API key is not valid.');
 })->with([
     'legacy 0' => [0, true],
     'canonical 1' => [1, true],
@@ -1503,38 +1710,29 @@ it('accepts exactly the token versions it can verify', function (int $tokenVersi
     'negative' => [-1, false],
 ]);
 
-it('skips row windows that are unset or not positive', function (?int $perDay, ?int $perMonth): void {
+it('skips omitted quota windows when the package minute default is disabled', function (): void {
     $limiter = new FakeAttemptLimiter;
-    $fixture = authenticator(['limiter' => $limiter, 'defaultRate' => 0]);
-    $windowed = authenticator([
-        'limiter' => $limiter,
-        'defaultRate' => 0,
-        'record' => $fixture['record']->withRateLimitPerDay($perDay)->withRateLimitPerMonth($perMonth),
-    ]);
+    ['auth' => $auth, 'token' => $token] = authenticator(['limiter' => $limiter, 'defaultRate' => 0]);
 
-    $windowed['auth']->authenticate($windowed['token'], keyContext());
+    $auth->authenticate($token, keyContext());
 
     expect($limiter->lastDecaySeconds)->toBe([]);
-})->with([
-    'unset' => [null, null],
-    'zero' => [0, 0],
-    'negative' => [-1, -1],
-]);
+});
 
 it('gives back the hits it took on earlier windows when a later window refuses', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
         'authorizer' => (new FakeKeyAuthorizer)->withRateLimits([
-            new RateLimitDecision('minute-bucket', 5, 60),
-            new RateLimitDecision('day-bucket', 1, 86_400),
+            new RateLimitDecisionData('minute-bucket', 5, 60),
+            new RateLimitDecisionData('day-bucket', 1, 86_400),
         ]),
     ]);
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
     expect(fn () => $fixture['auth']->authenticate($fixture['token'], keyContext()))
-        ->toThrow(ApiKeyRejection::class);
+        ->toThrow(ApiKeyRejectionException::class);
 
     expect($limiter->hitsFor('minute-bucket'))->toBe(1)
         ->and($limiter->hitsFor('day-bucket'))->toBe(1);
@@ -1543,7 +1741,7 @@ it('gives back the hits it took on earlier windows when a later window refuses',
 it('answers rate_limited, never the real outcome, once the failed-attempt bucket is full', function (): void {
     $failures = new FakeAttemptLimiter;
     $fixture = authenticator([
-        'failedLimiter' => new FailedAttemptLimiter($failures, maxPerMinute: 2),
+        'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: 2),
         'defaultRate' => 0,
     ]);
     $outcome = function (string $token) use ($fixture): string {
@@ -1551,7 +1749,7 @@ it('answers rate_limited, never the real outcome, once the failed-attempt bucket
             $fixture['auth']->authenticate($token, keyContext('203.0.113.10'));
 
             return 'authenticated';
-        } catch (ApiKeyRejection $rejection) {
+        } catch (ApiKeyRejectionException $rejection) {
             return $rejection->errorCode();
         }
     };
@@ -1562,11 +1760,11 @@ it('answers rate_limited, never the real outcome, once the failed-attempt bucket
         ->and($outcome('bad-3'))->toBe('too_many_requests')
         // A correct key is not revealed while the bucket is full.
         ->and($outcome($fixture['token']))->toBe('too_many_requests')
-        ->and($failures->hitsFor('api-key-failures:v4:203.0.113.10'))->toBe(2);
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(2);
 });
 
 it('refuses a rate-limit window shorter than one second', function (int $decaySeconds): void {
-    expect(fn () => new RateLimitDecision('bucket', 10, $decaySeconds))
+    expect(fn () => new RateLimitDecisionData('bucket', 10, $decaySeconds))
         ->toThrow(InvalidArgumentException::class, 'decaySeconds');
 })->with([0, -5]);
 
@@ -1575,7 +1773,7 @@ it('answers a typed 503 when the attempt store is down, and reports the cause', 
     $down = new UnavailableAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $whichLimiter === 'per-key limits' ? $down : new FakeAttemptLimiter,
-        'failedLimiter' => $whichLimiter === 'failed-attempt brake' ? new FailedAttemptLimiter($down) : null,
+        'failedLimiter' => $whichLimiter === 'failed-attempt brake' ? new FailedAttemptLimiterService($down) : null,
         'exceptionReporter' => function (Throwable $exception) use (&$reported): void {
             $reported[] = $exception->getMessage();
         },
@@ -1584,7 +1782,7 @@ it('answers a typed 503 when the attempt store is down, and reports the cause', 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
         $this->fail('expected service_unavailable');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->getStatusCode())->toBe(503)
             ->and($rejection->errorCode())->toBe('service_unavailable')
             ->and($rejection->render()->getData(true))->toBe([
@@ -1603,9 +1801,9 @@ it('names the required scope when the key holds no usable scopes', function (): 
     ]);
 
     try {
-        $fixture['auth']->authenticate($fixture['token'], keyContext(), Scope::tryFromString('items:read'));
+        $fixture['auth']->authenticate($fixture['token'], keyContext(), ScopeData::tryFromString('items:read'));
         $this->fail('expected insufficient_scope');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="insufficient_scope", scope="items:read"')
             ->and($rejection->render()->getData(true)['scope'])->toBe('items:read');
     }
@@ -1642,7 +1840,7 @@ function authenticateWithStoredColumn(string $column, mixed $stored, string $ip 
         $fixture['auth']->authenticate($fixture['token'], keyContext($ip));
 
         return ['authenticated', $reported];
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         return [$rejection->errorCode(), $reported];
     }
 }
@@ -1655,7 +1853,7 @@ it('denies and reports a stored JSON column that does not decode', function (str
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is not valid JSON: the key is denied.",
         ]);
 })->with([
-    'ip allowlist' => ['ip_allowlist', 'ip_not_allowed'],
+    'ip allowlist' => ['ip_allowlist', 'invalid_token'],
     'restrictions' => ['restrictions', 'request_not_allowed'],
     'scopes' => ['scopes', 'insufficient_scope'],
 ]);
@@ -1669,7 +1867,7 @@ it('treats an empty stored string as JSON that does not decode', function (strin
 
 it('decodes stored JSON columns and applies them', function (): void {
     expect(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]'))->toBe(['authenticated', []])
-        ->and(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]', '198.51.100.1'))->toBe(['ip_not_allowed', []])
+        ->and(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]', '198.51.100.1'))->toBe(['invalid_token', []])
         ->and(authenticateWithStoredColumn('restrictions', '{"v":1,"request":{"methods":["POST"]}}'))->toBe(['request_not_allowed', []])
         ->and(authenticateWithStoredColumn('scopes', '["items:read"]'))->toBe(['authenticated', []]);
 });
@@ -1677,7 +1875,7 @@ it('decodes stored JSON columns and applies them', function (): void {
 it('reads only a SQL NULL as no restriction, and decoded arrays as before', function (): void {
     expect(authenticateWithStoredColumn('ip_allowlist', null))->toBe(['authenticated', []])
         ->and(authenticateWithStoredColumn('restrictions', null))->toBe(['authenticated', []])
-        ->and(authenticateWithStoredColumn('ip_allowlist', ['198.51.100.1']))->toBe(['ip_not_allowed', []]);
+        ->and(authenticateWithStoredColumn('ip_allowlist', ['198.51.100.1']))->toBe(['invalid_token', []]);
 });
 
 it('denies and reports a stored JSON null, which is not SQL NULL', function (string $column, string $errorCode): void {
@@ -1688,7 +1886,7 @@ it('denies and reports a stored JSON null, which is not SQL NULL', function (str
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is JSON null; only SQL NULL means no restriction: the key is denied.",
         ]);
 })->with([
-    'ip allowlist' => ['ip_allowlist', 'ip_not_allowed'],
+    'ip allowlist' => ['ip_allowlist', 'invalid_token'],
     'restrictions' => ['restrictions', 'request_not_allowed'],
     'scopes' => ['scopes', 'insufficient_scope'],
 ]);
@@ -1720,10 +1918,10 @@ it('denies a corrupted JSON column read from an Eloquent model as the contract a
     // The cast the product keeps for its own code reads the corrupted allowlist as "allow every IP".
     expect($stored->ip_allowlist)->toBeNull();
 
-    // ApiKeyRecord::rawIpAllowlist() as documented: the column as stored.
+    // ApiKeyRecordContract::rawIpAllowlist() as documented: the column as stored.
     [$outcome, $reported] = authenticateWithStoredColumn('ip_allowlist', $stored->getRawOriginal('ip_allowlist'));
 
-    expect($outcome)->toBe('ip_not_allowed')
+    expect($outcome)->toBe('invalid_token')
         ->and($reported)->toHaveCount(1);
 });
 
@@ -1736,9 +1934,9 @@ it('names the required scope when the stored scopes do not decode', function ():
     ]);
 
     try {
-        $fixture['auth']->authenticate($fixture['token'], keyContext(), Scope::tryFromString('items:read'));
+        $fixture['auth']->authenticate($fixture['token'], keyContext(), ScopeData::tryFromString('items:read'));
         $this->fail('expected insufficient_scope');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="insufficient_scope", scope="items:read"')
             ->and($rejection->render()->getData(true)['scope'])->toBe('items:read');
     }
@@ -1752,11 +1950,11 @@ it('denies and reports a stored JSON object where a list is expected', function 
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is not a JSON list: the key is denied.",
         ]);
 })->with([
-    'empty object as ip allowlist' => ['ip_allowlist', '{}', 'ip_not_allowed'],
-    'numbered object as ip allowlist' => ['ip_allowlist', '{"0":"203.0.113.10"}', 'ip_not_allowed'],
+    'empty object as ip allowlist' => ['ip_allowlist', '{}', 'invalid_token'],
+    'numbered object as ip allowlist' => ['ip_allowlist', '{"0":"203.0.113.10"}', 'invalid_token'],
     'empty object as scopes' => ['scopes', '{}', 'insufficient_scope'],
     'numbered object as scopes' => ['scopes', '{"0":"items:read"}', 'insufficient_scope'],
-    'string as ip allowlist' => ['ip_allowlist', '"203.0.113.10"', 'ip_not_allowed'],
+    'string as ip allowlist' => ['ip_allowlist', '"203.0.113.10"', 'invalid_token'],
 ]);
 
 it('denies stored restrictions without version 1', function (string $stored): void {
@@ -1799,7 +1997,7 @@ it('tells SQL NULL from a JSON null literal through an Eloquent model read as th
 
     [$outcome, $reported] = authenticateWithStoredColumn('ip_allowlist', $jsonNull->getRawOriginal('ip_allowlist'));
 
-    expect($outcome)->toBe('ip_not_allowed')
+    expect($outcome)->toBe('invalid_token')
         ->and($reported)->toHaveCount(1);
 });
 
@@ -1816,9 +2014,51 @@ it('names the required scope when the stored scopes are a JSON null literal', fu
     ]);
 
     try {
-        $fixture['auth']->authenticate($fixture['token'], keyContext(), Scope::tryFromString('items:read'));
+        $fixture['auth']->authenticate($fixture['token'], keyContext(), ScopeData::tryFromString('items:read'));
         $this->fail('expected insufficient_scope');
-    } catch (ApiKeyRejection $rejection) {
+    } catch (ApiKeyRejectionException $rejection) {
         expect($rejection->render()->headers->get('WWW-Authenticate'))->toBe('Bearer error="insufficient_scope", scope="items:read"');
     }
 });
+
+it('passes the requested scope to the credential perimeter decision', function (): void {
+    $issued = makeCodec()->issue();
+    $organisationId = '0195d7a4-6bd6-7000-8000-000000000002';
+    $record = new InMemoryApiKeyRecord(
+        keyPrefix: $issued->keyPrefix,
+        keyHash: $issued->keyHash,
+        scopes: ['items:read', 'files:read'],
+        organisationId: $organisationId,
+        ceilingPrincipalId: '0195d7a4-6bd6-7000-8000-000000000001',
+    );
+    $context = new KeyContextData(ip: '203.0.113.10', organisationId: $organisationId, isPerimeterRequired: true);
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldReceive('authorizeActor')->andReturn(new AuthorizationDecisionData(true));
+    $authorizer->shouldReceive('scopesCreatorMayGrant')->andReturn(['items:read', 'files:read']);
+    $authorizer->shouldReceive('authorizeScopes')->andReturn(new AuthorizationDecisionData(true));
+    $authorizer->shouldReceive('rateLimit')->andReturn([]);
+    $authorizer->shouldReceive('authorizeCredentialCeiling')->twice()->andReturnUsing(
+        fn (ApiKeyRecordContract $record, ScopeSetData $granted, ?ScopeData $required): AuthorizationDecisionData => new AuthorizationDecisionData(
+            $required?->value() === 'items:read' && $granted->allows($required),
+        ),
+    );
+    ['auth' => $auth, 'token' => $token] = authenticator(['record' => $record, 'authorizer' => $authorizer]);
+
+    expect($auth->authenticate($token, $context, ScopeData::tryFromString('items:read'))->record)->toBe($record)
+        ->and(fn () => $auth->authenticate($token, $context, ScopeData::tryFromString('files:read')))
+        ->toThrow(fn (ApiKeyRejectionException $exception) => expect($exception->errorCode())->toBe('request_not_allowed'));
+});
+
+it('refuses an unbound key when the product builds the context with defaults', function (bool $isHttpContext): void {
+    $authorizer = Mockery::mock(KeyAuthorizerContract::class);
+    $authorizer->shouldNotReceive('authorizeActor');
+    $authorizer->shouldNotReceive('authorizeCredentialCeiling');
+    ['auth' => $auth, 'token' => $token] = authenticator(['authorizer' => $authorizer]);
+
+    $context = $isHttpContext
+        ? KeyContextService::fromRequest(Request::create('/api/v1/items', 'GET', server: ['REMOTE_ADDR' => '203.0.113.10']))
+        : new KeyContextData('203.0.113.10');
+
+    expect(fn () => $auth->authenticate($token, $context, ScopeData::tryFromString('items:write')))
+        ->toThrow(fn (ApiKeyRejectionException $exception) => expect($exception->errorCode())->toBe('invalid_token'));
+})->with([true, false]);

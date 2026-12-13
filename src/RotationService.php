@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\LifetimePolicy;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
 
 /**
  * @api Issues a new secret for an existing key_prefix and optional grace window.
  *
  * Invalid, negative, or above-max grace hours become 0 (no previous secret). A
+ * row whose current secret cannot verify ({@see TokenCodecService::isVerifiableCurrentDigest}:
+ * unsupported token version or hash algorithm, or a digest that does not fit the
+ * algorithm) also rotates with no grace. A
  * second rotation replaces the previous grace secret — only the secret displaced
  * by the latest rotate stays valid until `previousKeyValidUntil`.
  *
@@ -19,7 +23,7 @@ use Qiick\ApiKeys\Contracts\LifetimePolicy;
  * against the codec’s canonical shape (or an accepting legacy matcher at `$now`).
  * A legacy prefix is migrated to a **fresh canonical** token (`issue()`). With
  * `$graceHours` > 0 the old prefix is kept as `previous_key_prefix` so the legacy
- * plaintext keeps working through the normal grace window (F10 / Luca 2026-11-22).
+ * plaintext keeps working through the normal grace window (the maintainer, 2026-11-22).
  *
  * **Product obligation:** call `rotate` inside a DB transaction with
  * `lockForUpdate` on the key row, then write every returned field **unconditionally**
@@ -32,22 +36,22 @@ final class RotationService
 
     public function __construct(
         private int $maxGraceHours = self::DEFAULT_MAX_GRACE_HOURS,
-        private ?LifetimePolicy $lifetimePolicy = null,
+        private ?LifetimePolicyContract $lifetimePolicy = null,
     ) {}
 
     /**
      * @param  int  $graceHours  Prefer values from {@see normalizeGraceHours}
      */
     public function rotate(
-        ApiKeyRecord $record,
-        TokenCodec $codec,
-        Clock $clock,
+        ApiKeyRecordContract $record,
+        TokenCodecService $codec,
+        ClockContract $clock,
         int $graceHours,
         ?\DateTimeImmutable $newExpiresAt = null,
-    ): Rotation {
-        $now = $clock->now();
+    ): RotationData {
+        $now = $clock->now()->setTimezone(new \DateTimeZone('UTC'));
 
-        if ($record->credentialKind() === CredentialKind::OauthGrant) {
+        if ($record->credentialKind() === CredentialKindEnum::OauthGrant) {
             throw new \InvalidArgumentException('Cannot rotate an OAuth grant API key row.');
         }
 
@@ -60,11 +64,13 @@ final class RotationService
         }
 
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
+
         if ($this->lifetimePolicy !== null) {
-            LifetimeAssertion::assertAllows($this->lifetimePolicy, $expiresAt, $now);
+            LifetimeAssertionService::assertAllows($this->lifetimePolicy, $expiresAt, $now);
         }
 
         $keyPrefix = $record->keyPrefix();
+
         if (! $codec->isValidKeyPrefix($keyPrefix, $now)) {
             throw new \InvalidArgumentException(
                 'API key prefix is not recognised by the codec (canonical or legacy).',
@@ -75,8 +81,9 @@ final class RotationService
         $canonical = $codec->isCanonicalKeyPrefix($keyPrefix);
         $issued = $canonical ? $codec->reissueForPrefix($keyPrefix) : $codec->issue();
 
-        if ($graceHours <= 0) {
-            return new Rotation(
+        // An unverifiable current secret is refused today; never revive it in the grace slot.
+        if ($graceHours <= 0 || ! TokenCodecService::isVerifiableCurrentDigest($record->keyHash(), $record->hashAlgorithm(), $record->tokenVersion())) {
+            return new RotationData(
                 newPlainText: $issued->plainText,
                 newKeyPrefix: $issued->keyPrefix,
                 newKeyHash: $issued->keyHash,
@@ -85,19 +92,36 @@ final class RotationService
                 lastRotatedAt: $now,
                 tokenVersion: $issued->tokenVersion,
                 previousKeyPrefix: null,
+                hashAlgorithm: $issued->hashAlgorithm,
             );
         }
 
-        return new Rotation(
+        return new RotationData(
             newPlainText: $issued->plainText,
             newKeyPrefix: $issued->keyPrefix,
             newKeyHash: $issued->keyHash,
-            previousKeyHash: $record->keyHash(),
+            previousKeyHash: $this->graceDigest($record),
             previousKeyValidUntil: $now->add(new \DateInterval('PT'.$graceHours.'H')),
             lastRotatedAt: $now,
             tokenVersion: $issued->tokenVersion,
             previousKeyPrefix: $canonical ? null : $keyPrefix,
+            hashAlgorithm: $issued->hashAlgorithm,
         );
+    }
+
+    /**
+     * Rotation is a write. Promote a bare imported SHA-256 digest to its
+     * tagged form before storing it in the grace slot.
+     */
+    private function graceDigest(ApiKeyRecordContract $record): string
+    {
+        $digest = $record->keyHash();
+
+        if ($record->hashAlgorithm() === TokenCodecService::DEFAULT_HASH_ALGORITHM && preg_match('/\A[0-9a-f]{64}\z/', $digest) === 1) {
+            return TokenCodecService::DIGEST_TAG.$digest;
+        }
+
+        return $digest;
     }
 
     /**

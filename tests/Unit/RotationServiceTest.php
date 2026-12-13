@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ConfigLifetimePolicy;
-use Qiick\ApiKeys\Rotation;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Enums\TokenMatchEnum;
+use Qiick\ApiKeys\RotationData;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
@@ -11,23 +13,22 @@ use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\RecordingLegacyTokenMatcher;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
-use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
+use Qiick\ApiKeys\TokenCodecService;
 
 mutates(RotationService::class);
-mutates(Rotation::class);
+mutates(RotationData::class);
 
-function rotationCodec(array $legacyMatchers = []): TokenCodec
+function rotationCodec(array $legacyMatchers = []): TokenCodecService
 {
-    return new TokenCodec(
+    return new TokenCodecService(
         productPrefix: 'tst',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-rotation-tests!!'),
         legacyMatchers: $legacyMatchers,
     );
 }
 
-function rotationRecord(TokenCodec $codec, ?DateTimeImmutable $now = null): InMemoryApiKeyRecord
+function rotationRecord(TokenCodecService $codec, ?DateTimeImmutable $now = null): InMemoryApiKeyRecord
 {
     $issued = $codec->issue();
 
@@ -69,7 +70,7 @@ it('rotates with a grace window that preserves the previous hash (A3)', function
     );
 
     expect($rotation->newPlainText)->not->toBe('')
-        ->and($rotation->newKeyHash)->toBe(hash('sha256', $rotation->newPlainText))
+        ->and($rotation->newKeyHash)->toBe('$sha256$v=1$'.hash('sha256', $rotation->newPlainText))
         ->and($rotation->previousKeyHash)->toBe($record->keyHash())
         ->and($rotation->previousKeyValidUntil?->format('Y-m-d H:i:s'))->toBe('2026-01-16 12:00:00')
         ->and(str_starts_with($rotation->newPlainText, $record->keyPrefix()))->toBeTrue();
@@ -230,10 +231,10 @@ it('F10: rotates an Externa ek_ row with previous_key_prefix grace across format
     expect($codec->isValidKeyPrefix('ek_ABCDEFGHI', $now))->toBeTrue()
         ->and($matcher->prefixOf('ek_ABCDEFGHI'))->toBe('ek_ABCDEFGHI');
 
-    // F10 / Luca 2026-11-22: graceHours > 0 keeps the old hash and previous_key_prefix.
+    // The maintainer, 2026-11-22: graceHours > 0 keeps the old hash and previous_key_prefix.
     $rotation = (new RotationService)->rotate($legacy, $codec, $clock, 24);
 
-    expect($rotation->previousKeyHash)->toBe($legacy->keyHash())
+    expect($rotation->previousKeyHash)->toBe(TokenCodecService::DIGEST_TAG.$legacy->keyHash())
         ->and($rotation->previousKeyPrefix)->toBe('ek_ABCDEFGHI')
         ->and($rotation->previousKeyValidUntil)->not->toBeNull()
         ->and($codec->isCanonicalKeyPrefix($rotation->newKeyPrefix))->toBeTrue()
@@ -257,7 +258,7 @@ it('refuses to rotate a legacy prefix once the matcher cut-off has passed', func
         ->toThrow(InvalidArgumentException::class, 'prefix');
 });
 
-it('redacts plaintext and hashes in Rotation debug, JSON, and serialize output', function (): void {
+it('redacts plaintext and hashes in RotationData debug, JSON, and serialize output', function (): void {
     $codec = rotationCodec();
     $record = rotationRecord($codec);
     $rotation = (new RotationService)->rotate(
@@ -288,3 +289,69 @@ it('checks the lifetime policy against the new expiry when one is given, else th
         ->and(fn () => $service->rotate($record, $codec, $clock, 0))
         ->toThrow(InvalidArgumentException::class, 'lifetime policy');
 });
+
+it('tags the grace digest, returns the new algorithm and normalises rotation timestamps to UTC', function (): void {
+    config(['app.timezone' => 'Europe/Berlin']);
+    $codec = new TokenCodecService(
+        'tst',
+        new FixedEnvironment(TokenEnvironmentEnum::Test),
+        new FixedRandomSource(str_repeat('b', 32)),
+        hashAlgorithm: 'sha512',
+    );
+    $issued = rotationCodec()->issue();
+    $legacyDigest = hash('sha256', $issued->plainText);
+    $record = new InMemoryApiKeyRecord(id: '42', keyPrefix: $issued->keyPrefix, keyHash: $legacyDigest, scopes: ['items:read']);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00+01:00');
+
+    $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), 24);
+
+    expect($rotation->previousKeyHash)->toBe(TokenCodecService::DIGEST_TAG.$legacyDigest)
+        ->and($rotation->newKeyHash)->toStartWith('$sha512$v=1$')
+        ->and($rotation->hashAlgorithm)->toBe('sha512')
+        ->and($rotation->lastRotatedAt->format(DateTimeInterface::ATOM))->toBe('2026-01-15T11:00:00+00:00')
+        ->and($rotation->previousKeyValidUntil?->format(DateTimeInterface::ATOM))->toBe('2026-01-16T11:00:00+00:00')
+        ->and($codec->match($issued->plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
+        ->toBe(TokenMatchEnum::Previous)
+        ->and($codec->match($rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
+        ->toBe(TokenMatchEnum::Current);
+});
+
+it('rotates with no grace when the current secret cannot verify, so it never comes back as the previous secret', function (Closure $recordFor): void {
+    $codec = rotationCodec([RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00+00:00'))]);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
+    [$record, $plainText] = $recordFor($codec);
+
+    $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), 24);
+
+    expect($rotation->previousKeyHash)->toBeNull()
+        ->and($rotation->previousKeyValidUntil)->toBeNull()
+        ->and($rotation->previousKeyPrefix)->toBeNull()
+        ->and($codec->match($plainText, $rotation->newKeyHash, $rotation->previousKeyHash, $rotation->previousKeyValidUntil, $now, $rotation->hashAlgorithm))
+        ->toBe(TokenMatchEnum::None);
+})->with([
+    'unsupported hash algorithm' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, hashAlgorithm: 'md5'), $issued->plainText];
+    }],
+    'digest tagged for another algorithm' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, hashAlgorithm: 'sha512'), $issued->plainText];
+    }],
+    'bare digest on a sha384 row' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: hash('sha256', $issued->plainText), hashAlgorithm: 'sha384'), $issued->plainText];
+    }],
+    'unsupported token version' => [function (TokenCodecService $codec): array {
+        $issued = $codec->issue();
+
+        return [new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, tokenVersion: 9), $issued->plainText];
+    }],
+    'legacy row with an unsupported token version' => [function (): array {
+        $plainText = 'ek_ABCDEFGHI'.str_repeat('y', 31);
+
+        return [new InMemoryApiKeyRecord(keyPrefix: 'ek_ABCDEFGHI', keyHash: hash('sha256', $plainText), tokenVersion: 9), $plainText];
+    }],
+]);

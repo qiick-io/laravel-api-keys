@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Testing;
 
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\CredentialKind;
-use Qiick\ApiKeys\ExpiryNoticeClaimSql;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
+use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
 
 /**
  * @api In-memory repository for authenticator tests.
@@ -16,19 +16,17 @@ use Qiick\ApiKeys\ExpiryNoticeClaimSql;
  * observed version cannot win after another writer advanced the row
  * (mirrors `UPDATE … WHERE …` affected-row semantics).
  */
-final class FakeApiKeyRepository implements ApiKeyRepository
+final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 {
     use EnsuresTestingEnvironmentTrait;
 
-    public const int USER_AGENT_MAX_LENGTH = 512;
-
-    /** @var list<ApiKeyRecord> */
+    /** @var list<ApiKeyRecordContract> */
     private array $records;
 
-    /** @var list<array{record: ApiKeyRecord, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}> */
+    /** @var list<array{record: ApiKeyRecordContract, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}> */
     public array $recordedUsages = [];
 
-    /** @var list<array{record: ApiKeyRecord, notifiedAt: \DateTimeImmutable}> */
+    /** @var list<array{record: ApiKeyRecordContract, notifiedAt: \DateTimeImmutable}> */
     public array $expiryNotifications = [];
 
     /**
@@ -56,7 +54,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     private ?\DateTimeImmutable $now;
 
     /**
-     * @param  list<ApiKeyRecord>  $records
+     * @param  list<ApiKeyRecordContract>  $records
      */
     public function __construct(array $records = [], ?\DateTimeImmutable $now = null)
     {
@@ -67,7 +65,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     /**
-     * @return list<ApiKeyRecord>
+     * @return list<ApiKeyRecordContract>
      */
     public function findCandidatesByPrefix(#[\SensitiveParameter] string $keyPrefix): iterable
     {
@@ -93,7 +91,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         return $matches;
     }
 
-    public function findByPublicId(string $publicId): ?ApiKeyRecord
+    public function findByPublicId(string $publicId): ?ApiKeyRecordContract
     {
         foreach ($this->records as $record) {
             if ($record->publicId() === $publicId) {
@@ -105,15 +103,11 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     public function recordUsage(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         ?string $ip,
         ?string $userAgent,
         \DateTimeImmutable $usedAt,
     ): void {
-        if ($userAgent !== null && strlen($userAgent) > self::USER_AGENT_MAX_LENGTH) {
-            $userAgent = substr($userAgent, 0, self::USER_AGENT_MAX_LENGTH);
-        }
-
         $this->recordedUsages[] = [
             'record' => $record,
             'ip' => $ip,
@@ -122,12 +116,12 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         ];
     }
 
-    public function expiringUnnotified(\DateTimeImmutable $until): iterable
+    public function expiringUnnotified(\DateTimeImmutable $from, \DateTimeImmutable $until): iterable
     {
         $matches = [];
 
         foreach ($this->records as $record) {
-            if ($record->credentialKind() !== CredentialKind::ApiKey) {
+            if ($record->credentialKind() !== CredentialKindEnum::ApiKey) {
                 continue;
             }
 
@@ -140,7 +134,8 @@ final class FakeApiKeyRepository implements ApiKeyRepository
             }
 
             $expiresAt = $record->expiresAt();
-            if ($expiresAt === null || $expiresAt > $until) {
+
+            if ($expiresAt === null || $expiresAt <= $from || $expiresAt > $until) {
                 continue;
             }
 
@@ -150,7 +145,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         return $matches;
     }
 
-    public function markExpiryNotified(ApiKeyRecord $record, \DateTimeImmutable $notifiedAt, string $claimToken): bool
+    public function markExpiryNotified(ApiKeyRecordContract $record, \DateTimeImmutable $notifiedAt, string $claimToken): bool
     {
         $publicId = $record->publicId();
         $current = $this->findByPublicId($publicId) ?? $record;
@@ -177,7 +172,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     public function claimExpiryNotice(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         \DateTimeImmutable $now,
         int $leaseSeconds,
         string $claimToken,
@@ -203,7 +198,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
      * Attempt a claim that already observed `$observedVersion` (stale CAS probe).
      */
     public function claimExpiryNoticeWithObservedVersion(
-        ApiKeyRecord $record,
+        ApiKeyRecordContract $record,
         \DateTimeImmutable $now,
         int $leaseSeconds,
         int $observedVersion,
@@ -218,6 +213,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         }
 
         $claimedAt = $current->expiryNoticeClaimedAt();
+
         if ($claimedAt !== null && $claimedAt >= $now->modify('-'.$leaseSeconds.' seconds')) {
             return false;
         }
@@ -237,7 +233,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         return true;
     }
 
-    public function releaseExpiryNotice(ApiKeyRecord $record, string $claimToken): void
+    public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void
     {
         $publicId = $record->publicId();
         $current = $this->findByPublicId($publicId) ?? $record;
@@ -255,10 +251,10 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     /**
-     * Like {@see ExpiryNoticeClaimSql::markNotified()} and `release()`: the row is
+     * Like {@see ExpiryNoticeClaimSqlService::markNotified()} and `release()`: the row is
      * unsent, still holds this claim's token, and still has the selected expiry.
      */
-    private function holdsClaim(ApiKeyRecord $current, ApiKeyRecord $selected, string $claimToken): bool
+    private function holdsClaim(ApiKeyRecordContract $current, ApiKeyRecordContract $selected, string $claimToken): bool
     {
         return $current->expiryNotifiedAt() === null
             && ($this->claimTokens[$current->publicId()] ?? null) === $claimToken
@@ -266,9 +262,9 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     /**
-     * Within {@see ExpiryNoticeClaimSql::expiryWindow()}, as the SQL matches it.
+     * Within {@see ExpiryNoticeClaimSqlService::expiryWindow()}, as the SQL matches it.
      */
-    private function isSameExpiry(ApiKeyRecord $current, ApiKeyRecord $selected): bool
+    private function isSameExpiry(ApiKeyRecordContract $current, ApiKeyRecordContract $selected): bool
     {
         $currentExpiry = $current->expiresAt();
         $selectedExpiry = $selected->expiresAt();
@@ -277,7 +273,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
             return $currentExpiry === $selectedExpiry;
         }
 
-        [$from, $until] = ExpiryNoticeClaimSql::expiryWindow($selectedExpiry);
+        [$from, $until] = ExpiryNoticeClaimSqlService::expiryWindow($selectedExpiry);
 
         return $currentExpiry >= $from && $currentExpiry <= $until;
     }
@@ -287,7 +283,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
         $matches = [];
 
         foreach ($this->records as $record) {
-            if ($record->credentialKind() !== CredentialKind::ApiKey) {
+            if ($record->credentialKind() !== CredentialKindEnum::ApiKey) {
                 continue;
             }
 
@@ -306,7 +302,7 @@ final class FakeApiKeyRepository implements ApiKeyRepository
     }
 
     /**
-     * @param  list<ApiKeyRecord>  $records
+     * @param  list<ApiKeyRecordContract>  $records
      */
     public function setRecords(array $records): void
     {

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Tests\Support;
 
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 
 /**
  * Test double: the attempt store is down (Redis or Memcached unreachable).
  */
-final class UnavailableAttemptLimiter implements AttemptLimiter
+final class UnavailableAttemptLimiter implements AttemptLimiterContract
 {
     public function hit(string $key, int $decaySeconds = 60): int
     {

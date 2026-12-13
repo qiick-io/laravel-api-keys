@@ -31,10 +31,10 @@ it('clears owned credential caches quietly at the outer commit and preserves thi
     $fixture->seed($subject, null);
     $fixture->seed($other, null);
 
-    $otherKey = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $otherKey = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $otherKey->update(['created_by' => $subject->userId, 'revoked_by' => $subject->userId, 'revocation_note' => $subject->identifiers[0]]);
 
-    $leaseKey = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
+    $leaseKey = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF.':lease';
     expect(Cache::lock($leaseKey, 900)->get())->toBeTrue();
 
     Event::fake([SubjectErasedEvent::class, CacheHit::class, CacheMissed::class, KeyForgotten::class]);
@@ -82,7 +82,7 @@ it('uses the default attempt store when none is configured and counts cache valu
     $fixture = require __DIR__.'/fixture.php';
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
-    $marker = 'api-keys:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     $store->shouldReceive('forget')->with($marker)->once()->passthru();
 
     $eraser = app(ApiKeysEraser::class);
@@ -103,7 +103,7 @@ it('scrubs the subject from third-party free text without an attribution match',
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
     [$email, $username, $displayName] = $subject->identifiers;
-    $key = DB::table('api_keys')->where('uuid', $other->publicIds[1]);
+    $key = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
     $key->update([
         'name' => "Proxy for {$displayName}",
         'description' => 'Contact '.strtoupper($email),
@@ -135,13 +135,93 @@ it('scrubs the subject from third-party free text without an attribution match',
 
 it('finds warning markers by snapshot UUID even after the credential row has gone', function (): void {
     $keyPublicId = (string) Str::uuid();
-    $marker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
     Cache::forever($marker, 'sent');
 
     $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
 
     expect($report->changed())->toBe(1)->and(Cache::has($marker))->toBeFalse();
 });
+
+it('erases only the selected boundary and unlinks its ceiling before principal cleanup', function (string $mode): void {
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $thirdParty = $fixture->makePerson();
+    $outside = $fixture->makePerson();
+    $organisationId = (string) Str::uuid();
+    $otherOrganisationId = (string) Str::uuid();
+    $fixture->seed($subject, $otherOrganisationId);
+    $fixture->seed($subject, $organisationId);
+    $fixture->seed($thirdParty, $organisationId);
+    $fixture->seed($outside, null);
+    $owned = DB::table('api_keys')->where('organisation_id', $organisationId)->where('owner_principal_id', $subject->publicIds[0]);
+    $outsideKey = DB::table('api_keys')->where('public_id', $outside->publicIds[1]);
+    $outsideKey->update(['created_by' => $subject->userId, 'description' => $subject->identifiers[0]]);
+    $thirdPartyKey = DB::table('api_keys')->where('public_id', $thirdParty->publicIds[1]);
+    $thirdPartyKey->update(['created_by' => $subject->userId]);
+
+    $ceilingPrincipalId = (string) Str::uuid();
+    $ceiling = DB::table('principals')->where('id', $ceilingPrincipalId);
+    $ceiling->insert(['id' => $ceilingPrincipalId]);
+    $owned->update(['ceiling_principal_id' => $ceilingPrincipalId]);
+    $ownedKeyId = $owned->value('id');
+    $before = DB::table('api_keys')->where('organisation_id', $otherOrganisationId)->first();
+    $outsideBefore = $outsideKey->first();
+
+    $eraser = app(ApiKeysEraser::class);
+    $preview = $eraser->erase(...$subject->arguments($mode, $organisationId, isDryRun: true));
+    expect($owned->value('ceiling_principal_id'))->toBe($ceilingPrincipalId);
+    $report = $eraser->erase(...$subject->arguments($mode, $organisationId));
+
+    expect($report->stores)->toBe($preview->stores)
+        ->and($report->stores['api_keys'])->toMatchArray(['deleted' => $mode === 'delete' ? 1 : 0, 'anonymised' => $mode === 'delete' ? 1 : 2])
+        ->and($thirdPartyKey->value('created_by'))->toBeNull()
+        ->and($outsideKey->first())->toEqual($outsideBefore)
+        ->and(DB::table('api_keys')->where('organisation_id', $otherOrganisationId)->first())->toEqual($before)
+        ->and($ceiling->delete())->toBe(1)
+        ->and($eraser->erase(...$subject->arguments($mode, $organisationId))->changed())->toBe(0);
+
+    if ($mode === 'anonymise') {
+        $tombstone = DB::table('api_keys')->where('id', $ownedKeyId)->sole();
+        expect($tombstone->organisation_id)->toBe($organisationId)
+            ->and($tombstone->ceiling_principal_id)->toBeNull()
+            ->and($tombstone->revoked_at)->not->toBeNull();
+    }
+
+    foreach ($fixture->cacheKeys($subject) as $store => $keys) {
+        foreach ($keys as $key) {
+            expect(Cache::store($store)->has($key))->toBeTrue();
+        }
+    }
+})->with(['delete', 'anonymise']);
+
+it('uses only the selected boundary snapshot when retrying cache cleanup', function (): void {
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $organisationId = (string) Str::uuid();
+    $otherOrganisationId = (string) Str::uuid();
+    $fixture->seed($subject, $organisationId);
+    $keyPublicId = $subject->publicIds[1];
+    $key = DB::table('api_keys')->where('public_id', $keyPublicId);
+    $keyId = $key->value('id');
+    $key->delete();
+
+    app()->instance(ApiKeyErasureRepositoryContract::class, new ReferenceErasureRepository(
+        keyIdsByOrganisation: [$organisationId => [$subject->userPublicId => [$keyPublicId => $keyId]]],
+    ));
+    $eraser = app(ApiKeysEraser::class);
+
+    expect($eraser->erase(...$subject->arguments('delete', $otherOrganisationId))->changed())->toBe(0)
+        ->and($eraser->erase(...$subject->arguments('delete', $organisationId))->changed())->toBe(7);
+});
+
+it('refuses malformed organisation IDs before touching stored data', function (string $organisationId): void {
+    $repository = Mockery::mock(ApiKeyErasureRepositoryContract::class);
+    $repository->shouldNotReceive('connection');
+
+    expect(fn () => (new ApiKeysEraser($repository))->erase('erasure-user', (string) Str::uuid(), 'delete', organisationId: $organisationId))
+        ->toThrow(InvalidArgumentException::class, 'The erasure organisation ID must be a lowercase UUID.');
+})->with(['private-value@example.test', '0195D7A4-6BD6-7000-8000-000000000001']);
 
 it('reports both stores when there is no data and legacy warnings are disabled', function (): void {
     config()->set('api-keys.legacy.accept_until', null);
@@ -161,9 +241,9 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $subject = $fixture->makePerson();
     $fixture->seed($subject, null);
     $keyPublicId = $subject->publicIds[1];
-    $key = DB::table('api_keys')->where('uuid', $keyPublicId);
+    $key = DB::table('api_keys')->where('public_id', $keyPublicId);
     $keyId = $key->value('id');
-    $monthBucket = 'api-key:'.$keyId.':month';
+    $monthBucket = 'api-keys:v1:key:'.$keyId.':month';
     $store->shouldReceive('forget')->with($monthBucket)->once()->andReturnFalse();
     $store->shouldReceive('forget')->with($monthBucket)->passthru();
     Event::fake([SubjectErasedEvent::class]);
@@ -212,5 +292,19 @@ it('redacts database and cache read failures before returning them to the produc
 
     expect($erase)->toThrow(function (RuntimeException $exception) use ($message): void {
         expect($exception->getMessage())->toBe($message)->and($exception->getPrevious())->toBeNull();
-    })->and(DB::table('api_keys')->where('uuid', $subject->publicIds[1])->exists())->toBeTrue();
+    })->and(DB::table('api_keys')->where('public_id', $subject->publicIds[1])->exists())->toBeTrue();
 })->with([true, false]);
+
+it('also erases the permanent beta-prefix warning marker', function (): void {
+    $keyPublicId = (string) Str::uuid();
+    $betaMarker = 'api-keys:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
+    Cache::forever($betaMarker, 'sent');
+    Cache::forever($marker, 'sent');
+
+    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
+
+    expect($report->changed())->toBe(2)
+        ->and(Cache::has($betaMarker))->toBeFalse()
+        ->and(Cache::has($marker))->toBeFalse();
+});

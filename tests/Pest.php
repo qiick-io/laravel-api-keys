@@ -9,4 +9,4 @@ use Qiick\ApiKeys\Tests\Support\PackageTestCase;
 // Consumer apps should require the same file from their Pest.php (not production autoload).
 
 pest()->extend(PackageTestCase::class)->in('Feature', 'Unit');
-pest()->extend(ErasureTestCase::class)->in('Erasure');
+pest()->extend(ErasureTestCase::class)->in('Erasure', 'Export', 'Schema');

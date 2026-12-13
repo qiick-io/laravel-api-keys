@@ -10,8 +10,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
-use Qiick\ApiKeys\LegacyCutoff;
-use Qiick\ApiKeys\RateLimitDecision;
+use Qiick\ApiKeys\LegacyCutoffService;
 use RuntimeException;
 use Throwable;
 
@@ -29,7 +28,7 @@ final class ApiKeysEraser
      * @param  list<string>  $identifiers
      *
      * @throws InvalidArgumentException
-     * @throws OrganisationScopeUnsupportedException
+     * @throws OrganisationScopeUnsupportedException when the adapter cannot filter by organisation
      */
     public function erase(
         #[\SensitiveParameter] string $userId,
@@ -42,17 +41,18 @@ final class ApiKeysEraser
     ): ErasureReport {
         $this->validate($userPublicId, $mode, $publicIds, $identifiers);
 
-        if ($organisationId !== null) {
-            throw new OrganisationScopeUnsupportedException('The API key schema cannot filter erasures by organisation.');
+        if ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId)) {
+            throw new InvalidArgumentException('The erasure organisation ID must be a lowercase UUID.');
         }
 
         $connection = $this->repository->connection();
 
         try {
-            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun): ErasureReport {
-                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun);
-                $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId);
-                $cacheKeys = $this->cacheKeys($keyIdsByPublicId, $publicIds);
+            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $organisationId, $dryRun): ErasureReport {
+                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun, $organisationId);
+                $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId, $organisationId);
+                // In scoped runs only a scoped row or snapshot can prove cache ownership.
+                $cacheKeys = SubjectCacheService::byStore($keyIdsByPublicId, $organisationId === null ? $publicIds : []);
                 $stores = [
                     'api_keys' => $this->counts($result['deleted'], $result['anonymised']),
                     ...$this->cacheCounts($cacheKeys),
@@ -103,37 +103,6 @@ final class ApiKeysEraser
     }
 
     /**
-     * @param  array<string, int|string>  $keyIdsByPublicId
-     * @param  list<string>  $publicIds
-     * @return array<string, list<string>> Store names to unique cache keys.
-     */
-    private function cacheKeys(#[\SensitiveParameter] array $keyIdsByPublicId, #[\SensitiveParameter] array $publicIds): array
-    {
-        $defaultStore = Cache::getDefaultDriver();
-        $configuredStore = config('api-keys.cache_store');
-        $attemptStore = is_string($configuredStore) ? $configuredStore : $defaultStore;
-        $keysByStore = [$attemptStore => [], $defaultStore => []];
-
-        foreach ($keyIdsByPublicId as $keyId) {
-            foreach (['', RateLimitDecision::DAY_BUCKET_SUFFIX, RateLimitDecision::MONTH_BUCKET_SUFFIX] as $suffix) {
-                $bucket = RateLimitDecision::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
-                $keysByStore[$attemptStore][] = $bucket;
-                $keysByStore[$attemptStore][] = $bucket.':timer';
-            }
-        }
-
-        $legacyCutoff = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
-
-        if ($legacyCutoff !== null) {
-            foreach (array_unique([...array_keys($keyIdsByPublicId), ...$publicIds]) as $publicId) {
-                $keysByStore[$defaultStore][] = LegacyCutoff::warningKey($publicId, $legacyCutoff);
-            }
-        }
-
-        return $keysByStore;
-    }
-
-    /**
      * @param  array<string, list<string>>  $cacheKeys
      * @return array<string, array{deleted: int, anonymised: int, kept: int, reason: null}>
      */
@@ -170,8 +139,8 @@ final class ApiKeysEraser
 
                     // A lease uses Laravel's lock backend. The count covers
                     // cache values, since a lock cannot be inspected portably.
-                    if (str_starts_with($key, LegacyCutoff::WARNING_KEY_PREFIX)) {
-                        Cache::lock($key.LegacyCutoff::WARNING_LEASE_SUFFIX)->forceRelease();
+                    if (str_starts_with($key, LegacyCutoffService::WARNING_KEY_PREFIX)) {
+                        Cache::lock($key.LegacyCutoffService::WARNING_LEASE_SUFFIX)->forceRelease();
                     }
                 }
             }

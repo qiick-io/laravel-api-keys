@@ -1,0 +1,13 @@
+version = 1
+
+[[annotations]]
+path = ["**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 qiick.io"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/public_suffix_list.php"
+precedence = "override"
+SPDX-FileCopyrightText = "Mozilla and Public Suffix List contributors"
+SPDX-License-Identifier = "MPL-2.0"

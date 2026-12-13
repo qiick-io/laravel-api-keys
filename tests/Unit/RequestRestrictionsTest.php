@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\RequestRestrictions;
+use Qiick\ApiKeys\RequestRestrictionsData;
 
-mutates(RequestRestrictions::class);
+mutates(RequestRestrictionsData::class);
 
 /**
- * RequestRestrictions is public API and can be built by hand, not only by
- * KeyRestrictions::parse(). It validates its own lists so the evaluator never
+ * RequestRestrictionsData is public API and can be built by hand, not only by
+ * KeyRestrictionsData::parse(). It validates its own lists so the evaluator never
  * sees a pattern it would have to guess about.
  */
 it('refuses a pattern list that the parser would deny', function (array $arguments): void {
-    expect(fn () => new RequestRestrictions(...$arguments))
+    expect(fn () => new RequestRestrictionsData(...$arguments))
         ->toThrow(InvalidArgumentException::class);
 })->with([
     'methods not a list' => [['methods' => ['get' => 'GET']]],
@@ -65,7 +65,7 @@ it('refuses a pattern list that the parser would deny', function (array $argumen
 ]);
 
 it('accepts the patterns the evaluator understands', function (): void {
-    $restrictions = new RequestRestrictions(
+    $restrictions = new RequestRestrictionsData(
         methods: ['GET', 'post'],
         routeNames: ['api.*', 'api.items.index'],
         origins: ['https://app.example.com', 'https://app.example.com/', 'https://*.example.com', 'https://*.example.co.uk', 'https://*.myapp.github.io', 'https://*.www.ck', 'http://localhost:8080'],
@@ -79,11 +79,11 @@ it('accepts the patterns the evaluator understands', function (): void {
 
     expect($restrictions->isUnrestricted())->toBeFalse()
         ->and($restrictions->origins)->toHaveCount(7)
-        ->and((new RequestRestrictions)->isUnrestricted())->toBeTrue();
+        ->and((new RequestRestrictionsData)->isUnrestricted())->toBeTrue();
 });
 
 it('is restricted as soon as any single dimension is set', function (array $arguments): void {
-    expect((new RequestRestrictions(...$arguments))->isUnrestricted())->toBeFalse();
+    expect((new RequestRestrictionsData(...$arguments))->isUnrestricted())->toBeFalse();
 })->with([
     'methods' => [['methods' => ['GET']]],
     'route names' => [['routeNames' => ['api.*']]],

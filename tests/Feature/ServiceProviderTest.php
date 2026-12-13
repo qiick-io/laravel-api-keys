@@ -2,24 +2,47 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
-use Qiick\ApiKeys\CacheAttemptLimiter;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Schema;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
-use Qiick\ApiKeys\Contracts\EnvironmentResolver;
-use Qiick\ApiKeys\Contracts\LifetimePolicy;
-use Qiick\ApiKeys\Exceptions\ApiKeyRejection;
-use Qiick\ApiKeys\FailedAttemptLimiter;
+use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
+use Qiick\ApiKeys\FailedAttemptLimiterService;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
+use Qiick\ApiKeys\Testing\FakeLegacyFormatWarningGate;
 use Qiick\ApiKeys\Testing\FixedClock;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
+use Qiick\ApiKeys\Tests\Support\ReferenceApiKeysSchema;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
-use Qiick\ApiKeys\TokenCodec;
+use Qiick\ApiKeys\TokenCodecService;
 
 mutates(ApiKeysServiceProvider::class);
+mutates(CheckApiKeysCommand::class);
+
+beforeEach(function (): void {
+    Schema::create('users', static function (Blueprint $table): void {
+        $table->id();
+    });
+    Schema::create('principals', static function (Blueprint $table): void {
+        $table->uuid('id')->primary();
+    });
+    Schema::create('api_keys', static function (Blueprint $table): void {
+        ReferenceApiKeysSchema::define($table, 'sqlite');
+        $table->foreign('owner_principal_id')->references('id')->on('principals')->restrictOnDelete();
+    });
+});
 
 it('merges the package defaults into the api-keys config', function (): void {
     expect(config('api-keys'))->toMatchArray([
@@ -37,6 +60,12 @@ it('merges the package defaults into the api-keys config', function (): void {
     ]);
 
     expect(config('api-keys.legacy.accept_until'))->toBeNull();
+});
+
+it('guards the Testbench application against unfaked HTTP requests and processes', function (): void {
+    expect(Http::preventingStrayRequests())->toBeTrue()
+        ->and(Process::preventingStrayProcesses())->toBeTrue()
+        ->and(Process::isRecording())->toBeTrue();
 });
 
 it('binds RotationService with config rotation_max_grace_hours', function (): void {
@@ -121,14 +150,14 @@ it('rejects date-only accept_until values at boot', function (): void {
         ->toThrow(RuntimeException::class, 'DATE_ATOM');
 });
 
-it('fails at application start for an invalid accept_until without resolving TokenCodec', function (): void {
+it('fails at application start for an invalid accept_until without resolving TokenCodecService', function (): void {
     config([
         'api-keys.product_prefix' => 'tst',
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00',
     ]);
 
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
     $provider = app()->getProvider(ApiKeysServiceProvider::class);
 
     expect(fn () => $provider->boot())
@@ -151,13 +180,13 @@ it('accepts the UTC Z form in api-keys.legacy.accept_until at boot', function ()
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
     ]);
 
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(
         new DateTimeImmutable('2027-01-01T00:00:00Z'),
     ));
 
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class)
-        ->and(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+        ->and(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 });
 
 it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): void {
@@ -171,14 +200,14 @@ it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): vo
 
     // Empty matchers: codec boots without requiring accept_until.
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class);
-    app()->forgetInstance(TokenCodec::class);
-    expect(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
+    expect(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 
     config([
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00+00:00',
     ]);
-    app()->forgetInstance(TokenCodec::class);
+    app()->forgetInstance(TokenCodecService::class);
 
     // RegexLegacyTokenMatcher needs acceptUntil via container — bind a fixture.
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(
@@ -186,7 +215,7 @@ it('boots when accept_until is an absolute DATE_ATOM timestamp', function (): vo
     ));
 
     expect(fn () => $provider->boot())->not->toThrow(RuntimeException::class)
-        ->and(app(TokenCodec::class))->toBeInstanceOf(TokenCodec::class);
+        ->and(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
 });
 
 it('enforces api-keys.max_lifetime_days on rotation without a product binding', function (): void {
@@ -194,7 +223,7 @@ it('enforces api-keys.max_lifetime_days on rotation without a product binding', 
     app()->forgetInstance(RotationService::class);
 
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
-    $codec = app(TokenCodec::class);
+    $codec = app(TokenCodecService::class);
     $issued = $codec->issue();
     $record = (new InMemoryApiKeyRecord(
         keyPrefix: $issued->keyPrefix,
@@ -202,19 +231,19 @@ it('enforces api-keys.max_lifetime_days on rotation without a product binding', 
         scopes: ['items:read'],
     ))->withExpiresAt($now->modify('+365 days'));
 
-    expect(app(LifetimePolicy::class))->toBeInstanceOf(ConfigLifetimePolicy::class)
+    expect(app(LifetimePolicyContract::class))->toBeInstanceOf(ConfigLifetimePolicy::class)
         ->and(fn () => app(RotationService::class)->rotate($record, $codec, new FixedClock($now), 0))
         ->toThrow(InvalidArgumentException::class, 'lifetime policy');
 });
 
-it('keeps a product LifetimePolicy binding over the config default', function (): void {
+it('keeps a product LifetimePolicyContract binding over the config default', function (): void {
     config(['api-keys.max_lifetime_days' => '30']);
     $productPolicy = new ConfigLifetimePolicy(null);
-    app()->instance(LifetimePolicy::class, $productPolicy);
+    app()->instance(LifetimePolicyContract::class, $productPolicy);
     app()->forgetInstance(RotationService::class);
 
     $now = new DateTimeImmutable('2026-01-15T12:00:00+00:00');
-    $codec = app(TokenCodec::class);
+    $codec = app(TokenCodecService::class);
     $issued = $codec->issue();
     $record = (new InMemoryApiKeyRecord(
         keyPrefix: $issued->keyPrefix,
@@ -224,7 +253,7 @@ it('keeps a product LifetimePolicy binding over the config default', function ()
 
     $rotation = app(RotationService::class)->rotate($record, $codec, new FixedClock($now), 0);
 
-    expect(app(LifetimePolicy::class))->toBe($productPolicy)
+    expect(app(LifetimePolicyContract::class))->toBe($productPolicy)
         ->and($rotation->lastRotatedAt)->toEqual($now);
 });
 
@@ -251,7 +280,7 @@ it('boots with max_lifetime_days unset and allows any expiry', function (mixed $
 
     app()->getProvider(ApiKeysServiceProvider::class)->boot();
 
-    expect(app(LifetimePolicy::class)->allowsExpiry(null, new DateTimeImmutable))->toBeTrue();
+    expect(app(LifetimePolicyContract::class)->allowsExpiry(null, new DateTimeImmutable))->toBeTrue();
 })->with(['null' => [null], 'empty' => ['']]);
 
 it('fails boot when a brake or lease setting is not a whole number', function (string $key, mixed $configured): void {
@@ -275,7 +304,7 @@ it('fails boot when a brake or lease setting is not a whole number', function (s
 
 it('boots with digit-only brake, lease and warning settings at their smallest values', function (): void {
     config([
-        'api-keys.failed_attempts_per_minute' => '0',
+        'api-keys.failed_attempts_per_minute' => '1',
         'api-keys.expiry.claim_lease_seconds' => '1',
         'api-keys.legacy.warn_days_before' => '0',
         'api-keys.max_lifetime_days' => '1',
@@ -293,22 +322,22 @@ function useDefaultCacheStore(string $store): void
 {
     config(['cache.default' => $store]);
     app()->forgetInstance('cache.store');
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
 }
 
 it('counts attempts with Laravel\'s RateLimiter on the default cache store, or on api-keys.cache_store', function (): void {
     useDefaultCacheStore('array');
-    $limiter = app(AttemptLimiter::class);
+    $limiter = app(AttemptLimiterContract::class);
     $limiter->hit('bucket');
 
-    expect($limiter)->toBeInstanceOf(CacheAttemptLimiter::class)
+    expect($limiter)->toBeInstanceOf(CacheAttemptLimiterService::class)
         ->and(Cache::store('array')->get('bucket'))->toBe(1);
 
     config(['api-keys.cache_store' => 'file', 'cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
     Cache::store('file')->flush();
-    app(AttemptLimiter::class)->hit('bucket');
-    app(AttemptLimiter::class)->hit('bucket');
+    app(AttemptLimiterContract::class)->hit('bucket');
+    app(AttemptLimiterContract::class)->hit('bucket');
 
     expect(Cache::store('file')->get('bucket'))->toBe(2)
         ->and(Cache::store('array')->get('bucket'))->toBe(1);
@@ -322,13 +351,13 @@ it('fails at boot on an api-keys.cache_store that is not a store name', function
 
     useDefaultCacheStore('array');
 
-    expect(fn () => app(AttemptLimiter::class))
+    expect(fn () => app(AttemptLimiterContract::class))
         ->toThrow(InvalidArgumentException::class, 'api-keys.cache_store must be a cache store name, or null for the default store.');
 })->with(['', 0, false]);
 
 it('fails api-keys:check on the null cache store, which would switch the limits off', function (): void {
     config(['cache.stores.none' => ['driver' => 'null'], 'api-keys.cache_store' => 'none']);
-    app()->forgetInstance(AttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The null cache store keeps no attempt counters')
@@ -372,7 +401,7 @@ it('raises no store warning on an atomic store', function (): void {
 });
 
 it('names an attempt limiter the application bound in api-keys:check', function (): void {
-    app()->instance(AttemptLimiter::class, new FakeAttemptLimiter);
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('Attempt limiter: '.FakeAttemptLimiter::class.' (bound by the application).')
@@ -408,8 +437,8 @@ it('fails api-keys:check when the application timezone is not UTC', function ():
 it('reports an unusable codec setting from api-keys:check', function (string $key, mixed $value, string $message): void {
     useDefaultCacheStore('array');
     config([$key => $value]);
-    app()->forgetInstance(TokenCodec::class);
-    app()->forgetInstance(EnvironmentResolver::class);
+    app()->forgetInstance(TokenCodecService::class);
+    app()->forgetInstance(EnvironmentResolverContract::class);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain($message)
@@ -423,10 +452,10 @@ it('reports an unusable codec setting from api-keys:check', function (string $ke
 it('builds the failed-attempt brake from api-keys.failed_attempts_per_minute', function (mixed $configured, int $blockedAfter): void {
     config(['api-keys.failed_attempts_per_minute' => $configured, 'cache.default' => 'array']);
     app()->forgetInstance('cache.store');
-    app()->forgetInstance(AttemptLimiter::class);
-    app()->forgetInstance(FailedAttemptLimiter::class);
+    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->forgetInstance(FailedAttemptLimiterService::class);
 
-    $brake = app(FailedAttemptLimiter::class);
+    $brake = app(FailedAttemptLimiterService::class);
     $countedBeforeBlock = 0;
 
     while (! $brake->isBlocked('203.0.113.10') && $countedBeforeBlock < 10) {
@@ -437,7 +466,7 @@ it('builds the failed-attempt brake from api-keys.failed_attempts_per_minute', f
     expect($brake->maxPerMinute())->toBe((int) $configured)
         ->and($countedBeforeBlock)->toBe($blockedAfter);
 })->with([
-    'off' => ['0', 10],
+    'minimum' => ['1', 1],
     'five' => ['5', 5],
 ]);
 
@@ -448,10 +477,10 @@ it('publishes api-keys.resource_metadata_url in the challenges at boot', functio
     try {
         app()->getProvider(ApiKeysServiceProvider::class)->boot();
 
-        expect(ApiKeyRejection::invalidToken()->render()->headers->get('WWW-Authenticate'))
+        expect(ApiKeyRejectionException::invalidToken()->render()->headers->get('WWW-Authenticate'))
             ->toBe('Bearer error="invalid_token", resource_metadata="'.$url.'"');
     } finally {
-        ApiKeyRejection::setResourceMetadataUrl(null);
+        ApiKeyRejectionException::setResourceMetadataUrl(null);
     }
 });
 
@@ -460,4 +489,167 @@ it('fails at boot on a resource metadata URL that is not absolute https', functi
 
     expect(fn () => app()->getProvider(ApiKeysServiceProvider::class)->boot())
         ->toThrow(InvalidArgumentException::class, 'The resource metadata URL must be an absolute https URL.');
+});
+
+it('fails api-keys:check when legacy warnings are on and the default store cannot hold their claims', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+    app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
+    app()->forgetInstance(TokenCodecService::class);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The none cache store cannot hold the legacy-format warning claims')
+        ->assertFailed();
+});
+
+it('does not judge the warning store while no legacy matcher is configured', function (): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('legacy-format warning')
+        ->assertSuccessful();
+});
+
+/**
+ * Turns legacy warnings on with the package's warning gate on `$store`, and keeps the attempt counters on array.
+ */
+function legacyWarningsOnStore(string $store): void
+{
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'cache.default' => $store,
+    ]);
+    app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
+    app()->forgetInstance(TokenCodecService::class);
+}
+
+it('names the warning store, and warns about the array store outside tests', function (string $environment, bool $isWarned): void {
+    legacyWarningsOnStore('array');
+    app()->detectEnvironment(fn () => $environment);
+
+    $command = $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Legacy-format warning gate: claims on the array cache store.');
+    $isWarned
+        ? $command->expectsOutputToContain('forgets the sent legacy-format warnings between runs')
+        : $command->doesntExpectOutputToContain('forgets the sent legacy-format warnings between runs');
+    $command->assertSuccessful();
+})->with(['production' => ['production', true], 'testing' => ['testing', false]]);
+
+it('fails api-keys:check when the warning store has no locks', function (): void {
+    Cache::extend('lockless', fn () => Cache::repository(new class implements Store
+    {
+        public function get($key): mixed
+        {
+            return null;
+        }
+
+        public function many(array $keys): array
+        {
+            return [];
+        }
+
+        public function put($key, $value, $seconds): bool
+        {
+            return true;
+        }
+
+        public function putMany(array $values, $seconds): bool
+        {
+            return true;
+        }
+
+        public function increment($key, $value = 1): int|bool
+        {
+            return 1;
+        }
+
+        public function decrement($key, $value = 1): int|bool
+        {
+            return 0;
+        }
+
+        public function forever($key, $value): bool
+        {
+            return true;
+        }
+
+        public function forget($key): bool
+        {
+            return true;
+        }
+
+        public function flush(): bool
+        {
+            return true;
+        }
+
+        public function getPrefix(): string
+        {
+            return '';
+        }
+
+        // Laravel 13 adds touch() to the contract; Laravel 12 ignores the extra method.
+        public function touch($key, $seconds): bool
+        {
+            return true;
+        }
+    }));
+    config(['cache.stores.lockless' => ['driver' => 'lockless']]);
+    legacyWarningsOnStore('lockless');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The lockless cache store cannot hold the legacy-format warning claims')
+        ->assertFailed();
+});
+
+it('leaves a warning gate the product bound to the product', function (): void {
+    legacyWarningsOnStore('none');
+    config(['cache.stores.none' => ['driver' => 'null']]);
+    app()->instance(LegacyFormatWarningGateContract::class, new FakeLegacyFormatWarningGate);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('legacy-format warning')
+        ->assertSuccessful();
+});
+
+it('judges the warning store whenever the command would send warnings, matchers or not', function (mixed $warnDaysBefore, bool $isJudged): void {
+    useDefaultCacheStore('array');
+    config([
+        'api-keys.cache_store' => 'array',
+        'api-keys.legacy_matchers' => [],
+        'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
+        'api-keys.legacy.warn_days_before' => $warnDaysBefore,
+        'cache.stores.none' => ['driver' => 'null'],
+        'cache.default' => 'none',
+    ]);
+
+    $command = $this->artisan('api-keys:check');
+    $isJudged ? $command->assertFailed() : $command->assertSuccessful();
+})->with(['window open' => [90, true], 'window empty' => [0, false]]);
+
+it('warns about the array store only for the array store', function (): void {
+    legacyWarningsOnStore('file');
+    config(['api-keys.cache_store' => 'file']);
+    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->detectEnvironment(fn () => 'production');
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('The array cache store')
+        ->expectsOutputToContain('Legacy-format warning gate: claims on the file cache store.')
+        ->assertSuccessful();
 });

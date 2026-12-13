@@ -1,18 +1,24 @@
 {
-    "$comment": "qiick standards pack: https://github.com/qiick-io/app-ui/tree/v0.15.0/standards. Sync: node <app-ui>/scripts/sync-standards.mjs --target .",
-    "ref": "v0.15.0",
+    "$comment": "qiick standards pack: https://github.com/qiick-io/app-ui/tree/7b508f81e9c12b4b1156dc11901090b7703e8b0f/standards. Sync: node <app-ui>/scripts/sync-standards.mjs --target .",
+    "ref": "7b508f81e9c12b4b1156dc11901090b7703e8b0f",
     "php": true,
     "package": true,
     "erasure": true,
+    "conventions": {
+        "adopted": ["F36", "F41", "F44"],
+        "divergences": {
+            "F11": {
+                "reason": "The pinned app-ui checker requires the owned rate_limit_exceeded entry in the emitted-code table and rejects it there because it has replacedBy. Keep the table limited to emitted codes. Remove this exception when the checker skips replaced codes in its required entries.",
+                "decision": "https://github.com/qiick-io/laravel-api-keys/pull/108",
+                "review_by": "2027-03-01"
+            }
+        }
+    },
     "requiredChecks": [
         "Databases smoke (mariadb)",
         "Databases smoke (mysql)",
         "Databases smoke (pgsql)",
         "Databases smoke (sqlite)",
-        "PHP 8.3 Laravel 12 lowest",
-        "PHP 8.3 Laravel 12 stable",
-        "PHP 8.3 Laravel 13 lowest",
-        "PHP 8.3 Laravel 13 stable",
         "PHP 8.4 Laravel 12 lowest",
         "PHP 8.4 Laravel 12 stable",
         "PHP 8.4 Laravel 13 lowest",

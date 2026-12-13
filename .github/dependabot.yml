@@ -28,3 +28,6 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: ci
+    # Reusable workflow pins of qiick-io/app-ui move with the standards sync, not Dependabot.
+    ignore:
+      - dependency-name: 'qiick-io/app-ui*'

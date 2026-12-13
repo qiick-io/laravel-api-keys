@@ -1,8 +1,8 @@
 # Reference schema (products own migrations)
 
-This package ships **no migrations**. Products own Eloquent models and tables.
-The columns below are the fleet contract for adoption (see the approved
-`laravel-api-keys-standards-review` knowledge note, 2026-11-22).
+Products own Eloquent models and tables. Copy the
+[create-table stub](../database/stubs/create_api_keys_table.php.stub) into the
+product's migrations. The columns below define the storage contract.
 
 Excubia, Signaculum and Instituta put this contract in the migrations that
 create their `api_keys` tables while their schema is pre-1.0. Externa adopts
@@ -14,42 +14,44 @@ through additive migrations after the package is stable. See the product steps i
 | Column | Type | Null | Default | Index | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `id` | bigint unsigned, auto | no | — | PK | Internal only; never leave the database |
-| `uuid` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecord::publicId()` and `api_key_id` in audit. The reference uses the adopters' established `uuid` column. |
+| `public_id` | uuid (v7) | no | generated | unique | Public id from `ApiKeyRecordContract::publicId()` and `api_key_id` in audit; the fleet name (F8) for an id that leaves the database. Externa keeps its established `uuid` column as a declared divergence. |
 | `name` | string(255) | no | — | — | Display name |
 | `description` | text | yes | null | — | Optional longer copy |
-| `key_prefix` | string(32) | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
-| `key_hash` | string(64) | no | — | unique | Digest of the full presented token |
-| `token_version` | unsignedSmallInteger | no | `1` | — | `0` product legacy, `1` canonical, `2` checksum (default for new issuance) |
-| `hash_algorithm` | string(16) | no | `'sha256'` | — | Verifier after lookup; unknown → fail closed |
-| `previous_key_prefix` | string(32) | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
-| `previous_key_hash` | string(64) | yes | null | — | Grace secret after rotation |
-| `previous_key_valid_until` | **dateTime** | yes | null | — | Future-dated: never MySQL `TIMESTAMP` |
+| `key_prefix` | string(32), case-exact | no | — | **unique** | Non-secret lookup prefix; names exactly one row |
+| `key_hash` | string(255), case-exact | no | — | unique | Self-describing digest of the full presented token (`$sha256$v=1$<hex>`; bare 64-hex legacy) |
+| `token_version` | unsignedSmallInteger | no | — | — | `0` product legacy, `1` canonical, `2` checksum (package issuance default). Persist the value returned on issuance and rotation. |
+| `hash_algorithm` | string(64) or wider | no | — | — | Algorithm of the current digest. Persist the value returned on issuance and rotation. |
+| `previous_key_prefix` | string(32), case-exact | yes | null | index | Old prefix during grace (incl. legacy → canonical) |
+| `previous_key_hash` | string(255), case-exact | yes | null | — | Grace digest after rotation. Tagged values keep their tag, and bare SHA-256 values gain one. |
+| `previous_key_valid_until` | dateTime | yes | null | — | Future-dated |
 | `credential_kind` | string(16) | no | `'api_key'` | index (`credential_kind`, `revoked_at`) | `api_key` or `oauth_grant` |
 | `oauth_client_id` | uuid | yes | null | index | Set iff `credential_kind = oauth_grant` |
+| `organisation_id` | uuid | yes | null | index | Immutable lowercase UUID of the exact boundary. Match by this UUID only. Null is installation scope. Keep the row value available for export and erasure after organisation removal. |
 | `owner_principal_id` | FK principals (uuid) | no\* | — | index | `restrictOnDelete`; reassign or erase referencing keys before deleting a principal |
+| `ceiling_principal_id` | FK `principals.id` (uuid) | yes | null | index | Dedicated Laravel Access `ceiling` principal, with `restrictOnDelete`. Required for a live perimeter key. |
 | `created_by` | FK users | yes | null | index | `nullOnDelete` |
-| `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSet` |
+| `scopes` | json | no | — | — | Parsed fail-closed by `ScopeSetData` |
 | `ip_allowlist` | json | yes | null | — | A JSON list. SQL NULL or `[]` → allow all; JSON `null`, an object (`{}` included) or anything malformed → deny |
 | `restrictions` | json | yes | null | — | Versioned object below; SQL NULL → unrestricted; JSON `null` or anything without `v` = 1 (`{}`, `[]` included) → deny |
-| `rate_limit_per_minute` | unsignedInteger | yes | null | — | Null → package default |
-| `rate_limit_per_day` | unsignedInteger | yes | null | — | Null → no day bucket (rolling 86_400 s, not calendar) |
-| `rate_limit_per_month` | unsignedInteger | yes | null | — | Null → no month bucket (rolling 2_592_000 s, not calendar) |
+| `rate_limit_per_minute` | unsignedInteger | yes | null | — | Positive integer or null to use the package default |
+| `rate_limit_per_day` | unsignedInteger | yes | null | — | Positive integer or null to omit the 86,400-second window |
+| `rate_limit_per_month` | unsignedInteger | yes | null | — | Positive integer or null to omit the 2,592,000-second window |
 | `metadata` | json | yes | null | — | Labels under `metadata.labels`; never secrets |
-| `expires_at` | **dateTime** | yes | null | index | Future-dated; index serves the expiry command |
-| `expiry_notified_at` | timestamp | yes | null | — | Final success stamp for expiry notices |
-| `expiry_notice_claimed_at` | timestamp | yes | null | — | In-flight claim lease (app clock); only non-revoked keys can be claimed. Reclaimable after `api-keys.expiry.claim_lease_seconds` (keep above send latency; NTP-sync workers) |
-| `expiry_notice_claim_token` | string(64) | yes | null | — | Token of the in-flight claim (random, from the command). Mark and release match it and the selected `expires_at`, so a run whose lease expired cannot touch the next run's claim and a rotation is never stamped as notified |
-| `last_used_at` | timestamp | yes | null | — | Written via `saveQuietly` |
+| `expires_at` | dateTime | yes | null | index | Future-dated; index serves the expiry command |
+| `expiry_notified_at` | dateTime | yes | null | — | Final success stamp for expiry notices |
+| `expiry_notice_claimed_at` | dateTime | yes | null | — | In-flight claim lease (app clock); only non-revoked keys can be claimed. Reclaimable after `api-keys.expiry.claim_lease_seconds` (keep above send latency; NTP-sync workers) |
+| `expiry_notice_claim_token` | string(64), case-exact | yes | null | — | Token of the in-flight claim (random, from the command). Mark and release match it and the selected `expires_at`, so a run whose lease expired cannot touch the next run's claim and a rotation is never stamped as notified |
+| `last_used_at` | dateTime | yes | null | — | Written via `saveQuietly` |
 | `last_used_ip` | string(45) | yes | null | — | |
-| `last_used_user_agent` | string(512) | yes | null | — | Package truncates to 512 |
-| `last_rotated_at` | timestamp | yes | null | — | Rotation-age policy |
-| `exposed_at` | timestamp | yes | null | index | Secret-scanning / manual exposure |
+| `last_used_user_agent` | string(512) | yes | null | — | Package truncates valid UTF-8 to 512 characters and supplies null for invalid UTF-8 or NUL |
+| `last_rotated_at` | dateTime | yes | null | — | Rotation-age policy |
+| `exposed_at` | dateTime | yes | null | index | Secret-scanning / manual exposure |
 | `exposure_source` | string(64) | yes | null | — | e.g. `github_secret_scanning`, `manual` |
-| `revoked_at` | timestamp | yes | null | index | Past-event stamp |
+| `revoked_at` | dateTime | yes | null | index | Past-event stamp |
 | `revoked_by` | FK users | yes | null | index | `nullOnDelete` |
-| `revoked_reason` | string(32) | yes | null | — | Package enum values (below) |
+| `revocation_reason` | string(32) | yes | null | — | Package enum values (below); the same name as mcp-oauth's `revocation_reason` |
 | `revocation_note` | text | yes | null | — | Free text; never secret material |
-| `created_at`, `updated_at` | timestamp | no | Laravel | — | |
+| `created_at`, `updated_at` | dateTime | no | — | — | Written by Eloquent from the app clock (UTC); no database default, whose time zone differs per engine |
 
 \* Existing products without principals can keep a nullable owner column behind
 their own authorization and revocation adapter. Historic ownerless keys may use
@@ -57,33 +59,55 @@ their product's established policy. Deleting an owner must never silently turn
 an owned key into an authorized ownerless key. Instituta may map its UUID primary
 key to `publicId()` as a declared divergence.
 
-Use case-sensitive comparison for current and previous prefixes and hashes,
-including binary collation on MySQL and MariaDB. Keep the owner and attribution
-indexes explicit so PostgreSQL and SQLite use them too.
+**Case-exact** columns compare byte for byte: a NO PAD binary collation,
+`utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB. MySQL's
+`utf8mb4_bin` is a PAD SPACE collation, so `abc ` would still find `abc`.
+PostgreSQL and SQLite compare text byte for byte by default. Keep the owner
+and attribution indexes explicit so PostgreSQL and SQLite use them too.
+`tests/Schema/ReferenceSchemaTest.php` proves both on every engine.
 
 ### Value sets (package-backed; products do not invent values)
 
 - **`token_version`:** `0` product legacy (e.g. externa `ek_`), accepted through
-  a `LegacyTokenMatcher` until `accept_until`. `1` is
+  a `LegacyTokenMatcherContract` until `accept_until`. `1` is
   `{product}_{env}_{id}{secret}`. `2` appends a 6-character base62 CRC32
   checksum (GitHub construction) and is the default for new issuance; `1` stays
-  accepted.
-- **`hash_algorithm`:** `sha256` (SHA-256 of the whole presented token), the only algorithm in 1.x; changing it needs a major release (`docs/decisions/2026-11-24-sha-256-only.md`).
+  accepted. The authenticator checks for a supported row version and parses
+  the presented token by its own shape.
+- **`hash_algorithm`:** `sha256`, `sha384` and `sha512` are supported today.
+  Products must allow additional algorithm names and digest tags in a minor
+  release, with readers deployed first. Store the algorithm returned by the
+  package and leave digest verification to the package.
+- **`key_hash` / `previous_key_hash` format:** each slot names its own algorithm
+  and format version as `$algorithm$v=1$<lowercase hex>`. A bare
+  64-character lowercase hex digest is the format
+  written before the tag (package 0.2 and earlier, product imports) and keeps
+  verifying as SHA-256. Any other value (an unknown tag or version, uppercase
+  hex, another encoding) never verifies (fail closed). The 255-character
+  columns leave room for a later tag, such as a SHA-512 digest (140
+  characters), without a table migration
+  (`docs/decisions/2026-12-01-self-describing-key-digests.md`).
+- **Quota columns:** a stored zero or negative value refuses the request with
+  `403 request_not_allowed`. Product forms accept null or an integer of at
+  least one. The package accepts a default of 1–6,000 requests per minute.
 - **`credential_kind`:** `api_key`, `oauth_grant`.
-- **`revoked_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
-  `reconsent`, `system` (superset of mcp-oauth `RevocationReason`).
+- **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
+  `reconsent`, `system`, `client`, `expired`, `security`: a superset of
+  mcp-oauth's `RevocationReasonEnum`, because grant rows carry its values
+  (`tests/Unit/RevocationReasonSupersetTest.php`).
 
 ### Reading the JSON columns
 
 Hand `scopes`, `ip_allowlist` and `restrictions` to the package as stored:
-`ApiKeyRecord::rawScopes()` and its siblings return
+`ApiKeyRecordContract::rawScopes()` and its siblings return
 `$this->getRawOriginal('<column>')`. Do not read them through Laravel's
 `array` or `json` cast for the package: those casts turn JSON that does not
 decode into null, and a null allowlist or null restrictions mean "no
 restriction". The authenticator decodes the stored string itself. A value
 that does not decode (an empty string included) denies the key
-(`ip_not_allowed`, `request_not_allowed` or `insufficient_scope`) and is
-reported to the exception handler. So does a JSON object in `scopes` or
+(`invalid_token` for IP allowlists, `request_not_allowed` for restrictions,
+or `insufficient_scope` for scopes) and is reported to the exception handler.
+So does a JSON object in `scopes` or
 `ip_allowlist`, which must be lists (`{}` would otherwise read as an empty,
 open allowlist). So does a JSON literal `null`: it is a value someone wrote,
 not an absent one. SQL `NULL` keeps its meaning: none for `ip_allowlist` and
@@ -94,10 +118,99 @@ the `raw*()` accessors must return `getRawOriginal()`.
 
 ### Not in this schema
 
-`collection_slugs`, `role_id`, `read_only`, tenancy columns, `owner_kind`,
+`collection_slugs`, `role_id`, `read_only`, `owner_kind`,
 `oauth_grant_uuid`, `max_lifetime_days`, and a separate `labels` column. Product
 content stays on the product; labels live under `metadata.labels`. The grant id
-**is** `api_keys.uuid`. Owner kind is read from the principal.
+**is** `api_keys.public_id`. Owner kind is read from the principal.
+
+### Credential perimeter
+
+When using Laravel Access, create `principals` before `api_keys` on the same
+connection. Fold the following into unfrozen product create migrations.
+For tagged product migrations, use a forward migration.
+
+```php
+$table->uuid('organisation_id')->nullable()->index();
+$table->foreignUuid('ceiling_principal_id')->nullable()->index()
+    ->constrained('principals')->restrictOnDelete();
+```
+
+Resolve the exact request boundary on the server and pass it in
+`KeyContextData`. Both its constructor and `KeyContextService::fromRequest()`
+require a perimeter by default, including for installation scope. Set
+`isPerimeterRequired: false` only for an installation route outside Access.
+The authenticator checks the binding before consulting the product authorizer.
+Keys with a ceiling always
+require the live `KeyAuthorizerContract::authorizeCredentialCeiling()`
+decision, including keys without legacy resource restrictions. Invalid
+bindings return the generic `401 invalid_token` without charging a failed
+guess when the secret matched. A live perimeter denial returns
+`403 request_not_allowed`.
+Prefixes and current digests are globally unique, including across tenants.
+
+The product authorizer passes the verified actor, delegation state and
+audiences, the key's stored boundary and ceiling, and `isCredential: true`
+to Access as `PerimeterActorData`. Map the requested `?Scope $required` to
+the product action and require the narrowed `ScopeSetData $granted` to cover it.
+If `$required` is null, resolve an explicit action from trusted route policy
+and check its scope against `$granted`. Deny whenever this mapping is missing
+or ambiguous. For an
+individual resource, evaluate the exact `PerimeterRequestData` and record
+key with `PerimeterEvaluatorService::allows()`. For a collection or field
+projection, use the Access constraint on the protected SQL query before
+counting, paging, reading or writing. An empty authorized collection is
+valid. Fail closed if the product cannot resolve a required input or
+enforce the constraint. Apply the same rule to every surface that accepts
+the credential.
+
+Build the local `ResourceCredentialWitnessData` with the credential's stable
+identifier and observed binding. If the binding is immutable on the key,
+use `versionColumn: 'ceiling_principal_id'` and the observed ceiling UUID as
+`version`. Products with a separate binding revision use that revision
+instead. The witness guards the protected SQL statement against revocation,
+expiry and stale binding. Issue a new approved credential when changing the
+ceiling under the immutable binding contract. Secret rotation preserves the
+binding and the organisation.
+
+Access intersects complete actor grants, any required live human owner
+grants, and complete credential grants at the same boundary. Missing,
+inactive, empty or wrong-boundary profiles deny. An explicitly approved
+owner-equivalent profile follows the verified human owner's live grants
+while its reserved arm is valid. The actor grants, coarse scopes and
+remaining key restrictions still apply. Use the
+[Access resource grants contract](https://github.com/qiick-io/laravel-access/blob/0ce43e1214c1d4ce4cf2bb0d1e4f885ca9f44379/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+for provisioning, owner-equivalence and protected query rules. The
+application joins the two packages through its authorizer and Access actor
+resolver.
+
+#### Product conformance probe
+
+Run `Qiick\ApiKeys\Testing\CredentialCeilingConformanceService` against the
+migrated product schema before enabling Access-backed API keys. Seed a key
+with an approved ceiling and a live owner, an operation the key can use,
+and a ceiling principal in another organisation where the same operation
+is reachable. Exercise the real key request path with a fresh request on
+every call.
+
+```php
+(new CredentialCeilingConformanceService)->assertConforms(
+    connection: $keyWriterConnection,
+    keyPublicId: $keyPublicId,
+    otherCeilingPrincipalId: $otherCeilingPrincipalId,
+    requestStatus: $sendKeyRequestInBoundary,
+    revokeCeiling: $revokeFixtureCeilingGrant,
+    revokeOwner: $deactivateFixtureOwner,
+);
+```
+
+`requestStatus` receives the requested organisation UUID or null and returns
+the real response status. Both revocation callbacks should leave the key
+row active so the probe can detect a stale policy. The probe checks the
+restrictive FK, verifies a successful request first, then checks missing
+and mismatched bindings and live revocations. It rolls back each database
+scenario. Use an isolated test database and cache, keep all writes and
+requests on the supplied connection, and fake external side effects.
+Products with different storage names can pass `table` and `publicIdColumn`.
 
 ## `restrictions` JSON (version 1)
 
@@ -133,7 +246,7 @@ content stays on the product; labels live under `metadata.labels`. The grant id
   Raw trailing `*` on an origin (`https://app.example.com*`) is rejected at
   parse time so `app.example.com.evil.com` cannot sneak through.
 - `resources[].type` is an opaque product string. The package validates the
-  shape and hands a `ResourceRestrictions` value object to the product.
+  shape and hands a `ResourceRestrictionsData` value object to the product.
 - `mode` accepts only `allow` in version 1. Omitting it defaults to `allow`.
   An explicit null mode denies the key.
 - A product keeps **one** authoritative copy of each restriction: either this
@@ -155,40 +268,50 @@ formats stay in the product's own patterns.
 ## Audit property
 
 Every activity written under a key **must** carry `api_key_id` set to the key's
-**public UUID** via `Qiick\ApiKeys\Audit::withApiKeyId`. Never the internal bigint.
+**public UUID** via `Qiick\ApiKeys\ApiKeyAuditService::withApiKeyId`. Never the internal bigint.
 
 ## Timestamps
 
 Store in UTC. Products assert `app.timezone = UTC` in a conformance check. Wire
-format is RFC 3339. Future-dated columns (`expires_at`,
-`previous_key_valid_until`) use `dateTime`, not MySQL `TIMESTAMP`.
+format is RFC 3339. Every date column is `dateTime`, never MySQL `TIMESTAMP`:
+`TIMESTAMP` ends in 2038 and converts through the session time zone, and
+future-dated columns (`expires_at`, `previous_key_valid_until`) can pass 2038.
+Past-event and bookkeeping stamps follow the same rule, so one column type
+covers the table.
 
-## Personal data erasure
+## Personal data export and erasure
 
 The product's erasure orchestrator resolves `Qiick\ApiKeys\Erasure\ApiKeysEraser`
 from the container. Bind `ApiKeyErasureRepositoryContract` to the product's
 persistence adapter. The existing authentication repository binding is unchanged.
 The eraser uses the adapter's connection and joins an open transaction as a
-savepoint. The reference schema has no organisation discriminator, so a scoped
-call throws `OrganisationScopeUnsupportedException`. Products with that flow
-must erase their organisation-specific credentials using their tenant mapping.
+savepoint. Pass a lowercase organisation UUID to scope the run, or null
+for full subject erasure across boundaries. The adapter filters everything
+through the stored `organisation_id`, including third-party attribution
+and free-text scrubs. The filter remains valid after removal of the parent.
+Adapters without a discriminator throw `OrganisationScopeUnsupportedException`
+before writing.
 [Fleet erasure standard](https://github.com/qiick-io/app-ui/blob/v0.15.0/standards/rules/erasure.md)
 
 The adapter and orchestrator have these responsibilities.
 
 - Capture the user's principal and API key UUIDs in the encrypted erasure
   request before principal cleanup. Keep the original map of owned key UUIDs to
-  internal IDs in that snapshot. Implement `keyIdsFromSnapshot($userPublicId)`
+  internal IDs in that snapshot. Implement
+  `keyIdsFromSnapshot($userPublicId, $organisationId)`
   on the adapter to read the map from the current request. The eraser uses
   those IDs for cache cleanup even after the rows have gone, and takes live
-  IDs when the same UUID appears in both maps. Block new writes for the
+  IDs when the same UUID appears in both maps. A scoped call uses only live
+  keys and snapshot cache IDs for that boundary. Block new writes for the
   subject and drain in-flight usage and warning work before erasing credentials.
 - Match ownership via the principal directory and the trusted public IDs.
   Include direct owners on installations without principals. In `delete`
   mode remove solely owned credentials. In `anonymise` mode keep inert rows:
   revoke them, discard current and previous token material, replace the key
   UUID, and unlink the owner (use an unrelated, non-authenticating principal if
-  the foreign key is required). Scrub user attribution, usage IP and agent,
+  the foreign key is required). Clear the ceiling link so the later Access
+  step can erase the ceiling principal, and preserve the organisation on
+  the inert row. Scrub user attribution, usage IP and agent,
   claim data, names, notes, metadata, restrictions, and any other personal
   values. In both modes preserve other owners' keys while unlinking
   `created_by` and `revoked_by` references. Scrub the supplied identifiers from
@@ -214,3 +337,30 @@ After the outermost commit, the eraser clears the cache entries and dispatches
 If the cache fails after the database commits, retry from the encrypted
 snapshot. Mark the step done only after the commit and cleanup return. A dry
 run reports prospective counts without erasing or dispatching.
+
+### Export (GDPR Art. 15 / 20)
+
+The product's export orchestrator resolves `Qiick\ApiKeys\Export\ApiKeysExporter`
+and calls `export($userId, $userPublicId, $publicIds, $organisationId)` with the same trusted
+snapshot it gives the eraser. Bind `ApiKeyExportRepositoryContract` to the
+product adapter: `exportForUser()` returns, in one consistent read, the keys
+the subject owns now (`owned`) and other owners' keys the subject created or
+revoked (`attributed`), read-only. The exporter keeps only the documented
+columns (see `docs/public-api.md`), so token hashes, claim tokens, internal IDs
+and product columns never leave. Observed owned rows include the
+organisation and ceiling identifiers. For one organisation, filter both
+sets by their stored `organisation_id` and return that column for the
+exporter's boundary check. A null argument reads all boundaries. Adapters
+without a discriminator throw `OrganisationScopeUnsupportedException`
+before querying.
+
+**Excluded from the export: the cache.** The per-key attempt counters (minute,
+day and month windows, with their timers) and the legacy-format warning markers
+are short-lived operational data: the counters expire within their window
+(at most 30 days) and a marker only records that a warning was sent. The
+exporter never reads the cache, because a read can itself expire or delete an
+entry, and lists the `cache:<store>` stores with no rows so its store names
+match the eraser's. The eraser still removes these entries. Products copy this
+note into their privacy page (F29 / F37): the export leaves out rate-limit
+counters and warning markers, which expire on their own and are erased with
+the person.

@@ -2,26 +2,36 @@
 
 declare(strict_types=1);
 
+use Illuminate\Mail\Markdown;
 use Illuminate\Notifications\Messages\MailMessage;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
+use Qiick\ApiKeys\Notifications\ApiKeyNoticeNotification;
+use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 
 mutates(ApiKeyExpiringNotification::class);
 mutates(ApiKeyLegacyFormatWarningNotification::class);
+mutates(ApiKeyNoticeNotification::class);
 
-function notifiedRecord(): InMemoryApiKeyRecord
+function notifiedRecord(string $name = ''): InMemoryApiKeyRecord
 {
-    return (new InMemoryApiKeyRecord(
+    $record = (new InMemoryApiKeyRecord(
         publicId: '018f0000-0000-7000-8000-0000000000a1',
         keyPrefix: 'tst_live_ABCDEFGH',
-        keyHash: 'hash',
+        keyHash: 'test-digest-not-in-payload',
+        name: $name,
+        description: 'Do not use this as a display name',
         scopes: ['items:read'],
     ))->withTokenVersion(0);
+    app()->instance(ApiKeyRepositoryContract::class, new FakeApiKeyRepository([$record]));
+
+    return $record;
 }
 
 it('sends the expiry notice by mail and to the database, naming the key and the instant', function (): void {
-    $notification = new ApiKeyExpiringNotification(notifiedRecord(), new DateTimeImmutable('2027-01-01T00:00:00+00:00'));
+    $notification = new ApiKeyExpiringNotification(notifiedRecord()->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00'));
     $mail = $notification->toMail(new stdClass);
 
     expect($notification->via(new stdClass))->toBe(['mail', 'database'])
@@ -29,7 +39,7 @@ it('sends the expiry notice by mail and to the database, naming the key and the 
         ->and($mail->subject)->toBe('API key expiring soon')
         ->and($mail->introLines)->toBe([
             'An API key is approaching its expiry.',
-            'Name: tst_live_ABCDEFGH',
+            'Prefix: tst_live_ABCDEFGH',
             'Expires at: 2027-01-01T00:00:00+00:00',
         ])
         ->and($notification->toArray(new stdClass))->toBe([
@@ -40,13 +50,14 @@ it('sends the expiry notice by mail and to the database, naming the key and the 
 });
 
 it('sends the legacy-format warning by mail and to the database, with the cut-off and the version', function (): void {
-    $notification = new ApiKeyLegacyFormatWarningNotification(notifiedRecord(), new DateTimeImmutable('2027-01-01T00:00:00+00:00'));
+    $notification = new ApiKeyLegacyFormatWarningNotification(notifiedRecord('Legacy CI key')->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00'));
     $mail = $notification->toMail(new stdClass);
 
     expect($notification->via(new stdClass))->toBe(['mail', 'database'])
         ->and($mail->subject)->toBe('Legacy API key format ends soon')
         ->and($mail->introLines)->toBe([
             'An API key still uses a legacy token format.',
+            'Name: Legacy CI key',
             'Prefix: tst_live_ABCDEFGH',
             'Legacy acceptance ends at: 2027-01-01T00:00:00+00:00',
             'Rotate the key before that instant so the grace window covers clients.',
@@ -58,3 +69,53 @@ it('sends the legacy-format warning by mail and to the database, with the cut-of
             'token_version' => 0,
         ]);
 });
+
+it('names the key by its display name in the expiry mail, next to the prefix', function (): void {
+    $record = notifiedRecord('CI deploy key');
+    $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+
+    expect($mail->introLines)->toBe([
+        'An API key is approaching its expiry.',
+        'Name: CI deploy key',
+        'Prefix: tst_live_ABCDEFGH',
+        'Expires at: 2027-01-01T00:00:00+00:00',
+    ]);
+});
+
+it('leaves the name out of the expiry mail when the display name is empty or invalid UTF-8', function (string $name): void {
+    $record = notifiedRecord($name);
+    $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+
+    expect($mail->introLines)->toBe([
+        'An API key is approaching its expiry.',
+        'Prefix: tst_live_ABCDEFGH',
+        'Expires at: 2027-01-01T00:00:00+00:00',
+    ]);
+})->with(['empty' => '', 'invalid UTF-8' => "bad\xFF"]);
+
+it('shows the name as literal text, so it cannot add a link or a heading to the mail', function (): void {
+    $record = notifiedRecord("[Renew now](https://evil.example)\n# Urgent");
+    $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+    $html = (string) Markdown::parse($mail->introLines[1]);
+
+    expect($mail->introLines[1])->toBe('Name: \[Renew now\]\(https://evil\.example\) \# Urgent')
+        ->and($html)->not->toContain('<a ')
+        ->and($html)->not->toContain('<h1')
+        ->and($html)->toContain('[Renew now](https://evil.example) # Urgent');
+});
+
+it('serialises an identifier and renders the name only after the notice is restored', function (string $notificationClass): void {
+    $record = notifiedRecord('Display name');
+    $deadline = new DateTimeImmutable('2027-01-01T00:00:00Z');
+    $payload = serialize(new $notificationClass($record->publicId(), $deadline));
+    $restored = unserialize($payload);
+
+    expect($payload)->toContain($record->publicId())
+        ->not->toContain(InMemoryApiKeyRecord::class, 'test-digest-not-in-payload', 'Display name')
+        ->and($restored->toMail(new stdClass)->introLines)->toContain('Name: Display name');
+
+    app()->instance(ApiKeyRepositoryContract::class, new FakeApiKeyRepository);
+
+    expect($restored->toMail(new stdClass)->introLines)->toContain('Key ID: '.$record->publicId())
+        ->and($restored->toArray(new stdClass)['key_prefix'])->toBeNull();
+})->with([ApiKeyExpiringNotification::class, ApiKeyLegacyFormatWarningNotification::class]);

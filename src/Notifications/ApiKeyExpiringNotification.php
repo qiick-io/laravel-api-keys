@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Notifications;
 
 use Illuminate\Notifications\Messages\MailMessage;
-use Illuminate\Notifications\Notification;
-use Qiick\ApiKeys\Contracts\ApiKeyRecord;
 
 /**
  * @api Default mail + database notice that an API key will expire soon.
@@ -14,12 +12,15 @@ use Qiick\ApiKeys\Contracts\ApiKeyRecord;
  * Products replace the class via `api-keys.expiry.notification`. Never includes
  * the plaintext secret.
  */
-class ApiKeyExpiringNotification extends Notification
+class ApiKeyExpiringNotification extends ApiKeyNoticeNotification
 {
-    public function __construct(
-        public ApiKeyRecord $record,
-        public \DateTimeImmutable $expiresAt,
-    ) {}
+    public readonly \DateTimeImmutable $expiresAt;
+
+    public function __construct(string $apiKeyId, \DateTimeImmutable $expiresAt)
+    {
+        parent::__construct($apiKeyId);
+        $this->expiresAt = $expiresAt->setTimezone(new \DateTimeZone('UTC'));
+    }
 
     /**
      * @return list<string>
@@ -31,21 +32,22 @@ class ApiKeyExpiringNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject('API key expiring soon')
-            ->line('An API key is approaching its expiry.')
-            ->line('Name: '.$this->record->keyPrefix())
+            ->line('An API key is approaching its expiry.');
+
+        return $this->identifyKey($mail)
             ->line('Expires at: '.$this->expiresAt->format(\DateTimeInterface::ATOM));
     }
 
     /**
-     * @return array{api_key_id: string, key_prefix: string, expires_at: string}
+     * @return array{api_key_id: string, key_prefix: string|null, expires_at: string}
      */
     public function toArray(object $notifiable): array
     {
         return [
-            'api_key_id' => $this->record->publicId(),
-            'key_prefix' => $this->record->keyPrefix(),
+            'api_key_id' => $this->apiKeyId,
+            'key_prefix' => $this->record()?->keyPrefix(),
             'expires_at' => $this->expiresAt->format(\DateTimeInterface::ATOM),
         ];
     }

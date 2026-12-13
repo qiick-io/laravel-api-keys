@@ -6,72 +6,81 @@ deprecation policy in the README allows. Everything else in `src/` is marked
 when a class is neither `@api` nor `@internal`, or when an `@api` class is
 missing from this page.
 
+## Deprecation policy
+
+See the [README policy](../README.md#public-api-and-deprecation-policy) for the
+minimum deprecation window, replacement notices and the major-release boundary.
+
 ## Classes, interfaces and enums
 
 Public means the class name, its public methods and constructor, and for enums
 the case names and backing values (backing values are wire or storage values).
-Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
-`RandomBytesSource`, `PublicSuffixList` and `EnsuresTestingEnvironmentTrait`.
-`UsageRecorder` and `TokenMatch` stay public because public signatures use them
-(`ApiKeyAuthenticator::__construct()` and `TokenCodec::match()`).
+Internal on purpose: `RequestRestrictionsService`, `AppEnvironmentService`,
+`RandomBytesService`, `PublicSuffixListService` and `EnsuresTestingEnvironmentTrait`.
+`ApiKeyUsageService` and `TokenMatchEnum` stay public because public signatures use them
+(`ApiKeyAuthenticationService::__construct()` and `TokenCodecService::match()`).
 
 ### `Qiick\ApiKeys`
 
-- `ApiKeyAuthenticator` (class)
-- `Audit` (class)
-- `AuthenticationResult` (class)
-- `AuthorizationDecision` (class)
-- `CacheAttemptLimiter` (class)
-- `CacheLegacyFormatWarningGate` (class)
+- `ApiKeyAuthenticationService` (class)
+- `ApiKeyAuditService` (class)
+- `AuthenticationResultData` (class)
+- `AuthorizationDecisionData` (class)
+- `CacheAttemptLimiterService` (class)
+- `CacheLegacyFormatWarningGateService` (class)
 - `ConfigLifetimePolicy` (class)
-- `CredentialKind` (enum)
-- `ExpiryNoticeClaimSql` (class)
-- `ExpiryRecipient` (enum)
-- `FailedAttemptLimiter` (class)
-- `GeneratedToken` (class)
-- `IpAllowlist` (class)
-- `KeyContext` (class)
-- `KeyRejectionCode` (enum)
-- `KeyRestrictions` (class)
-- `LegacyTokenMatcher` (interface)
-- `LifetimeAssertion` (class)
-- `ParsedToken` (class)
-- `RateLimitDecision` (class)
-- `RequestRestrictions` (class)
-- `ResourceRestriction` (class)
-- `ResourceRestrictions` (class)
-- `RevocationReason` (enum)
-- `Rotation` (class)
+- `ExpiryNoticeClaimSqlService` (class)
+- `FailedAttemptLimiterService` (class)
+- `GeneratedTokenData` (class)
+- `IpAllowlistService` (class)
+- `KeyContextData` (class)
+- `KeyRestrictionsData` (class)
+- `LifetimeAssertionService` (class)
+- `ParsedTokenData` (class)
+- `RateLimitDecisionData` (class)
+- `RequestRestrictionsData` (class)
+- `ResourceRestrictionData` (class)
+- `ResourceRestrictionsData` (class)
+- `RotationData` (class)
 - `RotationService` (class)
-- `Scope` (class)
-- `ScopeSet` (class)
-- `SystemClock` (class)
-- `TokenCodec` (class)
-- `TokenEnvironment` (enum)
-- `TokenMatch` (enum)
-- `UsageRecorder` (class)
+- `ScopeData` (class)
+- `ScopeSetData` (class)
+- `SystemClockService` (class)
+- `TokenCodecService` (class)
+- `ApiKeyUsageService` (class)
 
 ### `Qiick\ApiKeys\Console\Commands`
 
-- `CheckApiKeysConfigurationCommand` (class)
+- `CheckApiKeysCommand` (class)
 - `NotifyExpiringApiKeysCommand` (class)
 
 ### `Qiick\ApiKeys\Contracts`
 
 - `ApiKeyErasureRepositoryContract` (interface)
-- `ApiKeyRecord` (interface)
-- `ApiKeyRepository` (interface)
-- `AttemptLimiter` (interface)
-- `Clock` (interface)
-- `CompromisedKeyRevoker` (interface)
-- `EnvironmentResolver` (interface)
-- `ExpiryRecipientResolver` (interface)
-- `KeyAuthorizer` (interface)
-- `LegacyFormatWarningGate` (interface)
-- `LifetimePolicy` (interface)
-- `RandomSource` (interface)
-- `ScopeVocabulary` (interface)
-- `UsageSideEffect` (interface)
+- `ApiKeyExportRepositoryContract` (interface)
+- `ApiKeyRecordContract` (interface)
+- `ApiKeyRepositoryContract` (interface)
+- `AttemptLimiterContract` (interface)
+- `ClockContract` (interface)
+- `CompromisedKeyRevokerContract` (interface)
+- `EnvironmentResolverContract` (interface)
+- `ExpiryRecipientResolverContract` (interface)
+- `KeyAuthorizerContract` (interface)
+- `LegacyFormatWarningGateContract` (interface)
+- `LegacyTokenMatcherContract` (interface)
+- `LifetimePolicyContract` (interface)
+- `RandomSourceContract` (interface)
+- `ScopeVocabularyContract` (interface)
+- `UsageSideEffectContract` (interface)
+
+### `Qiick\ApiKeys\Enums`
+
+- `ApiKeyRevocationReasonEnum` (enum)
+- `CredentialKindEnum` (enum)
+- `ExpiryRecipientEnum` (enum)
+- `KeyRejectionCodeEnum` (enum)
+- `TokenEnvironmentEnum` (enum)
+- `TokenMatchEnum` (enum)
 
 ### `Qiick\ApiKeys\Erasure`
 
@@ -79,24 +88,28 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `ErasureReport` (class)
 - `OrganisationScopeUnsupportedException` (class)
 
+### `Qiick\ApiKeys\Export`
+
+- `ApiKeysExporter` (class)
+
 ### `Qiick\ApiKeys\Events`
 
 - `ApiKeyAuthenticatedEvent` (class)
 - `ApiKeyExpiryNoticeSentEvent` (class)
 - `ApiKeyExposedEvent` (class)
 - `ApiKeyLegacyFormatWarningSentEvent` (class)
-- `LegacyTokenUsedEvent` (class)
+- `ApiKeyLegacyTokenUsedEvent` (class)
 - `SubjectErasedEvent` (class)
 
 ### `Qiick\ApiKeys\Exceptions`
 
-- `ApiKeyRejection` (class)
+- `ApiKeyRejectionException` (class)
 
 ### `Qiick\ApiKeys\Http`
 
-- `BearerTokenExtractor` (class)
-- `ClientIp` (class)
-- `KeyContextFactory` (class)
+- `BearerTokenService` (class)
+- `ClientIpService` (class)
+- `KeyContextService` (class)
 
 ### `Qiick\ApiKeys\Laravel`
 
@@ -110,6 +123,7 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 ### `Qiick\ApiKeys\Testing`
 
 - `ArrayScopeVocabulary` (class)
+- `CredentialCeilingConformanceService` (class)
 - `DummyMatchProbe` (class)
 - `FakeApiKeyRepository` (class)
 - `FakeAttemptLimiter` (class)
@@ -128,6 +142,67 @@ Internal on purpose: `RequestRestrictionsEvaluator`, `AppEnvironmentResolver`,
 - `assertIpNotAllowed()`
 - `assertLegacyTokenUsed()`
 
+## Interface evolution
+
+Every interface above (`Contracts\*`) can be
+implemented by the app: the product implements the record, repository,
+authorizer, revoker, recipient resolver, matcher, vocabulary, usage side
+effect, erasure and export adapters, and may rebind the clock, environment,
+random source, lifetime policy, attempt limiter and warning gate that the
+package ships defaults for. Adding a method, or a parameter (even an optional
+one), to any of them breaks every implementer, so it is a **breaking change**.
+After 1.0 those changes wait for a major release. A new capability ships as a new, optional
+interface that the package detects with `instanceof`; the existing interface
+stays unchanged. Removing a method or narrowing a return type is breaking for
+the same reason.
+
+For Access-backed keys, the [credential perimeter contract](reference-schema.md#credential-perimeter)
+defines the verified context, stored binding, mandatory authorizer decision
+and protected query.
+
+## Credential ceiling contract (1.0)
+
+The two `KeyAuthorizerContract` ceiling methods are the 1.0 contract: they change only in a major release.
+
+- `authorizeCredentialCeiling(ApiKeyRecordContract $record, ScopeSetData $granted, ?ScopeData $required, KeyContextData $context): AuthorizationDecisionData` — applies the live Access perimeter for a bound credential on every call, intersecting actor, required owner and credential grants within the exact boundary, and denies missing or invalid inputs. Never cache issuance-time ceilings.
+- `scopesCreatorMayGrant(ApiKeyRecordContract $record, array $knownScopes, KeyContextData $context): array` — returns every atom the principal may still hold, including implied reads when the owner retains write. The package does not empty the set itself.
+
+Credential ceilings require laravel-access principals: both methods evaluate against live Access grants on the bound credential's `ceiling_principal_id` (`principals.id`, FK with `restrictOnDelete`). Products without laravel-access installed and migrated cannot adopt the live perimeter key.
+
+Deny on missing input: `authorizeCredentialCeiling` denies whenever a required input cannot be resolved or the constraint enforced, and `scopesCreatorMayGrant` returns only what the principal verifiably holds. A request-level decision authorizes rows only through the same Access constraint on the protected SQL query — it never authorizes individual returned rows.
+
+## Personal data export and erasure
+
+`Erasure\ApiKeysEraser::erase()` and `Export\ApiKeysExporter::export()` take
+the same subject arguments and cover the same stores: `api_keys` and
+`cache:<store>` for the attempt store and the default store. The export
+returns `store => {basis: "provided"|"observed", rows: [...]}` with JSON
+scalars only. A row may carry its own `basis`, which overrides the store's;
+a mixed store takes `observed`, the conservative floor (fleet F37).
+Pass a lowercase organisation UUID to scope either operation to that row
+boundary. Pass null for a full subject operation.
+
+- `api_keys` (`observed`, rows override): for each credential the subject
+  owns now, a `provided` row (what the person set: `name`, `description`,
+  `scopes`, `ip_allowlist`, `restrictions`, the three rate limits,
+  `metadata`, `expires_at`) and an `observed` row (what the package
+  recorded: prefix, versions, kind, owner, organisation, ceiling, usage,
+  exposure, rotation and revocation fields, `created_at`, `updated_at`).
+  Both carry `is_owner`,
+  `is_creator`, `is_revoker` and `public_id`. `id`, `key_hash`,
+  `previous_key_hash`, `created_by`, `revoked_by` and the expiry claim
+  columns never leave. A key another principal owns now, which the subject
+  created or revoked, is one `observed` reference row: the three flags,
+  `public_id`, `credential_kind`, `created_at` and `revoked_at`, never that
+  key's values. Timestamps are RFC 3339 UTC strings; JSON columns stay JSON
+  strings.
+- `cache:<store>` (`observed`): always empty. Attempt counters and
+  legacy-format warning markers are short-lived operational data, excluded
+  from the export: they expire on their own, the eraser still removes them,
+  and the exporter never touches the cache (a read can expire or delete an
+  entry). The stores are listed so the export's store names stay the
+  eraser's.
+
 ## Config keys
 
 Every key sits under `api-keys.` in `config/api-keys.php`; the published file
@@ -136,6 +211,7 @@ documents each one.
 - `product_prefix`
 - `environment`
 - `token_version`
+- `hash_algorithm`
 - `rotation_grace_hours`
 - `rotation_max_grace_hours`
 - `usage_throttle_seconds`
@@ -154,9 +230,25 @@ documents each one.
 - `legacy.warn_days_before`
 - `legacy.warning_notification`
 
+`failed_attempts_per_minute` accepts 1–600 failed attempts per IP per minute
+and defaults to 20. `default_rate_limit_per_minute` accepts 1–6,000 requests
+per key per minute and defaults to 60. The package validates the configured
+values and their environment variables at boot and in `api-keys:check`.
+Direct construction of `FailedAttemptLimiterService` also requires a per-IP
+limit in 1–600 and throws `InvalidArgumentException` outside that range.
+
+`usage_bypass_throttle_on_ip_change` is infrastructure tuning for writes of
+`last_used_*` after successful authentication. It defaults to `true` so
+the first use from a changed, known client IP is recorded immediately. Set
+`API_KEYS_USAGE_BYPASS_ON_IP_CHANGE=false` to keep these writes on the
+`usage_throttle_seconds` interval and accept a lag in the usage metadata.
+First use is recorded with either value. The optional `UsageSideEffectContract`
+runs after a successful usage write. Authentication, IP restrictions,
+authorization and rate limits are evaluated independently of this setting.
+
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
-`AttemptLimiter` (Laravel's `RateLimiter`, see `docs/security.md`).
+`AttemptLimiterContract` (Laravel's `RateLimiter`, see `docs/security.md`).
 
 ## Environment variables
 
@@ -166,6 +258,7 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 - `API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`
 - `API_KEYS_EXPIRY_NOTICE_DAYS`
 - `API_KEYS_FAILED_ATTEMPTS_PER_MINUTE`
+- `API_KEYS_HASH_ALGORITHM`
 - `API_KEYS_LEGACY_ACCEPT_UNTIL`
 - `API_KEYS_LEGACY_WARN_DAYS_BEFORE`
 - `API_KEYS_MAX_LIFETIME_DAYS`
@@ -189,38 +282,66 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 
 ## Migrations
 
-None. Products own the `api_keys` table; the normative columns are in
-`docs/reference-schema.md`, and `Qiick\ApiKeys\ExpiryNoticeClaimSql` gives the
-claim statements for each engine.
+Products own the `api_keys` table. Copy the
+[create-table stub](../database/stubs/create_api_keys_table.php.stub) into the
+product and follow the [reference schema](reference-schema.md).
+Persist `token_version` and `hash_algorithm` from the codec with each digest.
+`api-keys:check` rejects a database default on either column.
+`ExpiryNoticeClaimSqlService` supplies the claim statements and accepts the
+actual table name (including the connection prefix) and the public ID column.
 
 ## Translations
 
 Products may define these keys; each refusal falls back to an English message:
 `api_keys.invalid_token`, `api_keys.insufficient_scope`, `api_keys.ip_not_allowed`,
-`api_keys.no_usable_scopes`, `api_keys.rate_limit_exceeded`, `api_keys.service_unavailable`,
+`api_keys.no_usable_scopes`, `api_keys.too_many_requests`, `api_keys.service_unavailable`,
 `api_keys.request_not_allowed`.
 
 ## Wire and storage formats
 
 - Token shape `{product}_{live|test}_{id}{secret}[checksum]` and the scanner
   regex in the README; `token_version` 0 (legacy), 1, 2.
-- Refusal `error` codes: `KeyRejectionCode` backing values; RFC 6750
+- Refusal `error` codes: `KeyRejectionCodeEnum` backing values; RFC 6750
   `WWW-Authenticate` on `invalid_token` and `insufficient_scope`; `Retry-After`
   and `X-RateLimit-*` on `too_many_requests` (`X-RateLimit-Reset` in seconds
   until the reset, not an epoch timestamp); `503 service_unavailable` when the
   attempt store is down.
-- `ApiKeyRejection::missingToken()` returns `401` with the `invalid_token` JSON
+- `ApiKeyRejectionException::missingToken()` returns `401` with the `invalid_token` JSON
   body and `WWW-Authenticate: Bearer realm="api-keys"`, plus `resource_metadata`
   when configured.
-- Stored values: `CredentialKind`, `RevocationReason`, `TokenEnvironment` and
-  `ExpiryRecipient` backing values; the `restrictions` JSON shape version 1
-  (`KeyRestrictions::VERSION`).
-- Activity property `api_key_id` (`Audit::withApiKeyId`).
+- The authenticator filters candidates by the trusted client IP before checking
+  secrets, rotation grace or credential state. When no candidate remains,
+  an IP denial follows the same `401 invalid_token` result and configured
+  failed-attempt accounting as a lookup miss. An exhausted bucket returns `429`.
+  The `invalid_token` Bearer challenge follows
+  [RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
+- The `403 ip_not_allowed` factory, its enum case, translation key and
+  `assertIpNotAllowed()` helper are frozen for product-owned refusal paths.
+  API key authentication uses the generic `401 invalid_token` path for IP
+  denials.
+- Stored digests use `$algorithm$v=1$<lowercase hex>`. The verifier also reads
+  bare 64-hex SHA-256. It refuses unknown tags, and the algorithm in the
+  current digest must match the row's `hash_algorithm`.
+  `TokenCodecService::lookupDigests()` returns all the supported lookup
+  values for a product query by digest. Support for new algorithms or
+  digest tags can be added in a minor release.
+- Stored values: `CredentialKindEnum`, `ApiKeyRevocationReasonEnum`, `TokenEnvironmentEnum` and
+  `ExpiryRecipientEnum` backing values; the `restrictions` JSON shape version 1
+  (`KeyRestrictionsData::VERSION`).
+- Activity property `api_key_id` (`ApiKeyAuditService::withApiKeyId`).
 
 ## Events
 
-- `ApiKeyAuthenticatedEvent`
-- `ApiKeyExpiryNoticeSentEvent`
-- `ApiKeyExposedEvent`
-- `ApiKeyLegacyFormatWarningSentEvent`
-- `LegacyTokenUsedEvent`
+The package dispatches `ApiKeyExpiryNoticeSentEvent`,
+`ApiKeyLegacyFormatWarningSentEvent` and `SubjectErasedEvent`.
+Products dispatch `ApiKeyAuthenticatedEvent`, `ApiKeyExposedEvent` and
+`ApiKeyLegacyTokenUsedEvent`.
+
+Key events are readonly and carry the key's public UUID and its organisation
+UUID when scoped. Every key event constructor requires `organisationId`.
+Pass an explicit null for installation scope. The erasure event carries
+aggregate counts. Custom expiry and legacy-warning notification constructors
+receive the key's public UUID and a UTC deadline. Default notices resolve the
+record at render time through `ApiKeyRepositoryContract::findByPublicId()`.
+Keep queued payloads limited to identifiers and the metadata needed to render
+or handle the event.

@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\ApiKeys\Console\Commands;
+
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\FileStore;
+use Illuminate\Cache\NullStore;
+use Illuminate\Console\Command;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
+use Qiick\ApiKeys\LegacyCutoffService;
+use Qiick\ApiKeys\Services\ApiKeySchemaService;
+use Qiick\ApiKeys\TokenCodecService;
+use Symfony\Component\Console\Formatter\OutputFormatter;
+
+/**
+ * @api Deploy-time check: `php artisan api-keys:check` fails (exit 1) when the
+ * package cannot work as configured.
+ *
+ * It re-validates the settings, checks that `app.timezone` is UTC, builds the
+ * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
+ * and prints which one is active. It fails on the null cache store (no
+ * counters at all) and warns on the file store (not atomic across workers) and
+ * on the array store outside tests. Boot deliberately skips the store so
+ * artisan keeps working; run this command in the deploy pipeline.
+ */
+final class CheckApiKeysCommand extends Command
+{
+    protected $signature = 'api-keys:check {--database= : The connection that owns the api_keys table}';
+
+    protected $description = 'Check that the API keys package can run with this configuration';
+
+    public function handle(ApiKeySchemaService $schema): int
+    {
+        try {
+            // This provider registers the command, so it is always loaded here.
+            /** @var ApiKeysServiceProvider $provider */
+            $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
+            $provider->validateConfiguration();
+
+            $this->line('Attempt limiter: '.$this->describeAttemptLimiter($this->laravel->make(AttemptLimiterContract::class)));
+            $this->checkLegacyWarningGate($this->laravel->make(LegacyFormatWarningGateContract::class));
+            // Builds the environment resolver too: product prefix, token version and environment.
+            $this->laravel->make(TokenCodecService::class);
+
+            // Expiry, grace and lease comparisons assume UTC timestamps (RFC 3339 on the wire).
+            if (config('app.timezone') !== 'UTC') {
+                throw new \RuntimeException('app.timezone must be UTC: API key timestamps are stored and compared in UTC.');
+            }
+        } catch (\InvalidArgumentException|\RuntimeException $exception) {
+            $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $connection = $this->option('database');
+
+        try {
+            $problems = $schema->problems(Schema::connection(is_string($connection) ? $connection : null));
+        } catch (QueryException|\InvalidArgumentException) {
+            $this->error('Unable to inspect table [api_keys] on the selected write connection.');
+
+            return self::FAILURE;
+        }
+
+        if ($problems !== []) {
+            foreach ($problems as $problem) {
+                $this->error(OutputFormatter::escape($problem));
+            }
+
+            $this->error('Apply the current product-owned api_keys schema. For a beta database, recreate the table as described in UPGRADING.md (Upgrading from a beta).');
+
+            return self::FAILURE;
+        }
+
+        $this->info('API keys configuration is ready.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * The package's legacy-warning gate claims each warning with a cache lock
+     * and marks it sent on the default store. Checked whenever
+     * `api-keys:notify-expiring` would send warnings: a cut-off is set and the
+     * warning window is not empty. The null store would never record a
+     * warning as sent, a store without locks throws on the first claim, and
+     * the array store forgets between runs.
+     *
+     * @throws \RuntimeException when the default store cannot hold the claims
+     */
+    private function checkLegacyWarningGate(LegacyFormatWarningGateContract $gate): void
+    {
+        /** @var ApiKeysServiceProvider $provider registers this command, so it is loaded */
+        $provider = $this->laravel->getProvider(ApiKeysServiceProvider::class);
+        $isSending = LegacyCutoffService::parse(config('api-keys.legacy.accept_until')) !== null
+            // Boot already refused anything below 0, so the minimum here changes nothing.
+            && $provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0) > 0; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+        if (! $gate instanceof CacheLegacyFormatWarningGateService || ! $isSending) {
+            return;
+        }
+
+        $storeName = config()->string('cache.default');
+        $store = Cache::store($storeName)->getStore();
+
+        if ($store instanceof NullStore || ! $store instanceof LockProvider) {
+            throw new \RuntimeException("The {$storeName} cache store cannot hold the legacy-format warning claims (it needs locks and must keep what it stores). Use redis, memcached, dynamodb or database, or bind your own LegacyFormatWarningGateContract.");
+        }
+
+        if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
+            $this->warn('The array cache store forgets the sent legacy-format warnings between runs: each run of api-keys:notify-expiring sends them again.');
+        }
+
+        $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
+    }
+
+    /**
+     * Names the active limiter and judges its store. Only a store that keeps no
+     * counters at all fails; the others are the product's choice and get a
+     * warning when they cannot hold the limits across workers.
+     *
+     * @throws \RuntimeException on the null store: the limits and the failed-attempt limiter would be off
+     */
+    private function describeAttemptLimiter(AttemptLimiterContract $limiter): string
+    {
+        if (! $limiter instanceof CacheAttemptLimiterService) {
+            return $limiter::class.' (bound by the application).';
+        }
+
+        // Boot already validated api-keys.cache_store: a store name, or null for the default.
+        $configuredStore = config('api-keys.cache_store');
+        $storeName = is_string($configuredStore) ? $configuredStore : config()->string('cache.default');
+        $store = Cache::store($storeName)->getStore();
+
+        if ($store instanceof NullStore) {
+            throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
+        }
+
+        if ($store instanceof FileStore) {
+            $this->warn('The file cache store does not increment atomically: parallel workers can let more attempts through than the limits. In production use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
+        }
+
+        if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
+            $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
+        }
+
+        return "Laravel RateLimiter on the {$storeName} cache store.";
+    }
+}

@@ -7,19 +7,19 @@ namespace Qiick\ApiKeys\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Notification;
-use Qiick\ApiKeys\Contracts\ApiKeyRepository;
-use Qiick\ApiKeys\Contracts\Clock;
-use Qiick\ApiKeys\Contracts\ExpiryRecipientResolver;
-use Qiick\ApiKeys\Contracts\LegacyFormatWarningGate;
-use Qiick\ApiKeys\Contracts\RandomSource;
+use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
+use Qiick\ApiKeys\Contracts\ClockContract;
+use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
+use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
+use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
-use Qiick\ApiKeys\ExpiryRecipient;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
-use Qiick\ApiKeys\LegacyCutoff;
+use Qiick\ApiKeys\LegacyCutoffService;
 
 /**
- * @api Daily idempotent expiry notices and legacy-format T−90 warnings.
+ * @api Daily idempotent expiry notices and legacy-format warnings ahead of the cut-off.
  *
  * Expiry: non-revoked `api_key` rows with `expires_at` within
  * `api-keys.expiry.notice_days` and null `expiry_notified_at`.
@@ -30,51 +30,41 @@ use Qiick\ApiKeys\LegacyCutoff;
  * that lease above worst-case send latency, and keep worker clocks on
  * shared NTP UTC — skew or a send longer than the lease can double-notify.
  *
- * N2: when `now` is within `api-keys.legacy.warn_days_before` of
+ * Legacy format: when `now` is within `api-keys.legacy.warn_days_before` of
  * `accept_until`, warns owners of active `token_version` 0 rows once per
- * key/cut-off via {@see LegacyFormatWarningGate}, with the same protocol and
+ * key/cut-off via {@see LegacyFormatWarningGateContract}, with the same protocol and
  * the same lease: resolve recipients, claim, send, then mark sent or release.
  */
 final class NotifyExpiringApiKeysCommand extends Command
 {
+    /** 128 random bits per claim token, written as 32 hex characters. */
+    private const int CLAIM_TOKEN_BYTES = 16; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     protected $signature = 'api-keys:notify-expiring';
 
     protected $description = 'Notify recipients about API keys nearing expiry and legacy-format EOL';
 
     public function handle(
-        ApiKeyRepository $repository,
-        ExpiryRecipientResolver $recipientResolver,
-        Clock $clock,
+        ApiKeyRepositoryContract $repository,
+        ExpiryRecipientResolverContract $recipientResolver,
+        ClockContract $clock,
         Dispatcher $events,
-        LegacyFormatWarningGate $legacyWarningGate,
-        RandomSource $random,
+        LegacyFormatWarningGateContract $legacyWarningGate,
+        RandomSourceContract $random,
     ): int {
-        $configuredNoticeDays = config('api-keys.expiry.notice_days');
-        $noticeDays = filter_var(
-            $configuredNoticeDays,
-            FILTER_VALIDATE_INT,
-            ['options' => ['min_range' => 0]],
-        );
-        if (! is_int($noticeDays)) {
-            $this->error('api-keys.expiry.notice_days must be an integer >= 0.');
+        $noticeDays = $this->validatedWholeNumber('api-keys.expiry.notice_days', 0);
 
+        if ($noticeDays === null) {
             return self::FAILURE;
         }
 
-        $configuredLeaseSeconds = config('api-keys.expiry.claim_lease_seconds');
-        $leaseSeconds = filter_var(
-            $configuredLeaseSeconds,
-            FILTER_VALIDATE_INT,
-            ['options' => ['min_range' => 1]],
-        );
-        if (! is_int($leaseSeconds)) {
-            $this->error('api-keys.expiry.claim_lease_seconds must be an integer >= 1.');
+        $leaseSeconds = $this->validatedWholeNumber('api-keys.expiry.claim_lease_seconds', 1);
 
+        if ($leaseSeconds === null) {
             return self::FAILURE;
         }
 
-        $now = $clock->now();
-        $until = $now->add(new \DateInterval('P'.$noticeDays.'D'));
+        $now = $clock->now()->setTimezone(new \DateTimeZone('UTC'));
         $roles = $this->recipientRoles();
         $notificationClass = config('api-keys.expiry.notification');
 
@@ -84,61 +74,17 @@ final class NotifyExpiringApiKeysCommand extends Command
             return self::FAILURE;
         }
 
-        $notified = 0;
-        $claimsTried = 0;
-        $claimsWon = 0;
-
-        foreach ($repository->expiringUnnotified($until) as $record) {
-            $expiresAt = $record->expiresAt();
-            if ($expiresAt === null) {
-                continue;
-            }
-
-            $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);
-            if ($recipients === []) {
-                continue;
-            }
-
-            // Lease claim before send; dead workers are reclaimable after TTL. A fresh token per
-            // claim keeps a run whose lease expired from marking or releasing the next run's claim.
-            $claimToken = bin2hex($random->bytes(16));
-
-            $claimsTried++;
-
-            if (! $repository->claimExpiryNotice($record, $now, $leaseSeconds, $claimToken)) {
-                continue;
-            }
-
-            $claimsWon++;
-
-            $notification = new $notificationClass($record, $expiresAt);
-
-            try {
-                Notification::send($recipients, $notification);
-            } catch (\Throwable $exception) {
-                $repository->releaseExpiryNotice($record, $claimToken);
-                $this->error('Expiry notice failed for '.$record->publicId().': '.$exception->getMessage());
-
-                continue;
-            }
-
-            if (! $repository->markExpiryNotified($record, $now, $claimToken)) {
-                $this->warn('Expiry notice for '.$record->publicId().' was sent, but its claim was taken by another run or the key\'s expiry changed: not marked as notified.');
-            }
-
-            $events->dispatch(new ApiKeyExpiryNoticeSentEvent(
-                apiKeyId: $record->publicId(),
-                expiresAt: $expiresAt,
-                notifiedAt: $now,
-            ));
-            $notified++;
-        }
-
-        // A widespread binding mismatch and a race can both leave no claims.
-        if ($claimsTried > 0 && $claimsWon === 0) {
-            $this->warn("None of the {$claimsTried} expiry notices could be claimed. Keys may have been revoked, rotated, or claimed by another run. Check the expires_at binding format and time zone (see ExpiryNoticeClaimSql::expiryWindow()).");
-        }
-
+        $notified = $this->sendExpiryNotices(
+            $repository,
+            $recipientResolver,
+            $events,
+            $random,
+            $notificationClass,
+            $roles,
+            $now,
+            $now->add(new \DateInterval('P'.$noticeDays.'D')),
+            $leaseSeconds,
+        );
         $this->info("Expiry notices sent: {$notified}");
 
         $legacyWarned = $this->sendLegacyFormatWarnings(
@@ -156,19 +102,130 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
-     * @param  list<ExpiryRecipient>  $roles
+     * What the output says about a send that failed: a stable code and the
+     * exception class. Never the message: a mail transport puts recipient
+     * addresses and server replies there, and this output lands in cron logs.
+     */
+    private function failureCode(\Throwable $exception): string
+    {
+        return 'notification_failed ('.$exception::class.')';
+    }
+
+    /**
+     * The value at `$key` when it is an integer of at least `$minimum`;
+     * otherwise prints the error and returns null.
+     */
+    private function validatedWholeNumber(string $key, int $minimum): ?int
+    {
+        $value = filter_var(
+            config($key),
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => $minimum]],
+        );
+
+        if (! is_int($value)) {
+            $this->error("{$key} must be an integer >= {$minimum}.");
+
+            return null;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Claims, sends and marks one expiry notice per key expiring before
+     * `$until`, and returns how many were sent.
+     *
+     * @param  list<ExpiryRecipientEnum>  $roles
+     */
+    private function sendExpiryNotices(
+        ApiKeyRepositoryContract $repository,
+        ExpiryRecipientResolverContract $recipientResolver,
+        Dispatcher $events,
+        RandomSourceContract $random,
+        string $notificationClass,
+        array $roles,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $until,
+        int $leaseSeconds,
+    ): int {
+        $notified = 0;
+        $claimsTried = 0;
+        $claimsWon = 0;
+
+        foreach ($repository->expiringUnnotified($now, $until) as $record) {
+            $expiresAt = $record->expiresAt();
+
+            if ($expiresAt === null || $expiresAt <= $now || $expiresAt > $until) {
+                continue;
+            }
+
+            $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);
+
+            if ($recipients === []) {
+                continue;
+            }
+
+            // Lease claim before send; dead workers are reclaimable after TTL. A fresh token per
+            // claim keeps a run whose lease expired from marking or releasing the next run's claim.
+            $claimToken = bin2hex($random->bytes(self::CLAIM_TOKEN_BYTES));
+
+            $claimsTried++;
+
+            if (! $repository->claimExpiryNotice($record, $now, $leaseSeconds, $claimToken)) {
+                continue;
+            }
+
+            $claimsWon++;
+
+            $expiresAt = $expiresAt->setTimezone($now->getTimezone());
+            $notification = new $notificationClass($record->publicId(), $expiresAt);
+
+            try {
+                Notification::send($recipients, $notification);
+            } catch (\Throwable $exception) {
+                $repository->releaseExpiryNotice($record, $claimToken);
+                $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
+
+                continue;
+            }
+
+            if (! $repository->markExpiryNotified($record, $now, $claimToken)) {
+                $this->warn('Expiry notice for '.$record->publicId().' was sent, but its claim was taken by another run or the key\'s expiry changed: not marked as notified.');
+            }
+
+            $events->dispatch(new ApiKeyExpiryNoticeSentEvent(
+                apiKeyId: $record->publicId(),
+                expiresAt: $expiresAt,
+                notifiedAt: $now,
+                organisationId: $record->organisationId(),
+            ));
+            $notified++;
+        }
+
+        // A widespread binding mismatch and a race can both leave no claims.
+        if ($claimsTried > 0 && $claimsWon === 0) {
+            $this->warn("None of the {$claimsTried} expiry notices could be claimed. Keys may have been revoked, rotated, or claimed by another run. Check the expires_at binding format and time zone (see ExpiryNoticeClaimSqlService::expiryWindow()).");
+        }
+
+        return $notified;
+    }
+
+    /**
+     * @param  list<ExpiryRecipientEnum>  $roles
      */
     private function sendLegacyFormatWarnings(
-        ApiKeyRepository $repository,
-        ExpiryRecipientResolver $recipientResolver,
-        LegacyFormatWarningGate $legacyWarningGate,
+        ApiKeyRepositoryContract $repository,
+        ExpiryRecipientResolverContract $recipientResolver,
+        LegacyFormatWarningGateContract $legacyWarningGate,
         Dispatcher $events,
         array $roles,
         \DateTimeImmutable $now,
         int $leaseSeconds,
     ): int {
         // Boot already refused an invalid value, so parse() cannot throw here.
-        $acceptUntil = LegacyCutoff::parse(config('api-keys.legacy.accept_until'));
+        $acceptUntil = LegacyCutoffService::parse(config('api-keys.legacy.accept_until'));
+
         if ($acceptUntil === null) {
             return 0;
         }
@@ -178,11 +235,13 @@ final class NotifyExpiringApiKeysCommand extends Command
 
         // 0 (validated >= 0 at boot) leaves an empty window, which warns nobody.
         $windowStart = $acceptUntil->modify('-'.$provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0).' days');
+
         if ($now < $windowStart || $now >= $acceptUntil) {
             return 0;
         }
 
         $notificationClass = config('api-keys.legacy.warning_notification');
+
         if (! is_string($notificationClass) || ! class_exists($notificationClass)) {
             $this->error('api-keys.legacy.warning_notification must be a notification class.');
 
@@ -192,24 +251,26 @@ final class NotifyExpiringApiKeysCommand extends Command
         $warned = 0;
 
         foreach ($repository->findActiveLegacy() as $record) {
-            $idempotencyKey = LegacyCutoff::warningKey($record->publicId(), $acceptUntil);
+            $idempotencyKey = LegacyCutoffService::warningKey($record->publicId(), $acceptUntil);
 
             // Resolve before claiming: a key with no recipient yet must stay claimable.
             $recipients = iterator_to_array($recipientResolver->recipientsFor($record, $roles), false);
+
             if ($recipients === []) {
                 continue;
             }
 
             $leaseOwner = $legacyWarningGate->claim($idempotencyKey, $leaseSeconds);
+
             if ($leaseOwner === null) {
                 continue;
             }
 
             try {
-                Notification::send($recipients, new $notificationClass($record, $acceptUntil));
+                Notification::send($recipients, new $notificationClass($record->publicId(), $acceptUntil->setTimezone($now->getTimezone())));
             } catch (\Throwable $exception) {
                 $legacyWarningGate->release($idempotencyKey, $leaseOwner);
-                $this->error('Legacy-format warning failed for '.$record->publicId().': '.$exception->getMessage());
+                $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
             }
@@ -217,8 +278,9 @@ final class NotifyExpiringApiKeysCommand extends Command
             $legacyWarningGate->markSent($idempotencyKey, $leaseOwner);
             $events->dispatch(new ApiKeyLegacyFormatWarningSentEvent(
                 apiKeyId: $record->publicId(),
-                acceptUntil: $acceptUntil,
+                acceptUntil: $acceptUntil->setTimezone($now->getTimezone()),
                 warnedAt: $now,
+                organisationId: $record->organisationId(),
             ));
             $warned++;
         }
@@ -227,14 +289,15 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
-     * @return list<ExpiryRecipient>
+     * @return list<ExpiryRecipientEnum>
      */
     private function recipientRoles(): array
     {
         // The merged package config always holds the key; a scalar falls back to the documented default.
         $configured = config('api-keys.expiry.recipients');
+
         if (! is_array($configured)) {
-            return [ExpiryRecipient::Owner, ExpiryRecipient::Issuer];
+            return [ExpiryRecipientEnum::Owner, ExpiryRecipientEnum::Issuer];
         }
 
         $roles = [];
@@ -244,7 +307,8 @@ final class NotifyExpiringApiKeysCommand extends Command
                 continue;
             }
 
-            $role = ExpiryRecipient::tryFrom($value);
+            $role = ExpiryRecipientEnum::tryFrom($value);
+
             if ($role !== null) {
                 $roles[] = $role;
             }

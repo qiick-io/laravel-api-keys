@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\UsageRecorder;
+use Qiick\ApiKeys\ApiKeyUsageService;
 
-mutates(UsageRecorder::class);
+mutates(ApiKeyUsageService::class);
 
-function recorder(): UsageRecorder
+function recorder(): ApiKeyUsageService
 {
-    return new UsageRecorder;
+    return new ApiKeyUsageService;
 }
 
 it('always records when lastUsedAt is null', function (): void {

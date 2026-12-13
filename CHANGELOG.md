@@ -13,6 +13,174 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.1]
+
+First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.
+
+### Upgrade notes
+
+- Use Illuminate 12.77 or later on Laravel 12. Laravel 13 remains supported.
+- Remove zero rate-limit sentinels and validate the deployment values before
+  caching configuration. Follow the [RC upgrade notes](UPGRADING.md#100-rc1).
+
+### Added
+
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+- Added a product migration stub and an installation quick start (#142).
+- Organisation-scoped key bindings, an indexed restrictive ceiling principal
+  FK in the reference schema, and organisation-scoped export and erasure (#132).
+- `Export\ApiKeysExporter` and `Contracts\ApiKeyExportRepositoryContract`:
+  the GDPR Art. 15 / 20 export of one person's credentials
+  (fleet F37). It mirrors `ApiKeysEraser` (same arguments, same stores),
+  writes nothing and leaves out token hashes, claim tokens and internal IDs.
+  Ownership is read from the current rows, each owned key yields a
+  `provided` and an `observed` row, and the cache is never touched: attempt
+  counters and warning markers are excluded as short-lived operational data
+  (the eraser still removes them).
+  `tests/Export` is its conformance suite (#125).
+- `ApiKeyRevocationReasonEnum::Client`, `Expired` and `Security`: the enum is
+  now the superset of mcp-oauth's revocation reasons that grant rows need, and
+  a test pins it (#125).
+- `docs/public-api.md` states the interface evolution policy: every contract
+  can be implemented by the app, so a new method or parameter is a major
+  change (#125).
+
+### Changed
+
+- Classified `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` as usage write tuning.
+  It defaults to recording a changed, known IP immediately after successful
+  authentication, with independent IP restrictions and quotas.
+- `api-keys:check` now rejects database defaults for `token_version` and
+  `hash_algorithm`. Hosts must write the format returned by the codec.
+- Product quota decisions use null for unlimited and reject zero or negative
+  limits. Key event constructors require an explicit nullable
+  `organisationId`. The table stub requires explicit `token_version` and
+  `hash_algorithm` values on insert (#144).
+- **Pre-RC beta table reset (#142).** Update the product's create migration to
+  use at least 64 characters for `hash_algorithm`, then recreate the disposable
+  beta `api_keys` table and reissue credentials. Follow
+  [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta) for data retention
+  and deployment verification. The package does not run an upgrade migration.
+- API key records expose their display name. The expiry query takes a UTC lower
+  and upper bound. Notifications and immutable key events use public UUIDs, with
+  the organisation UUID on scoped events (#142).
+- The PHP API uses the fleet role suffixes and the quota refusal case is named
+  `TooManyRequests`. The wire code remains `too_many_requests` (#142).
+- **Breaking (product adapters):** key records expose the organisation and
+  ceiling, key authorizers enforce the live Access credential perimeter for
+  the requested scope, and personal data repositories accept an organisation
+  filter. Request contexts require a ceiling by default (#132).
+- Require PHP 8.4 or later.
+
+- **Breaking (reference schema):** `uuid` is `public_id` (fleet F8), and
+  `ExpiryNoticeClaimSqlService` matches on `public_id` (#125).
+- **Breaking:** the 429 translation key `api_keys.rate_limit_exceeded` is
+  `api_keys.too_many_requests`, named after its error code (#125).
+- **Breaking (reference schema):** `revoked_reason` is `revocation_reason`,
+  and `ApiKeyRecordContract::revokedReason()` is `revocationReason()` (#125).
+- **Breaking (reference schema):** every date column is `dateTime`, including
+  `created_at` and `updated_at` (no database default); case-exact columns use
+  `utf8mb4_0900_bin` on MySQL and `utf8mb4_nopad_bin` on MariaDB. Engine tests
+  in `tests/Schema` prove both (#125).
+- Cache keys carry a version segment: `api-keys:v1:key:`,
+  `api-keys:v1:failures:` and `api-keys:v1:legacy-format-warning:` (#125).
+
+- `illuminate/cache`, `illuminate/config`, `illuminate/container` and
+  `illuminate/database` are direct requirements; the package used them
+  through `illuminate/support` (#121).
+- `ExpiryNoticeClaimSqlService::createTable*()` moved to the test suite: products own
+  their schema (#121).
+- The tracked docs name "the maintainer" instead of a person (#121).
+
+- **Breaking:** every public type carries its role suffix. The thirteen
+  contracts end with `Contract`, the six enums move to `Enums\*Enum`
+  (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`
+  becomes `ApiKeyRejectionException` and `LegacyTokenUsedEvent` becomes
+  `ApiKeyLegacyTokenUsedEvent`, like its siblings. `Audit` becomes
+  `ApiKeyAuditService`, so it no longer reads as the laravel-audit entry
+  class, and `CheckApiKeysConfigurationCommand` becomes `CheckApiKeysCommand`.
+  Payloads, enum values and Artisan signatures are unchanged; UPGRADING.md
+  maps every name (#118).
+- `ApiKeyAuthenticationService`, the service provider and `api-keys:notify-expiring`
+  are split into one method per step, the token versions, rate windows and IP
+  prefix sizes are named constants, and comments give the reason instead of a
+  design-document id. No behaviour changes (#118).
+- Pint now requires a blank line before control-flow statements (#118).
+
+### Removed
+
+- `FakeKeyAuthorizer::withRateLimit()`, deprecated in favour of
+  `withRateLimits()` (#125).
+
+### Security
+
+- Keep the failed-attempt bucket blocked when a custom counter reports zero
+  or negative remaining attempts.
+- Require a positive, bounded deployment value for both the failed-attempt
+  limit and the default per-key quota. The defaults remain 20 and 60 per minute.
+- Refuse failed-attempt limiter instances constructed with a per-IP limit
+  outside the same 1–600 range.
+- Freeze the generic `401 invalid_token` for IP-denied authentication. Keep the
+  `ip_not_allowed` factory available for product-owned paths (#149).
+- Rotation keeps no grace (no previous prefix, digest or deadline) when the
+  current secret cannot verify: an unsupported `token_version` or
+  `hash_algorithm`, or a digest whose form does not fit `hash_algorithm`.
+  Before, such a refused secret worked again as the previous secret for the
+  grace window, because the grace slot reads the digest's own tag. The new
+  `TokenCodecService::isVerifiableCurrentDigest()` states the rule.
+- Digests carry their algorithm and format version. Issuance and rotation
+  return the algorithm for the current column. Issuance defaults to SHA-256
+  and can select SHA-384 or SHA-512. Verification also accepts legacy bare
+  SHA-256 and checks each grace digest in its own format (#142).
+- Stored zero and negative rate limits refuse authentication. Product forms
+  accept null or positive integers for the minute, day and month limits (#142).
+- **Breaking (reference schema):** `key_hash` and `previous_key_hash` are
+  `string(255)`; widen them before deploying (see UPGRADING.md).
+- Numbers and switches read from the environment are no longer cast in
+  `config/api-keys.php`: `token_version`, `rotation_grace_hours`,
+  `rotation_max_grace_hours`, `usage_throttle_seconds`,
+  `default_rate_limit_per_minute`, `expiry.notice_days` and
+  `usage_bypass_throttle_on_ip_change`. A typo such as `sixty` used to become
+  0 and switch a control off; it now fails at boot, naming the key and the
+  variable. Boot stores the checked values back as int / bool (#121).
+- The refusal settings (resource metadata URL, translator) live in the
+  application container instead of static properties, so they no longer leak
+  across Octane requests or queue workers (F4) (#121).
+- When the attempt store fails while counting the second or third rate window,
+  the windows already counted take the request back (#121).
+- A config published with the old casts no longer hides a typo: boot also
+  reads the variable itself. Numbers past PHP_INT_MAX and a `token_version`
+  other than 1 or 2 fail at boot (#121).
+- The refusal overrides (`setTranslator()`, `setResourceMetadataUrl()`) are
+  scoped: Laravel drops them between requests and queued jobs (#121).
+- The expiry mail escapes the key description, so it cannot add links or
+  headings (#121).
+- `api-keys:notify-expiring` no longer prints a failed send's exception
+  message, which can carry recipient addresses: it prints
+  `notification_failed (<exception class>)` and the key's public id (#121).
+
+### Fixed
+
+- Expiry notices skip expired keys. Claim SQL works with prefixed tables and
+  alternate public UUID columns. Rotation, usage and notice timestamps are
+  normalised to UTC (#142).
+- Usage recording truncates valid UTF-8 user agents to 512 characters and
+  drops invalid strings before invoking the repository (#142).
+
+- The package configures `ApiKeyAuthenticationService` through contextual bindings
+  (a product binding, contextual bindings and `makeWith()` win), so
+  `usage_throttle_seconds`, `usage_bypass_throttle_on_ip_change` and
+  `default_rate_limit_per_minute` take effect; before, nothing read them (#121).
+- `api-keys:check` fails whenever the command would send legacy-format
+  warnings and the default cache store cannot hold the legacy-format warning claims (null store, or no
+  locks), and warns on the array store (#121).
+- `FakeAttemptLimiter::decrement()` never goes below zero and leaves a missing
+  counter missing, as the contract says (#121).
+- The expiry mail names the key by its description, next to the prefix it
+  used to call "Name" (#121).
+- The `ApiKeyExpiryNoticeSentEvent` docblock no longer promises that the row
+  is marked: another run can take the claim in between (#121).
+
 ## [0.3.0-beta.4] - 2026-11-27
 
 Fourth beta: fleet names for events and rate-limit errors, a credential-free
@@ -329,7 +497,7 @@ Public Suffix List: first snapshot (2026-11-24).
 
 ## [0.2.0] - 2026-11-22
 
-Pre-1.0 completeness for the standards review (Luca §7): contracts, schema,
+Pre-1.0 completeness for the standards review (the maintainer, §7): contracts, schema,
 token v2, restrictions, quotas, expiry notices, and claim lease. **0.x may
 still break;** read UPGRADING.md before adopting.
 
@@ -436,7 +604,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1
 [0.3.0-beta.4]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.3...v0.3.0-beta.4
 [0.3.0-beta.3]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.2...v0.3.0-beta.3
 [0.3.0-beta.2]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.1...v0.3.0-beta.2

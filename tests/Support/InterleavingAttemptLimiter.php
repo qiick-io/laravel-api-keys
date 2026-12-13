@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Tests\Support;
 
 use Closure;
-use Qiick\ApiKeys\Contracts\AttemptLimiter;
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
 
 /**
@@ -16,7 +16,7 @@ use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
  * exact interleaving two workers hitting one cache produce, so a limiter
  * protocol that is not a single atomic step lets both requests through.
  */
-final class InterleavingAttemptLimiter implements AttemptLimiter
+final class InterleavingAttemptLimiter implements AttemptLimiterContract
 {
     private ?Closure $concurrentRequest = null;
 

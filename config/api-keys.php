@@ -3,12 +3,13 @@
 declare(strict_types=1);
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
+use Qiick\ApiKeys\TokenCodecService;
 
 /*
  * qiick/laravel-api-keys configuration.
  *
  * Products own models, migrations, scope enums and HTTP middleware. This file
- * only tunes the contract-only mechanics (codec, grace, usage, rate brakes,
+ * only tunes the contract-only mechanics (codec, grace, usage, rate limits,
  * expiry notices).
  */
 return [
@@ -20,40 +21,60 @@ return [
     'product_prefix' => env('API_KEYS_PRODUCT_PREFIX'),
 
     /*
-     * Force live/test for issuance. Null → EnvironmentResolver (app environment).
+     * Force live/test for issuance. Null → EnvironmentResolverContract (app environment).
      */
     'environment' => env('API_KEYS_ENVIRONMENT'),
 
     /*
+     * None of the numbers and switches below is cast: anything but digits
+     * (or true / false for a switch) fails at boot with the key's name, so a
+     * typo cannot silently become 0 and switch a control off. Boot stores
+     * the checked values back as int / bool.
+     */
+
+    /*
      * Default issuance token version: 2 (checksum). Version 1 stays accepted.
      */
-    'token_version' => (int) env('API_KEYS_TOKEN_VERSION', 2),
+    'token_version' => env('API_KEYS_TOKEN_VERSION', 2),
 
     /*
-     * Hours the previous secret stays valid after rotation. Invalid, negative,
-     * or above rotation_max_grace_hours → 0 (no grace).
+     * Digest algorithm for issuance and rotation. All supported algorithms are read.
      */
-    'rotation_grace_hours' => (int) env('API_KEYS_ROTATION_GRACE_HOURS', 24),
+    'hash_algorithm' => env('API_KEYS_HASH_ALGORITHM', TokenCodecService::DEFAULT_HASH_ALGORITHM),
 
     /*
-     * Ceiling for rotation_grace_hours (default one week). Larger values are
-     * treated as invalid → 0 by RotationService::normalizeGraceHours.
+     * Hours the previous secret stays valid after rotation. Above
+     * rotation_max_grace_hours → 0 (no grace).
      */
-    'rotation_max_grace_hours' => (int) env('API_KEYS_ROTATION_MAX_GRACE_HOURS', 168),
-
-    'usage_throttle_seconds' => (int) env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
-
-    'usage_bypass_throttle_on_ip_change' => (bool) env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
+    'rotation_grace_hours' => env('API_KEYS_ROTATION_GRACE_HOURS', 24),
 
     /*
-     * Default per-key rate limit (attempts per minute). 0 disables.
+     * Ceiling for rotation_grace_hours (default one week). Larger grace values
+     * become 0 in RotationService::normalizeGraceHours.
      */
-    'default_rate_limit_per_minute' => (int) env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
+    'rotation_max_grace_hours' => env('API_KEYS_ROTATION_MAX_GRACE_HOURS', 168),
 
     /*
-     * Pre-auth per-IP brake for unknown/invalid tokens. 0 disables.
-     * Recipes should leave this on (20/min). Not cast: anything but digits
-     * fails at boot, so a typo cannot silently switch the brake off.
+     * Seconds between two writes of last_used_* for one key, used by the
+     * ApiKeyAuthenticationService the package binds.
+     */
+    'usage_throttle_seconds' => env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
+
+    /*
+     * Usage write tuning for successful requests. True records a changed,
+     * known client IP immediately. False keeps those writes on the interval.
+     */
+    'usage_bypass_throttle_on_ip_change' => env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
+
+    /*
+     * Default per-key rate limit for a key whose row and authorizer set none.
+     * Accepts 1 to 6000 attempts per minute.
+     */
+    'default_rate_limit_per_minute' => env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
+
+    /*
+     * Pre-auth per-IP limit for unknown or invalid tokens.
+     * Accepts 1 to 600 failed attempts per minute.
      */
     'failed_attempts_per_minute' => env('API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 20),
 
@@ -66,7 +87,7 @@ return [
     'resource_metadata_url' => env('API_KEYS_RESOURCE_METADATA_URL'),
 
     /*
-     * Cache store for the per-key limits and the failed-attempt brake, counted
+     * Cache store for the per-key limits and the failed-attempt limiter, counted
      * with Laravel's RateLimiter. Null uses the default store. For production
      * pick a store that increments atomically: redis, memcached, dynamodb, or
      * database on MySQL/PostgreSQL. The file store is not atomic across
@@ -76,7 +97,7 @@ return [
 
     /*
      * Optional organisation max lifetime in days, enforced on rotation by the
-     * default ConfigLifetimePolicy (a product binding of LifetimePolicy
+     * default ConfigLifetimePolicy (a product binding of LifetimePolicyContract
      * replaces it). Unset disables it; any other value must be a whole number
      * >= 1, or the app fails at boot. Not cast here, so a typo cannot
      * silently become another number.
@@ -87,7 +108,7 @@ return [
         /*
          * Notify when expires_at is within this many days and expiry_notified_at is null.
          */
-        'notice_days' => (int) env('API_KEYS_EXPIRY_NOTICE_DAYS', 7),
+        'notice_days' => env('API_KEYS_EXPIRY_NOTICE_DAYS', 7),
 
         /*
          * Claim lease for api-keys:notify-expiring (app/worker clock, not DB
@@ -102,7 +123,7 @@ return [
         'claim_lease_seconds' => env('API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 900),
 
         /*
-         * Roles resolved by ExpiryRecipientResolver: owner, issuer, organisation.
+         * Roles resolved by ExpiryRecipientResolverContract: owner, issuer, organisation.
          *
          * @var list<string>
          */
@@ -136,7 +157,7 @@ return [
         'warn_days_before' => env('API_KEYS_LEGACY_WARN_DAYS_BEFORE', 90),
 
         /*
-         * Notification class for the T−90 legacy-format warning (N2).
+         * Notification class for the legacy-format warning sent ahead of the cut-off.
          *
          * @var class-string
          */

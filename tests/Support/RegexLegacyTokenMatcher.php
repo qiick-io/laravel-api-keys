@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Tests\Support;
 
 use DateTimeImmutable;
-use Qiick\ApiKeys\LegacyTokenMatcher;
+use Qiick\ApiKeys\Contracts\LegacyTokenMatcherContract;
 
 /**
  * Test/README fixture for a product-owned legacy matcher (not shipped in src/).
@@ -13,7 +13,7 @@ use Qiick\ApiKeys\LegacyTokenMatcher;
  * Real Externa shape (design / ApiKey.php): `ek_` + 9 alnum + **31** alnum secret.
  * Also recognises a bare stored prefix so rotation can migrate the row.
  */
-final class RegexLegacyTokenMatcher implements LegacyTokenMatcher
+final class RegexLegacyTokenMatcher implements LegacyTokenMatcherContract
 {
     private const int SECRET_LENGTH = 31;
 

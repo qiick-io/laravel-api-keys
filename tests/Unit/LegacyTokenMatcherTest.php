@@ -2,23 +2,23 @@
 
 declare(strict_types=1);
 
-use Qiick\ApiKeys\Events\LegacyTokenUsedEvent;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Events\ApiKeyLegacyTokenUsedEvent;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Tests\Support\RegexLegacyTokenMatcher;
-use Qiick\ApiKeys\TokenCodec;
-use Qiick\ApiKeys\TokenEnvironment;
+use Qiick\ApiKeys\TokenCodecService;
 
 use function Qiick\ApiKeys\Testing\assertLegacyTokenUsed;
 
-mutates(TokenCodec::class);
+mutates(TokenCodecService::class);
 
 it('accepts a real Externa ek_+9+31 token and refuses prefix-equal-to-token', function (): void {
     $acceptUntil = new DateTimeImmutable('2099-01-01T00:00:00+00:00');
     $matcher = RegexLegacyTokenMatcher::externaEkStyle($acceptUntil);
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'ext',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-legacy-tests!!!'),
         legacyMatchers: [$matcher],
     );
@@ -36,9 +36,9 @@ it('accepts a real Externa ek_+9+31 token and refuses prefix-equal-to-token', fu
 it('enforces legacy EOL when now is past accept_until (A13)', function (): void {
     $acceptUntil = new DateTimeImmutable('2026-06-01T00:00:00+00:00');
     $matcher = RegexLegacyTokenMatcher::externaEkStyle($acceptUntil);
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'ext',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-legacy-tests!!!'),
         legacyMatchers: [$matcher],
     );
@@ -54,9 +54,9 @@ it('enforces legacy EOL when now is past accept_until (A13)', function (): void 
 
 it('applies the earlier of config cut-off and matcher acceptUntil', function (): void {
     $matcher = RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00+00:00'));
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'ext',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-legacy-tests!!!'),
         legacyMatchers: [$matcher],
         legacyAcceptUntil: new DateTimeImmutable('2026-06-01T00:00:00+00:00'),
@@ -68,12 +68,12 @@ it('applies the earlier of config cut-off and matcher acceptUntil', function ():
         ->and($codec->prefixOf($token, new DateTimeImmutable('2026-06-01T00:00:00+00:00')))->toBeNull();
 });
 
-it('builds LegacyTokenUsedEvent from legacyMatcherFor for product dispatch', function (): void {
+it('builds ApiKeyLegacyTokenUsedEvent from legacyMatcherFor for product dispatch', function (): void {
     $acceptUntil = new DateTimeImmutable('2027-01-01T00:00:00+00:00');
     $matcher = RegexLegacyTokenMatcher::externaEkStyle($acceptUntil);
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'ext',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-legacy-tests!!!'),
         legacyMatchers: [$matcher],
     );
@@ -83,13 +83,18 @@ it('builds LegacyTokenUsedEvent from legacyMatcherFor for product dispatch', fun
     $hit = $codec->legacyMatcherFor($token, $now);
     expect($hit)->not->toBeNull();
 
-    $event = new LegacyTokenUsedEvent(
+    $event = new ApiKeyLegacyTokenUsedEvent(
+        apiKeyId: '00000000-0000-7000-8000-000000000042',
         keyPrefix: $hit->prefixOf($token) ?? '',
         matcherClass: $hit::class,
         acceptUntil: $hit->acceptUntil(),
+        organisationId: '00000000-0000-7000-8000-000000000043',
     );
 
     assertLegacyTokenUsed($event, 'ek_ABCDEFGHI', RegexLegacyTokenMatcher::class, $acceptUntil);
+    expect($event->apiKeyId)->toBe('00000000-0000-7000-8000-000000000042')
+        ->and($event->organisationId)->toBe('00000000-0000-7000-8000-000000000043')
+        ->and(new ReflectionClass($event))->isReadOnly()->toBeTrue();
 });
 
 it('continues past an expired matcher to a still-accepting one', function (): void {
@@ -100,9 +105,9 @@ it('continues past an expired matcher to a still-accepting one', function (): vo
         barePrefixPattern: '/^(?<prefix>old_[A-Za-z0-9]{8})$/D',
         secretLength: 32,
     );
-    $codec = new TokenCodec(
+    $codec = new TokenCodecService(
         productPrefix: 'ext',
-        environment: new FixedEnvironment(TokenEnvironment::Test),
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
         random: new FixedRandomSource('fixed-seed-for-deterministic-legacy-tests!!!'),
         legacyMatchers: [$expired, $live],
     );

@@ -15,6 +15,7 @@ were added; see UPGRADING.md.
 
 ### Added
 
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
 - Added a product migration stub and an installation quick start (#142).
 - Organisation-scoped key bindings, an indexed restrictive ceiling principal
   FK in the reference schema, and organisation-scoped export and erasure (#132).

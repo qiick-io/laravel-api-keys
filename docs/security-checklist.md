@@ -3,7 +3,7 @@
 The package's design assigns the A-items below. `SecurityChecklistTest` verifies
 that each item has a named test. The paths are relative to `tests/`.
 
-| Item | Property | Evidence |
+| Item | Property | Covering test |
 | --- | --- | --- |
 | A1 | Canonical ID and secret lengths | `Unit/TokenCodecTest.php` |
 | A2, A2b | Constant-time digest comparison and indistinguishable lookup misses | `Unit/TokenCodecTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
@@ -11,14 +11,14 @@ that each item has a named test. The paths are relative to `tests/`.
 | A5, A5b, A6 | Scope syntax, implications and the owner's authorization ceiling | `Unit/ScopeTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
 | A7, A9, A9b | IP evaluated before secret matching and credential state, with a generic denial; CIDR and IPv4-mapped addresses | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/IpAllowlistTest.php` |
 | A8, A10, A11 | Correct status and RFC 6750 challenge on refusals | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ApiKeyRejectionExceptionTest.php` |
-| A12 | Throttled usage writes and immediate recording after an IP change | `Unit/ApiKeyAuthenticatorTest.php` |
+| A12 | Throttled usage writes, immediate recording after an IP change by default and independent rate-limit enforcement | `Unit/UsageRecorderTest.php`, `Feature/StrictConfigTest.php` |
 | A13, A13b | Legacy matching only with a registered matcher and a valid cutoff | `Unit/LegacyTokenMatcherTest.php`, `Unit/TokenCodecTest.php` |
 | A14 | No presented token in refusals, diagnostics or exception traces | `Unit/ApiKeyRejectionExceptionTest.php`, `Unit/ApiKeyAuthenticatorTest.php` |
 | A15, A17 | Pre-auth failed-attempt limiter and per-key quotas, including concurrent hits | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/ConcurrentAttemptLimitTest.php`, `Database/CacheAttemptLimiterConcurrencyTest.php` |
 | A16 | Activity identifies a key by its public UUID | `Unit/ApiKeyAuditPropertiesTest.php` |
 | A18 | Deterministic token generation under test doubles | `Unit/TokenCodecTest.php` |
 
-| Additional contract | Evidence |
+| Additional contract | Covering test |
 | --- | --- |
 | Stored scopes, allowlists and restrictions deny malformed values | `Unit/ApiKeyAuthenticatorTest.php`, `Unit/KeyRestrictionsTest.php` |
 | Expiry claims match the selected expiry and prevent stale claims across four SQL engines | `Database/ExpiryNoticeClaimCasTest.php`, `Feature/ExpiryNoticeIdempotencyTest.php` |

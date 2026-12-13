@@ -61,7 +61,8 @@ return [
     'usage_throttle_seconds' => env('API_KEYS_USAGE_THROTTLE_SECONDS', 60),
 
     /*
-     * Write last_used_* at once when the client IP changes, throttle or not.
+     * Usage write tuning for successful requests. True records a changed,
+     * known client IP immediately. False keeps those writes on the interval.
      */
     'usage_bypass_throttle_on_ip_change' => env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
 

@@ -4,8 +4,8 @@
 
 | Version | Security fixes |
 | --- | --- |
-| Latest tagged prerelease | Best effort during the prerelease period. |
-| Earlier tags | Upgrade to the latest beta for current fixes. |
+| `1.0.0-rc.1` and later 1.0 release candidates | Best effort for the latest tagged candidate during the prerelease period. |
+| `0.x` betas and superseded candidates | Upgrade to the latest tagged candidate for current fixes. |
 | `develop` | Fixes land here ahead of tagged releases. |
 
 The maintainer publishes the support end date for each supported stable line
@@ -25,8 +25,9 @@ are treated as critical.
 ## Security updates
 
 Security fixes ship free of charge as separate patch releases on supported
-stable lines. Each published security advisory carries a CVE ID assigned
-before publication, and each patch has a `Security` entry in the changelog.
+stable lines. During the 1.0 prerelease period, fixes ship in a new release
+candidate. Each published security advisory carries a CVE ID assigned before
+publication, and each security release has a `Security` entry in the changelog.
 Watch this repository for releases and security advisories, or use Dependabot
 alerts for projects that install the package with Composer.
 

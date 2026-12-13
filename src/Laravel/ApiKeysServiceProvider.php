@@ -46,6 +46,10 @@ use Qiick\ApiKeys\TokenCodecService;
  */
 final class ApiKeysServiceProvider extends ServiceProvider
 {
+    private const int MAX_FAILED_ATTEMPTS_PER_MINUTE = 600;
+
+    private const int MAX_DEFAULT_RATE_LIMIT_PER_MINUTE = 6_000;
+
     /**
      * @internal Defaults of the keys nested one level down, by path under `api-keys.`.
      *
@@ -123,7 +127,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
             FailedAttemptLimiterService::class,
             fn (Application $app): FailedAttemptLimiterService => new FailedAttemptLimiterService(
                 $app->make(AttemptLimiterContract::class),
-                $this->wholeNumberSetting('api-keys.failed_attempts_per_minute', 0),
+                $this->failedAttemptsPerMinute(),
             ),
         );
     }
@@ -229,7 +233,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $settings = [
             '$usageThrottleSeconds' => fn (): int => $this->wholeNumberSetting('api-keys.usage_throttle_seconds', 0),
             '$bypassThrottleOnIpChange' => fn (): bool => $this->booleanSetting('api-keys.usage_bypass_throttle_on_ip_change'),
-            '$defaultRateLimitPerMinute' => fn (): int => $this->wholeNumberSetting('api-keys.default_rate_limit_per_minute', 0),
+            '$defaultRateLimitPerMinute' => fn (): int => $this->defaultRateLimitPerMinute(),
         ];
 
         // A product that gave one of these before this provider registered keeps its value.
@@ -277,7 +281,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->validatedLegacyAcceptUntil();
         $this->validatedHashAlgorithm();
         $this->validatedMaxLifetimeDays();
-        $this->assertWholeNumberAtLeast('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 0);
+        $this->config($this->app)->set('api-keys.failed_attempts_per_minute', $this->failedAttemptsPerMinute());
         $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
         $this->assertWholeNumberAtLeast('api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 0);
         $this->storeWholeNumber('api-keys.token_version', 'API_KEYS_TOKEN_VERSION', 1);
@@ -285,7 +289,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->storeWholeNumber('api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 0);
         $this->storeWholeNumber('api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 0);
         $this->storeWholeNumber('api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 0);
-        $this->storeWholeNumber('api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 0);
+        $this->config($this->app)->set('api-keys.default_rate_limit_per_minute', $this->defaultRateLimitPerMinute());
         $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0);
         $this->storeBoolean('api-keys.usage_bypass_throttle_on_ip_change', 'API_KEYS_USAGE_BYPASS_ON_IP_CHANGE');
         $this->attemptCacheStoreName();
@@ -303,6 +307,30 @@ final class ApiKeysServiceProvider extends ServiceProvider
         return $url === null || is_string($url)
             ? $url
             : throw new \InvalidArgumentException('The resource metadata URL must be an absolute https URL.');
+    }
+
+    private function failedAttemptsPerMinute(): int
+    {
+        return $this->minuteLimitSetting('api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', self::MAX_FAILED_ATTEMPTS_PER_MINUTE);
+    }
+
+    private function defaultRateLimitPerMinute(): int
+    {
+        return $this->minuteLimitSetting('api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', self::MAX_DEFAULT_RATE_LIMIT_PER_MINUTE);
+    }
+
+    /** Deployment settings can tune a quota, and published config must preserve invalid input for validation. */
+    private function minuteLimitSetting(string $key, string $environmentVariable, int $maximum): int
+    {
+        $configured = $this->wholeNumber($this->config($this->app)->get($key));
+        $raw = Env::getRepository()->get($environmentVariable);
+        $environmentLimit = $raw === null ? $configured : $this->wholeNumber($raw);
+
+        if ($configured === null || $environmentLimit === null || min($configured, $environmentLimit) < 1 || max($configured, $environmentLimit) > $maximum) {
+            throw new \InvalidArgumentException("{$key} ({$environmentVariable}) must be a whole number between 1 and {$maximum}.");
+        }
+
+        return $configured;
     }
 
     /**

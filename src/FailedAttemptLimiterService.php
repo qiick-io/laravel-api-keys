@@ -39,13 +39,13 @@ final class FailedAttemptLimiterService
     }
 
     /**
-     * True once any of the client's buckets holds its limit of failed guesses.
+     * True once any of the client's buckets reaches or exceeds its limit of failed guesses.
      * Only reads the counters: a request still being verified takes no slot.
      */
     public function isBlocked(?string $clientIp): bool
     {
         foreach ($this->limitsByBucketKey($clientIp) as $bucket => $maxAttempts) {
-            if ($this->limiter->remaining($bucket, $maxAttempts) === 0) {
+            if ($this->limiter->remaining($bucket, $maxAttempts) <= 0) {
                 return true;
             }
         }

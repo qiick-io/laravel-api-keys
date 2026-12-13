@@ -67,15 +67,14 @@ return [
     'usage_bypass_throttle_on_ip_change' => env('API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', true),
 
     /*
-     * Default per-key rate limit (attempts per minute) for a key whose row and
-     * authorizer set none. 0 disables.
+     * Default per-key rate limit for a key whose row and authorizer set none.
+     * Accepts 1 to 6000 attempts per minute.
      */
     'default_rate_limit_per_minute' => env('API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 60),
 
     /*
-     * Pre-auth per-IP limit for unknown/invalid tokens. 0 disables.
-     * Recipes should leave this on (20/min). Not cast: anything but digits
-     * fails at boot, so a typo cannot silently switch the limit off.
+     * Pre-auth per-IP limit for unknown or invalid tokens.
+     * Accepts 1 to 600 failed attempts per minute.
      */
     'failed_attempts_per_minute' => env('API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 20),
 

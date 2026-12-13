@@ -13,6 +13,16 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.1]
+
+First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.
+
+### Upgrade notes
+
+- Use Illuminate 12.77 or later on Laravel 12. Laravel 13 remains supported.
+- Remove zero rate-limit sentinels and validate the deployment values before
+  caching configuration. Follow the [RC upgrade notes](UPGRADING.md#100-rc1).
+
 ### Added
 
 - Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
@@ -75,6 +85,28 @@ were added; see UPGRADING.md.
 - Cache keys carry a version segment: `api-keys:v1:key:`,
   `api-keys:v1:failures:` and `api-keys:v1:legacy-format-warning:` (#125).
 
+- `illuminate/cache`, `illuminate/config`, `illuminate/container` and
+  `illuminate/database` are direct requirements; the package used them
+  through `illuminate/support` (#121).
+- `ExpiryNoticeClaimSqlService::createTable*()` moved to the test suite: products own
+  their schema (#121).
+- The tracked docs name "the maintainer" instead of a person (#121).
+
+- **Breaking:** every public type carries its role suffix. The thirteen
+  contracts end with `Contract`, the six enums move to `Enums\*Enum`
+  (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`
+  becomes `ApiKeyRejectionException` and `LegacyTokenUsedEvent` becomes
+  `ApiKeyLegacyTokenUsedEvent`, like its siblings. `Audit` becomes
+  `ApiKeyAuditService`, so it no longer reads as the laravel-audit entry
+  class, and `CheckApiKeysConfigurationCommand` becomes `CheckApiKeysCommand`.
+  Payloads, enum values and Artisan signatures are unchanged; UPGRADING.md
+  maps every name (#118).
+- `ApiKeyAuthenticationService`, the service provider and `api-keys:notify-expiring`
+  are split into one method per step, the token versions, rate windows and IP
+  prefix sizes are named constants, and comments give the reason instead of a
+  design-document id. No behaviour changes (#118).
+- Pint now requires a blank line before control-flow statements (#118).
+
 ### Removed
 
 - `FakeKeyAuthorizer::withRateLimit()`, deprecated in favour of
@@ -82,6 +114,12 @@ were added; see UPGRADING.md.
 
 ### Security
 
+- Keep the failed-attempt bucket blocked when a custom counter reports zero
+  or negative remaining attempts.
+- Require a positive, bounded deployment value for both the failed-attempt
+  limit and the default per-key quota. The defaults remain 20 and 60 per minute.
+- Freeze the generic `401 invalid_token` for IP-denied authentication. Keep the
+  `ip_not_allowed` factory available for product-owned paths (#149).
 - Rotation keeps no grace (no previous prefix, digest or deadline) when the
   current secret cannot verify: an unsupported `token_version` or
   `hash_algorithm`, or a digest whose form does not fit `hash_algorithm`.
@@ -140,31 +178,6 @@ were added; see UPGRADING.md.
   used to call "Name" (#121).
 - The `ApiKeyExpiryNoticeSentEvent` docblock no longer promises that the row
   is marked: another run can take the claim in between (#121).
-
-### Changed
-
-- `illuminate/cache`, `illuminate/config`, `illuminate/container` and
-  `illuminate/database` are direct requirements; the package used them
-  through `illuminate/support` (#121).
-- `ExpiryNoticeClaimSqlService::createTable*()` moved to the test suite: products own
-  their schema (#121).
-- The tracked docs name "the maintainer" instead of a person (#121).
-
-- **Breaking:** every public type carries its role suffix. The thirteen
-  contracts end with `Contract`, the six enums move to `Enums\*Enum`
-  (`RevocationReason` becomes `ApiKeyRevocationReasonEnum`), `ApiKeyRejection`
-  becomes `ApiKeyRejectionException` and `LegacyTokenUsedEvent` becomes
-  `ApiKeyLegacyTokenUsedEvent`, like its siblings. `Audit` becomes
-  `ApiKeyAuditService`, so it no longer reads as the laravel-audit entry
-  class, and `CheckApiKeysConfigurationCommand` becomes `CheckApiKeysCommand`.
-  Payloads, enum values and Artisan signatures are unchanged; UPGRADING.md
-  maps every name (#118).
-- `ApiKeyAuthenticationService`, the service provider and `api-keys:notify-expiring`
-  are split into one method per step, the token versions, rate windows and IP
-  prefix sizes are named constants, and comments give the reason instead of a
-  design-document id. No behaviour changes (#118).
-- Pint now requires a blank line before control-flow statements (#118).
-
 ## [0.3.0-beta.4] - 2026-11-27
 
 Fourth beta: fleet names for events and rate-limit errors, a credential-free
@@ -588,7 +601,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1
 [0.3.0-beta.4]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.3...v0.3.0-beta.4
 [0.3.0-beta.3]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.2...v0.3.0-beta.3
 [0.3.0-beta.2]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.1...v0.3.0-beta.2

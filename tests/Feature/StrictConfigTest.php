@@ -36,8 +36,6 @@ it('fails boot, naming the key and its variable, when a number read from the env
     'grace typo' => ['api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 'sixty', 0],
     'grace ceiling negative' => ['api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', '-1', 0],
     'usage throttle typo' => ['api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 'sixty', 0],
-    'default rate limit typo' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 'sixty', 0],
-    'default rate limit padded' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', ' 60', 0],
     'notice window typo' => ['api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 'seven', 0],
 ]);
 
@@ -48,13 +46,39 @@ it('fails boot when the usage switch is not true or false', function (mixed $con
         ->toThrow(InvalidArgumentException::class, 'api-keys.usage_bypass_throttle_on_ip_change (API_KEYS_USAGE_BYPASS_ON_IP_CHANGE) must be true or false.');
 })->with(['word' => ['off'], 'other digit' => ['2'], 'empty' => [''], 'null' => [null]]);
 
+it('rejects rate limits outside their deployment range in config and in the raw environment', function (string $key, string $environmentVariable, int $maximum, mixed $invalidValue, bool $isRaw): void {
+    config([$key => $isRaw ? 20 : $invalidValue]);
+
+    if ($isRaw) {
+        $_ENV[$environmentVariable] = $_SERVER[$environmentVariable] = $invalidValue;
+    }
+
+    try {
+        expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, "{$key} ({$environmentVariable}) must be a whole number between 1 and {$maximum}.");
+    } finally {
+        unset($_ENV[$environmentVariable], $_SERVER[$environmentVariable]);
+    }
+})->with([
+    'failed attempts disabled in cached config' => ['api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 600, 0, false],
+    'failed attempts above maximum in config' => ['api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 600, 601, false],
+    'failed attempts disabled in the raw environment' => ['api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 600, '0', true],
+    'failed attempts above maximum in the raw environment' => ['api-keys.failed_attempts_per_minute', 'API_KEYS_FAILED_ATTEMPTS_PER_MINUTE', 600, '601', true],
+    'default quota disabled in cached config' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, 0, false],
+    'default quota typo' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, 'sixty', false],
+    'default quota padded' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, ' 60', false],
+    'default quota above maximum in config' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, 6001, false],
+    'default quota disabled in the raw environment' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, '0', true],
+    'default quota above maximum in the raw environment' => ['api-keys.default_rate_limit_per_minute', 'API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 6000, '6001', true],
+]);
+
 it('stores the checked numbers and switch back as int and bool', function (): void {
     config([
         'api-keys.token_version' => '1',
         'api-keys.rotation_grace_hours' => '0',
         'api-keys.rotation_max_grace_hours' => '48',
         'api-keys.usage_throttle_seconds' => '30',
-        'api-keys.default_rate_limit_per_minute' => '0',
+        'api-keys.failed_attempts_per_minute' => '600',
+        'api-keys.default_rate_limit_per_minute' => '6000',
         'api-keys.expiry.notice_days' => '3',
         'api-keys.usage_bypass_throttle_on_ip_change' => '0',
     ]);
@@ -65,7 +89,8 @@ it('stores the checked numbers and switch back as int and bool', function (): vo
         ->and(config('api-keys.rotation_grace_hours'))->toBe(0)
         ->and(config('api-keys.rotation_max_grace_hours'))->toBe(48)
         ->and(config('api-keys.usage_throttle_seconds'))->toBe(30)
-        ->and(config('api-keys.default_rate_limit_per_minute'))->toBe(0)
+        ->and(config('api-keys.failed_attempts_per_minute'))->toBe(600)
+        ->and(config('api-keys.default_rate_limit_per_minute'))->toBe(6000)
         ->and(config('api-keys.expiry.notice_days'))->toBe(3)
         ->and(config('api-keys.usage_bypass_throttle_on_ip_change'))->toBeFalse();
 });
@@ -83,7 +108,7 @@ it('reads a switch set to 1 as true', function (): void {
  */
 function bindAuthenticatorSeams(FakeApiKeyRepository $repository, ?DateTimeImmutable $lastUsedAt = null): string
 {
-    config(['api-keys.product_prefix' => 'tst', 'api-keys.environment' => 'test', 'api-keys.failed_attempts_per_minute' => 0, 'cache.default' => 'array']);
+    config(['api-keys.product_prefix' => 'tst', 'api-keys.environment' => 'test', 'cache.default' => 'array']);
     app()->forgetInstance('cache.store');
     app()->forgetInstance(AttemptLimiterContract::class);
     app()->forgetInstance(FailedAttemptLimiterService::class);
@@ -152,7 +177,7 @@ it('reads the raw variable too, so a config published with casts cannot turn a t
         unset($_ENV[$envName], $_SERVER[$envName]);
     }
 })->with([
-    'number' => ['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE', 'api-keys.default_rate_limit_per_minute', 0, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number >= 0.'],
+    'number' => ['API_KEYS_USAGE_THROTTLE_SECONDS', 'api-keys.usage_throttle_seconds', 0, 'api-keys.usage_throttle_seconds (API_KEYS_USAGE_THROTTLE_SECONDS) must be a whole number >= 0.'],
     'switch' => ['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE', 'api-keys.usage_bypass_throttle_on_ip_change', true, 'api-keys.usage_bypass_throttle_on_ip_change (API_KEYS_USAGE_BYPASS_ON_IP_CHANGE) must be true or false.'],
 ]);
 
@@ -171,7 +196,6 @@ it('accepts the variable spellings env() itself reads as booleans', function (st
 
 it('autowires the authenticator, so contextual bindings and makeWith overrides apply', function (): void {
     $token = bindAuthenticatorSeams(new FakeApiKeyRepository);
-    config(['api-keys.default_rate_limit_per_minute' => 0]);
     app()->when(ApiKeyAuthenticationService::class)->needs(KeyAuthorizerContract::class)
         ->give(fn () => new FakeKeyAuthorizer(actor: new AuthorizationDecisionData(false, 'Refused by the contextual authorizer.')));
 
@@ -201,13 +225,13 @@ it('drops refusal overrides when Laravel resets the scope, and falls back to con
         ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
 });
 
-it('reads the variable as written, so false or null cast to 0 by an old published config fails too', function (string $raw): void {
+it('rejects invalid raw quota values even when published config supplies a valid fallback', function (string $raw): void {
     $_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'] = $raw;
-    config(['api-keys.default_rate_limit_per_minute' => 0]);
+    config(['api-keys.default_rate_limit_per_minute' => 60]);
 
     try {
         expect(bootApiKeysProvider(...))
-            ->toThrow(InvalidArgumentException::class, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number >= 0.');
+            ->toThrow(InvalidArgumentException::class, 'api-keys.default_rate_limit_per_minute (API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE) must be a whole number between 1 and 6000.');
     } finally {
         unset($_ENV['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE'], $_SERVER['API_KEYS_DEFAULT_RATE_LIMIT_PER_MINUTE']);
     }

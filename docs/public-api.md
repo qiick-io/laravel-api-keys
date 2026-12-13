@@ -230,6 +230,11 @@ documents each one.
 - `legacy.warn_days_before`
 - `legacy.warning_notification`
 
+`failed_attempts_per_minute` accepts 1–600 failed attempts per IP per minute
+and defaults to 20. `default_rate_limit_per_minute` accepts 1–6,000 requests
+per key per minute and defaults to 60. The package validates the configured
+values and their environment variables at boot and in `api-keys:check`.
+
 `usage_bypass_throttle_on_ip_change` is infrastructure tuning for writes of
 `last_used_*` after successful authentication. It defaults to `true` so
 the first use from a changed, known client IP is recorded immediately. Set
@@ -308,6 +313,10 @@ Products may define these keys; each refusal falls back to an English message:
   failed-attempt accounting as a lookup miss. An exhausted bucket returns `429`.
   The `invalid_token` Bearer challenge follows
   [RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
+- The `403 ip_not_allowed` factory, its enum case, translation key and
+  `assertIpNotAllowed()` helper are frozen for product-owned refusal paths.
+  API key authentication uses the generic `401 invalid_token` path for IP
+  denials.
 - Stored digests use `$algorithm$v=1$<lowercase hex>`. The verifier also reads
   bare 64-hex SHA-256. It refuses unknown tags, and the algorithm in the
   current digest must match the row's `hash_algorithm`.

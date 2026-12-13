@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\FailedAttemptLimiterService;
 use Qiick\ApiKeys\Testing\FakeAttemptLimiter;
 
@@ -33,6 +34,17 @@ it('only reads the bucket when checking whether it is blocked', function (): voi
     }
 
     expect($inner->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(0);
+});
+
+it('keeps an overshot failure bucket blocked with an unclamped custom limiter', function (): void {
+    $counter = Mockery::mock(AttemptLimiterContract::class);
+    $counter->expects('remaining')->with('api-keys:v1:failures:v4:203.0.113.10', 2)
+        ->times(3)->andReturn(1, 0, -1);
+    $limiter = new FailedAttemptLimiterService($counter, maxPerMinute: 2);
+
+    expect($limiter->isBlocked('203.0.113.10'))->toBeFalse()
+        ->and($limiter->isBlocked('203.0.113.10'))->toBeTrue()
+        ->and($limiter->isBlocked('203.0.113.10'))->toBeTrue();
 });
 
 it('buckets IPv6 addresses by /64', function (): void {

@@ -89,7 +89,7 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
   (`docs/decisions/2026-12-01-self-describing-key-digests.md`).
 - **Quota columns:** a stored zero or negative value refuses the request with
   `403 request_not_allowed`. Product forms accept null or an integer of at
-  least one. The package's separate minute default can still be set to zero.
+  least one. The package accepts a default of 1–6,000 requests per minute.
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
   `reconsent`, `system`, `client`, `expired`, `security`: a superset of

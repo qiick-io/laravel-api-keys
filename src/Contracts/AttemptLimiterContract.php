@@ -39,5 +39,6 @@ interface AttemptLimiterContract
 
     public function availableIn(string $key): int;
 
+    /** A zero or negative result means the bucket is exhausted. */
     public function remaining(string $key, int $maxAttempts): int;
 }

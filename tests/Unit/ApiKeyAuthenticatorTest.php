@@ -591,8 +591,46 @@ it('checks IP before scopes when both would fail (A7)', function (): void {
         $auth['auth']->authenticate($fixture['token'], keyContext('203.0.113.10'));
         $this->fail('expected rejection');
     } catch (ApiKeyRejectionException $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
+});
+
+it('treats a disallowed IP like a lookup miss for every key state (A7)', function (): void {
+    $seed = authenticator();
+    $previous = $seed['codec']->reissueForPrefix($seed['prefix']);
+    $record = $seed['record']->withIpAllowlist(['198.51.100.0/24']);
+    $inGrace = $record->withPrevious($previous->keyHash, $seed['now']->modify('+1 hour'));
+    $elapsed = $seed['now']->modify('-1 second');
+    $failures = new FakeAttemptLimiter;
+    $cases = [
+        [$record, $seed['token']],
+        [$inGrace, $previous->plainText],
+        [$record->withPrevious($previous->keyHash, $elapsed), $previous->plainText],
+        [$record, $previous->plainText],
+        [$record->withExpiresAt($elapsed), $seed['token']],
+        [$record->withRevokedAt($elapsed), $seed['token']],
+        [$record, $seed['codec']->issue()->plainText],
+    ];
+
+    foreach ($cases as [$candidate, $token]) {
+        $fixture = authenticator([
+            'record' => $candidate,
+            'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: count($cases)),
+        ]);
+
+        try {
+            $fixture['auth']->authenticate($token, keyContext());
+            $this->fail('expected invalid token');
+        } catch (ApiKeyRejectionException $rejection) {
+            $response = $rejection->render();
+            expect($rejection->getMessage())->toBe('The API key is not valid.')
+                ->and($rejection->errorCode())->toBe('invalid_token')
+                ->and($response->getStatusCode())->toBe(401)
+                ->and($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"');
+        }
+    }
+
+    expect($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(count($cases));
 });
 
 it('returns 403 insufficient_scope for empty scopes, never 401 (A8)', function (): void {
@@ -827,7 +865,7 @@ it('denies a null client IP against a non-empty allowlist', function (): void {
         $auth['auth']->authenticate($fixture['token'], keyContext(null));
         $this->fail('expected ip denial');
     } catch (ApiKeyRejectionException $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
 });
 
@@ -1455,7 +1493,7 @@ it('passes the real client IP into the allowlist (null coalesce is load-bearing)
         $auth['auth']->authenticate($fixture['token'], keyContext('198.51.100.1'));
         $this->fail('expected IP denial');
     } catch (ApiKeyRejectionException $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed');
+        expect($rejection->errorCode())->toBe('invalid_token');
     }
 });
 
@@ -1606,7 +1644,7 @@ it('does not count repository exceptions as failed attempts', function (): void 
     }
 });
 
-it('hands the brake slot back when the key authenticates or is refused for a non-credential reason', function (): void {
+it('counts IP denials against the failure budget and leaves authenticated requests uncounted', function (): void {
     $bucket = 'api-keys:v1:failures:v4:203.0.113.10';
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
@@ -1627,10 +1665,10 @@ it('hands the brake slot back when the key authenticates or is refused for a non
 
     try {
         $allowlisted['auth']->authenticate($allowlisted['token'], keyContext('203.0.113.10'));
-        $this->fail('expected ip_not_allowed');
+        $this->fail('expected invalid_token');
     } catch (ApiKeyRejectionException $rejection) {
-        expect($rejection->errorCode())->toBe('ip_not_allowed')
-            ->and($limiter->hitsFor($bucket))->toBe(0);
+        expect($rejection->errorCode())->toBe('invalid_token')
+            ->and($limiter->hitsFor($bucket))->toBe(1);
     }
 });
 
@@ -1815,7 +1853,7 @@ it('denies and reports a stored JSON column that does not decode', function (str
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is not valid JSON: the key is denied.",
         ]);
 })->with([
-    'ip allowlist' => ['ip_allowlist', 'ip_not_allowed'],
+    'ip allowlist' => ['ip_allowlist', 'invalid_token'],
     'restrictions' => ['restrictions', 'request_not_allowed'],
     'scopes' => ['scopes', 'insufficient_scope'],
 ]);
@@ -1829,7 +1867,7 @@ it('treats an empty stored string as JSON that does not decode', function (strin
 
 it('decodes stored JSON columns and applies them', function (): void {
     expect(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]'))->toBe(['authenticated', []])
-        ->and(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]', '198.51.100.1'))->toBe(['ip_not_allowed', []])
+        ->and(authenticateWithStoredColumn('ip_allowlist', '["203.0.113.10"]', '198.51.100.1'))->toBe(['invalid_token', []])
         ->and(authenticateWithStoredColumn('restrictions', '{"v":1,"request":{"methods":["POST"]}}'))->toBe(['request_not_allowed', []])
         ->and(authenticateWithStoredColumn('scopes', '["items:read"]'))->toBe(['authenticated', []]);
 });
@@ -1837,7 +1875,7 @@ it('decodes stored JSON columns and applies them', function (): void {
 it('reads only a SQL NULL as no restriction, and decoded arrays as before', function (): void {
     expect(authenticateWithStoredColumn('ip_allowlist', null))->toBe(['authenticated', []])
         ->and(authenticateWithStoredColumn('restrictions', null))->toBe(['authenticated', []])
-        ->and(authenticateWithStoredColumn('ip_allowlist', ['198.51.100.1']))->toBe(['ip_not_allowed', []]);
+        ->and(authenticateWithStoredColumn('ip_allowlist', ['198.51.100.1']))->toBe(['invalid_token', []]);
 });
 
 it('denies and reports a stored JSON null, which is not SQL NULL', function (string $column, string $errorCode): void {
@@ -1848,7 +1886,7 @@ it('denies and reports a stored JSON null, which is not SQL NULL', function (str
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is JSON null; only SQL NULL means no restriction: the key is denied.",
         ]);
 })->with([
-    'ip allowlist' => ['ip_allowlist', 'ip_not_allowed'],
+    'ip allowlist' => ['ip_allowlist', 'invalid_token'],
     'restrictions' => ['restrictions', 'request_not_allowed'],
     'scopes' => ['scopes', 'insufficient_scope'],
 ]);
@@ -1883,7 +1921,7 @@ it('denies a corrupted JSON column read from an Eloquent model as the contract a
     // ApiKeyRecordContract::rawIpAllowlist() as documented: the column as stored.
     [$outcome, $reported] = authenticateWithStoredColumn('ip_allowlist', $stored->getRawOriginal('ip_allowlist'));
 
-    expect($outcome)->toBe('ip_not_allowed')
+    expect($outcome)->toBe('invalid_token')
         ->and($reported)->toHaveCount(1);
 });
 
@@ -1912,11 +1950,11 @@ it('denies and reports a stored JSON object where a list is expected', function 
             "UnexpectedValueException: The stored {$column} of API key 00000000-0000-7000-8000-000000000001 is not a JSON list: the key is denied.",
         ]);
 })->with([
-    'empty object as ip allowlist' => ['ip_allowlist', '{}', 'ip_not_allowed'],
-    'numbered object as ip allowlist' => ['ip_allowlist', '{"0":"203.0.113.10"}', 'ip_not_allowed'],
+    'empty object as ip allowlist' => ['ip_allowlist', '{}', 'invalid_token'],
+    'numbered object as ip allowlist' => ['ip_allowlist', '{"0":"203.0.113.10"}', 'invalid_token'],
     'empty object as scopes' => ['scopes', '{}', 'insufficient_scope'],
     'numbered object as scopes' => ['scopes', '{"0":"items:read"}', 'insufficient_scope'],
-    'string as ip allowlist' => ['ip_allowlist', '"203.0.113.10"', 'ip_not_allowed'],
+    'string as ip allowlist' => ['ip_allowlist', '"203.0.113.10"', 'invalid_token'],
 ]);
 
 it('denies stored restrictions without version 1', function (string $stored): void {
@@ -1959,7 +1997,7 @@ it('tells SQL NULL from a JSON null literal through an Eloquent model read as th
 
     [$outcome, $reported] = authenticateWithStoredColumn('ip_allowlist', $jsonNull->getRawOriginal('ip_allowlist'));
 
-    expect($outcome)->toBe('ip_not_allowed')
+    expect($outcome)->toBe('invalid_token')
         ->and($reported)->toHaveCount(1);
 });
 

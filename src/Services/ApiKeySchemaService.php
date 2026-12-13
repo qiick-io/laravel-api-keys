@@ -25,7 +25,7 @@ final class ApiKeySchemaService
         $collations = $contract['collations'][$driver] ?? [];
 
         // Laravel 12's builder annotation omits the collation returned by its drivers.
-        /** @var array<string, array{type: string, nullable: bool, collation: ?string}> $columns */
+        /** @var array<string, array{type: string, nullable: bool, collation: ?string, default?: mixed}> $columns */
         $columns = array_column($schema->getColumns($table), null, 'name');
 
         if ($columns === []) {
@@ -72,8 +72,8 @@ final class ApiKeySchemaService
      * Laravel before 13.46 reports MariaDB JSON as longtext. Recover the JSON
      * type only when the server's JSON_VALID constraint is present.
      *
-     * @param  array<string, array{type: string, nullable: bool, collation: ?string}>  $columns
-     * @return array<string, array{type: string, nullable: bool, collation: ?string}>
+     * @param  array<string, array{type: string, nullable: bool, collation: ?string, default?: mixed}>  $columns
+     * @return array<string, array{type: string, nullable: bool, collation: ?string, default?: mixed}>
      */
     private function normaliseMariaDbJsonColumns(Builder $schema, string $table, array $columns): array
     {
@@ -102,7 +102,7 @@ final class ApiKeySchemaService
     }
 
     /**
-     * @param  array<string, array{type: string, nullable: bool, collation: ?string}>  $columns
+     * @param  array<string, array{type: string, nullable: bool, collation: ?string, default?: mixed}>  $columns
      * @param  array<string, array{string, ?bool}>  $expectedColumns
      * @param  array<string, string>  $types
      * @param  list<string>  $caseExactColumns
@@ -130,6 +130,11 @@ final class ApiKeySchemaService
             if ($isNullable !== null && $actual['nullable'] !== $isNullable) {
                 $nullability = $isNullable ? 'allow NULL' : 'be NOT NULL';
                 $problems[] = "Column [{$name}] must {$nullability}.";
+            }
+
+            // Writers must persist the format returned by the codec with each digest.
+            if (isset($actual['default']) && in_array($column, ['token_version', 'hash_algorithm'], true)) {
+                $problems[] = "Column [{$name}] must have no database default.";
             }
 
             if (in_array($column, $caseExactColumns, true) && ! in_array($actual['collation'], $collations, true)) {

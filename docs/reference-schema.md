@@ -105,8 +105,9 @@ Hand `scopes`, `ip_allowlist` and `restrictions` to the package as stored:
 decode into null, and a null allowlist or null restrictions mean "no
 restriction". The authenticator decodes the stored string itself. A value
 that does not decode (an empty string included) denies the key
-(`ip_not_allowed`, `request_not_allowed` or `insufficient_scope`) and is
-reported to the exception handler. So does a JSON object in `scopes` or
+(`invalid_token` for IP allowlists, `request_not_allowed` for restrictions,
+or `insufficient_scope` for scopes) and is reported to the exception handler.
+So does a JSON object in `scopes` or
 `ip_allowlist`, which must be lists (`{}` would otherwise read as an empty,
 open allowlist). So does a JSON literal `null`: it is a value someone wrote,
 not an absent one. SQL `NULL` keeps its meaning: none for `ip_allowlist` and

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Tests\Support;
 
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Orchestra\Testbench\TestCase;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 
@@ -14,6 +16,17 @@ use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
  */
 abstract class PackageTestCase extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Http::preventStrayRequests();
+
+        // The process factory refuses unmatched calls only while recording fakes.
+        Process::fake([]);
+        Process::preventStrayProcesses();
+    }
+
     /**
      * @param  Application  $app
      * @return list<class-string>

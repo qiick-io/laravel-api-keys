@@ -329,14 +329,16 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
    A matched key with a refused credential binding keeps its 401 without a
    counter hit. Attempts over the limit receive `429` →
 2. Token format (`TokenCodecService::prefixOf`, including legacy matchers when configured) →
-3. Lookup by `key_prefix` / in-grace `previous_key_prefix` + `hash_equals`
-   (dummy compare on miss; row `hash_algorithm`) →
-4. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
-5. Revoked / expired / unknown `token_version` →
-6. Exact organisation and valid credential binding, then actor
+3. Lookup by `key_prefix` / `previous_key_prefix`. Exclude candidates outside the
+   IP allowlist before inspecting their secrets, grace, or other credential state.
+   A denied candidate answers like a lookup miss and counts as a failed attempt →
+4. `hash_equals` against the current digest or a previous digest still in grace
+   (dummy compare when no candidate remains; row `hash_algorithm`) →
+5. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
+6. Revoked / expired / unknown `token_version` →
+7. Exact organisation and valid credential binding, then actor
    (`KeyAuthorizerContract::authorizeActor`); the credential being valid,
    a full failed-attempt bucket still answers `429` →
-7. IP allowlist →
 8. Request restrictions (`KeyRestrictionsData` / `RequestRestrictionsService`;
    malformed or denied → `403 request_not_allowed`; scheme/host compared
    case-insensitively). Origin wildcards must sit on a registrable domain:
@@ -384,8 +386,10 @@ Clients behind CGNAT / shared office egress share one IPv4 bucket — tune `maxP
 up only if false lockouts outweigh credential-stuffing risk.
 
 Refusals are `ApiKeyRejectionException`: `401 invalid_token` and `403 insufficient_scope`
-carry RFC 6750 `WWW-Authenticate`; `403 ip_not_allowed`, `403 request_not_allowed`,
-and rate-limit responses do not. Pass an empty string to the authenticator when
+carry RFC 6750 `WWW-Authenticate`. The authenticator uses the generic `invalid_token`
+for IP denials. Products that render their own `403 ip_not_allowed` can still use the
+exception factory. That response, `403 request_not_allowed`, and rate-limit responses
+omit `WWW-Authenticate`. Pass an empty string to the authenticator when
 the extractor returns `null`. This case uses `ApiKeyRejectionException::missingToken()`
 and challenges with `Bearer realm="api-keys"` without an `error` parameter
 (RFC 6750 §3.1). The JSON still carries `invalid_token` and the failed-attempt

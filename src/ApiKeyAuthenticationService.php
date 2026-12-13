@@ -21,8 +21,8 @@ use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
  *
  * No HTTP middleware ships with this package — products call this from their own.
  *
- * Order: failed-attempt guard → format → lookup + hash_equals (dummy on miss) →
- * refuse oauth_grant → revoked/expired → unknown version/algorithm → boundary → actor → IP →
+ * Order: failed-attempt guard → format → lookup → IP → hash_equals (dummy on miss) →
+ * refuse oauth_grant → revoked/expired → unknown version/algorithm → boundary → actor →
  * request restrictions → scopes + owner ceiling → credential perimeter → resource restrictions →
  * rate limits (minute/day/month) → usage.
  *
@@ -105,7 +105,7 @@ final class ApiKeyAuthenticationService
         }
 
         $now = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
-        [$matched, $matchKind] = $this->findMatchingCandidate($presentedToken, $now);
+        [$matched, $matchKind] = $this->findMatchingCandidate($presentedToken, $context->ip, $now);
         $this->assertCredentialUsable($matched, $context, $now);
 
         // The credential is valid. If racing guesses filled the bucket meanwhile, do not reveal it.
@@ -145,15 +145,15 @@ final class ApiKeyAuthenticationService
     }
 
     /**
-     * The row whose current or previous secret matches. A prefix with no rows
-     * still spends a dummy comparison, so a miss and a wrong secret take
-     * comparable time.
+     * The row whose current or previous secret matches, after filtering by IP.
+     * A prefix with no usable candidates still spends a dummy comparison and
+     * shares the failure response and budget with a wrong secret.
      *
      * @return array{ApiKeyRecordContract, TokenMatchEnum}
      *
      * @throws ApiKeyRejectionException
      */
-    private function findMatchingCandidate(#[\SensitiveParameter] string $presentedToken, \DateTimeImmutable $now): array
+    private function findMatchingCandidate(#[\SensitiveParameter] string $presentedToken, ?string $clientIp, \DateTimeImmutable $now): array
     {
         // Pass $now so a legacy matcher past its accept_until no longer recognises the token.
         $keyPrefix = $this->codec->prefixOf($presentedToken, $now);
@@ -166,7 +166,9 @@ final class ApiKeyAuthenticationService
         $candidates = [];
 
         foreach ($this->repository->findCandidatesByPrefix($keyPrefix) as $candidate) {
-            $candidates[] = $candidate;
+            if ($this->allowsClientIp($candidate, $clientIp)) {
+                $candidates[] = $candidate;
+            }
         }
 
         if ($candidates === []) {
@@ -191,6 +193,18 @@ final class ApiKeyAuthenticationService
         }
 
         throw ApiKeyRejectionException::invalidToken();
+    }
+
+    /** A malformed allowlist excludes this candidate while retaining the stored-data diagnostic. */
+    private function allowsClientIp(ApiKeyRecordContract $candidate, ?string $clientIp): bool
+    {
+        try {
+            $allowlist = $this->decodedStoredJson($candidate, 'ip_allowlist', $candidate->rawIpAllowlist(), ApiKeyRejectionException::invalidToken(...), isList: true);
+        } catch (ApiKeyRejectionException) {
+            return false;
+        }
+
+        return $this->ipAllowlist->allows($clientIp, $allowlist);
     }
 
     /**
@@ -235,19 +249,13 @@ final class ApiKeyAuthenticationService
     }
 
     /**
-     * The IP allowlist, then the request restrictions. Returns the parsed
-     * restrictions, whose resource part is checked once the scopes are known.
+     * Returns the parsed request restrictions, whose resource part is checked
+     * once the scopes are known.
      *
      * @throws ApiKeyRejectionException
      */
     private function assertRequestAllowed(ApiKeyRecordContract $matched, KeyContextData $context): KeyRestrictionsData
     {
-        $ipAllowlist = $this->decodedStoredJson($matched, 'ip_allowlist', $matched->rawIpAllowlist(), ApiKeyRejectionException::ipNotAllowed(...), isList: true);
-
-        if (! $this->ipAllowlist->allows($context->ip, $ipAllowlist)) {
-            throw ApiKeyRejectionException::ipNotAllowed();
-        }
-
         $restrictions = KeyRestrictionsData::parse(
             $this->decodedStoredJson($matched, 'restrictions', $matched->rawRestrictions(), ApiKeyRejectionException::requestNotAllowed(...), isList: false),
         );

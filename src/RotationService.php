@@ -13,6 +13,9 @@ use Qiick\ApiKeys\Enums\CredentialKindEnum;
  * @api Issues a new secret for an existing key_prefix and optional grace window.
  *
  * Invalid, negative, or above-max grace hours become 0 (no previous secret). A
+ * row whose current secret cannot verify ({@see TokenCodecService::isVerifiableCurrentDigest}:
+ * unsupported token version or hash algorithm, or a digest that does not fit the
+ * algorithm) also rotates with no grace. A
  * second rotation replaces the previous grace secret — only the secret displaced
  * by the latest rotate stays valid until `previousKeyValidUntil`.
  *
@@ -78,7 +81,8 @@ final class RotationService
         $canonical = $codec->isCanonicalKeyPrefix($keyPrefix);
         $issued = $canonical ? $codec->reissueForPrefix($keyPrefix) : $codec->issue();
 
-        if ($graceHours <= 0) {
+        // An unverifiable current secret is refused today; never revive it in the grace slot.
+        if ($graceHours <= 0 || ! TokenCodecService::isVerifiableCurrentDigest($record->keyHash(), $record->hashAlgorithm(), $record->tokenVersion())) {
             return new RotationData(
                 newPlainText: $issued->plainText,
                 newKeyPrefix: $issued->keyPrefix,

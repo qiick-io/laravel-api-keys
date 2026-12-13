@@ -93,7 +93,7 @@ algorithms, or key derivation.
 | API key secret | 32 base62 characters from `random_bytes()` with rejection sampling, about 190.5 bits | Plaintext shown once. Rotation replaces the secret. |
 | Public token prefix | 8 random base62 characters after the product and environment prefix, about 47.6 bits | Case-exact `key_prefix`, retained on canonical rotation. |
 | Current and grace digests | Unkeyed SHA-256 by default. SHA-384 and SHA-512 are supported. Each covers the full bearer token and includes its algorithm and format tag. | Case-exact `key_hash` and `previous_key_hash` hold 255 characters each. A tagged SHA-512 digest takes 140. The current algorithm column accepts at least 64 characters. |
-| Digest verification | PHP `hash_equals()`, with a dummy comparison on a miss | Verification only. A grace digest is usable until its deadline. |
+| Digest verification | PHP `hash_equals()`, with a dummy comparison on a miss | Verification only. A grace digest is usable until its deadline. Rotation keeps a grace digest only when the current one verifies under the row's token version and algorithm. |
 | Token checksum | CRC32 encoded as 6 base62 characters | Present in version 2 tokens for typo detection and scanning. It adds no authentication strength. |
 | Expiry claim owner | 16 random bytes encoded as 32 hex characters | A fresh `expiry_notice_claim_token` per claim. Cleared on success or release. |
 | Legacy warning lease owner | Laravel cache lock owner | Fresh per lease in the default cache store. |

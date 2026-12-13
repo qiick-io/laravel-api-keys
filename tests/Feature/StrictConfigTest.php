@@ -115,17 +115,20 @@ it('binds the authenticator with the default rate limit from config', function (
         ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
 });
 
-it('binds the authenticator with the usage throttle and IP switch from config', function (bool $isBypassedOnIpChange, int $expectedUsages): void {
+it('tunes usage writes on IP change independently of the key quota', function (bool $isBypassedOnIpChange, int $expectedUsages): void {
     $repository = new FakeApiKeyRepository;
     // Used a moment ago from another address: only the IP switch can make this use count.
     $token = bindAuthenticatorSeams($repository, lastUsedAt: new DateTimeImmutable);
     config([
-        'api-keys.default_rate_limit_per_minute' => 0,
+        'api-keys.default_rate_limit_per_minute' => 1,
         'api-keys.usage_throttle_seconds' => 3600,
         'api-keys.usage_bypass_throttle_on_ip_change' => $isBypassedOnIpChange,
     ]);
 
-    app(ApiKeyAuthenticationService::class)->authenticate($token, new KeyContextData('203.0.113.20', isPerimeterRequired: false));
+    $authenticator = app(ApiKeyAuthenticationService::class);
+    $authenticator->authenticate($token, new KeyContextData('203.0.113.20', isPerimeterRequired: false));
+    expect(fn () => $authenticator->authenticate($token, new KeyContextData('203.0.113.30', isPerimeterRequired: false)))
+        ->toThrow(fn (ApiKeyRejectionException $rejection) => expect($rejection->errorCode())->toBe('too_many_requests'));
 
     expect($repository->recordedUsages)->toHaveCount($expectedUsages);
 })->with(['bypass on' => [true, 1], 'bypass off' => [false, 0]]);

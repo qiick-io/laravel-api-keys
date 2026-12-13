@@ -6,6 +6,8 @@ use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
@@ -58,6 +60,12 @@ it('merges the package defaults into the api-keys config', function (): void {
     ]);
 
     expect(config('api-keys.legacy.accept_until'))->toBeNull();
+});
+
+it('guards the Testbench application against unfaked HTTP requests and processes', function (): void {
+    expect(Http::preventingStrayRequests())->toBeTrue()
+        ->and(Process::preventingStrayProcesses())->toBeTrue()
+        ->and(Process::isRecording())->toBeTrue();
 });
 
 it('binds RotationService with config rotation_max_grace_hours', function (): void {

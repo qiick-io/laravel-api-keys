@@ -15,8 +15,8 @@ mutates(ApiKeySchemaService::class);
 
 it('rejects the live beta.4 product table and accepts the current reference schema', function (): void {
     $schema = Schema::connection(null);
-    $schema->drop('api_keys');
-    $schema->create('api_keys', require __DIR__.'/../Fixtures/beta-api-keys.php');
+    Schema::drop('api_keys');
+    Schema::create('api_keys', require __DIR__.'/../Fixtures/beta-api-keys.php');
 
     $check = $this->artisan('api-keys:check')
         ->expectsOutputToContain('Column [api_keys.organisation_id] is missing')
@@ -46,7 +46,19 @@ it('rejects the live beta.4 product table and accepts the current reference sche
     });
 
     $this->artisan('api-keys:check')->assertSuccessful();
-});
+})->group('schema-validation');
+
+it('rejects database defaults that let writers omit the issued credential metadata', function (): void {
+    Schema::table('api_keys', static function (Blueprint $table): void {
+        $table->unsignedSmallInteger('token_version')->default(1)->change();
+        $table->string('hash_algorithm', 64)->default('sha256')->change();
+    });
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Column [api_keys.token_version] must have no database default')
+        ->expectsOutputToContain('Column [api_keys.hash_algorithm] must have no database default')
+        ->assertFailed();
+})->group('schema-validation');
 
 it('rejects a MariaDB JSON column replaced with unchecked longtext', function (): void {
     $schema = Schema::connection(null);

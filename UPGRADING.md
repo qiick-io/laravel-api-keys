@@ -4,6 +4,14 @@ This package is **pre-release** (`0.x`). Breaking changes are allowed between
 minor versions while the major is `0`, and each break is recorded here before a
 tagged release.
 
+## 0.3.0-beta.4
+
+Use the [event mapping](#event-names-after-030-beta3) and
+[rate-limit response mapping](#rate-limit-responses-after-030-beta3).
+Update any missing-credential
+challenge assertions as described in [Product adoption for 1.0](#product-adoption-for-10).
+See the [beta.4 changelog](CHANGELOG.md#030-beta4---2026-11-27) for release details.
+
 ## Upgrading from a beta
 
 Published betas are disposable. Run `php artisan api-keys:check` after migrating.
@@ -57,6 +65,15 @@ and rollback before changing ownership, uniqueness or column types.
   `error` parameter. JSON still reports `invalid_token`. Keep invalid, revoked
   and expired credential challenges on the `invalid_token` path, and update
   middleware and response tests that used the same challenge for both cases.
+- Pass the trusted client IP and let the package render IP allowlist denials as
+  `401 invalid_token` with a Bearer error challenge and failed-attempt accounting.
+  Update callers that return a separate IP error for these denials and keep
+  their failed-attempt limit checks enabled.
+- `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` remains a deployment setting for usage
+  write frequency. Leave the default `true` for timely `last_used_ip` updates.
+  With `false`, the usage interval applies even when the IP changes. A host
+  that constructs the authenticator passes the checked setting to its
+  `bypassThrottleOnIpChange` argument.
 - Update public event imports, registrations and queue handling using the
   event mapping below.
 - When enabling expiry notices, bind the recipient resolver and schedule the
@@ -72,23 +89,20 @@ and rollback before changing ownership, uniqueness or column types.
 
 ### Adopter-specific changes
 
-- **Excubia.** Replace the development alias. The create migration has the
-  restrict/NOT NULL principal owner, version, grace and lease columns. Give
-  the prefix and hash columns NO PAD binary collation on MySQL
-  and MariaDB (`utf8mb4_0900_bin` / `utf8mb4_nopad_bin`), and make
-  `created_at` and `updated_at` non-null. Add `whereNull('revoked_at')` to
-  `ApiKeyRepositoryService::claimExpiryNotice()` in the atomic claim update.
-- **Signaculum.** Update the beta pin. Keep its required expiry and existing
-  principal owner, grant, version, grace and lease columns. Give the prefix
-  and hash columns NO PAD binary collation on MySQL
-  and MariaDB (`utf8mb4_0900_bin` / `utf8mb4_nopad_bin`). Its repository
-  already calls `ExpiryNoticeClaimSqlService::claim()`, which now checks revocation.
-- **Instituta.** Add the missing reference columns to the `api_keys` block in
-  `2026_11_12_220000_create_instituta_tenancy_and_index_tables.php`. Keep the
-  declared UUID primary-key divergence and map it to `publicId()`. Add the
-  unique hash constraint after checking for existing duplicates. Preserve
-  tenancy columns and enforce the current principal's perimeter and the
-  key's area and path limits in the authorizer.
+- **Excubia.** Replace the development alias with the tagged package. Its
+  create migration has the reference collations, explicit credential format,
+  non-null UTC creation/update columns and restrictive principal foreign keys.
+  The repository's atomic expiry claim checks revocation.
+- **Signaculum.** Update the beta pin to pick up the generic IP refusal.
+  Its create migration has the reference collations and credential format.
+  Keep the required expiry. Its repository uses the shared expiry claim SQL.
+- **Instituta.** Keep its UUID primary key mapped to `publicId()`. In the
+  existing create migration, widen `hash_algorithm` to at least 64 characters
+  and remove its default and the `token_version` default. The shared deploy
+  check now reports those defaults even on SQLite. Adapt issuance, lookup and
+  rotation to the self-describing digest format and adopt the shared IP
+  refusal and failed-attempt contract at the HTTP boundary. Preserve the
+  principal perimeter and the key's area and path limits in the authorizer.
 - **Externa.** Adopt after stable using forward migrations. Add the reference
   fields for versions (`token_version`, `hash_algorithm`), previous prefix,
   credential kind and principal owner. Add description, request restrictions,

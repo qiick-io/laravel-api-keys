@@ -4,6 +4,16 @@
     "php": true,
     "package": true,
     "erasure": true,
+    "conventions": {
+        "adopted": ["F36", "F41", "F44"],
+        "divergences": {
+            "F11": {
+                "reason": "The pinned app-ui checker requires the owned rate_limit_exceeded entry in the emitted-code table and rejects it there because it has replacedBy. Keep the table limited to emitted codes. Remove this exception when the checker skips replaced codes in its required entries.",
+                "decision": "https://github.com/qiick-io/laravel-api-keys/pull/108",
+                "review_by": "2027-03-01"
+            }
+        }
+    },
     "requiredChecks": [
         "Databases smoke (mariadb)",
         "Databases smoke (mysql)",

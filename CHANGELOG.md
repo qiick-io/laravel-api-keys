@@ -36,6 +36,11 @@ were added; see UPGRADING.md.
 
 ### Changed
 
+- Classified `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` as usage write tuning.
+  It defaults to recording a changed, known IP immediately after successful
+  authentication, with independent IP restrictions and quotas.
+- `api-keys:check` now rejects database defaults for `token_version` and
+  `hash_algorithm`. Hosts must write the format returned by the codec.
 - Product quota decisions use null for unlimited and reject zero or negative
   limits. Key event constructors require an explicit nullable
   `organisationId`. The table stub requires explicit `token_version` and

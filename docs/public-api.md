@@ -6,6 +6,11 @@ deprecation policy in the README allows. Everything else in `src/` is marked
 when a class is neither `@api` nor `@internal`, or when an `@api` class is
 missing from this page.
 
+## Deprecation policy
+
+See the [README policy](../README.md#public-api-and-deprecation-policy) for the
+minimum deprecation window, replacement notices and the major-release boundary.
+
 ## Classes, interfaces and enums
 
 Public means the class name, its public methods and constructor, and for enums
@@ -225,6 +230,15 @@ documents each one.
 - `legacy.warn_days_before`
 - `legacy.warning_notification`
 
+`usage_bypass_throttle_on_ip_change` is infrastructure tuning for writes of
+`last_used_*` after successful authentication. It defaults to `true` so
+the first use from a changed, known client IP is recorded immediately. Set
+`API_KEYS_USAGE_BYPASS_ON_IP_CHANGE=false` to keep these writes on the
+`usage_throttle_seconds` interval and accept a lag in the usage metadata.
+First use is recorded with either value. The optional `UsageSideEffectContract`
+runs after a successful usage write. Authentication, IP restrictions,
+authorization and rate limits are evaluated independently of this setting.
+
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
 `AttemptLimiterContract` (Laravel's `RateLimiter`, see `docs/security.md`).
@@ -264,6 +278,8 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 Products own the `api_keys` table. Copy the
 [create-table stub](../database/stubs/create_api_keys_table.php.stub) into the
 product and follow the [reference schema](reference-schema.md).
+Persist `token_version` and `hash_algorithm` from the codec with each digest.
+`api-keys:check` rejects a database default on either column.
 `ExpiryNoticeClaimSqlService` supplies the claim statements and accepts the
 actual table name (including the connection prefix) and the public ID column.
 
@@ -286,6 +302,12 @@ Products may define these keys; each refusal falls back to an English message:
 - `ApiKeyRejectionException::missingToken()` returns `401` with the `invalid_token` JSON
   body and `WWW-Authenticate: Bearer realm="api-keys"`, plus `resource_metadata`
   when configured.
+- The authenticator filters candidates by the trusted client IP before checking
+  secrets, rotation grace or credential state. When no candidate remains,
+  an IP denial follows the same `401 invalid_token` result and configured
+  failed-attempt accounting as a lookup miss. An exhausted bucket returns `429`.
+  The `invalid_token` Bearer challenge follows
+  [RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
 - Stored digests use `$algorithm$v=1$<lowercase hex>`. The verifier also reads
   bare 64-hex SHA-256. It refuses unknown tags, and the algorithm in the
   current digest must match the row's `hash_algorithm`.

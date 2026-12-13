@@ -20,7 +20,7 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 **Who it is for.** qiick Laravel products that issue API keys and want the hashing, scope and refusal mechanics in one package.
 
-**Who it is not for.** Not a product. **Products own** Eloquent models, migrations, permissions, scope enums, tenancy, and HTTP middleware. This package does not register middleware; it does register `api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
+**Who it is not for.** Products own Eloquent models, migrations, permissions, scope enums, tenancy, and HTTP middleware. This package does not register middleware; it does register `api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
 
 ## Status
 

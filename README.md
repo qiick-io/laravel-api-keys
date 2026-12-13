@@ -12,13 +12,15 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-Contract-only API key mechanics for qiick Laravel products: token issue/parse/verify,
-fail-closed scopes, IP allowlist, RFC 6750 refusals in the fleet error format, rotation
-grace, usage throttle, audit `api_key_id`, and test helpers.
+Contract-only API key mechanics for qiick Laravel products: issue, parse, verify, scopes, IP allowlist, rotation, and RFC 6750 refusals.
 
-**Products own** Eloquent models, migrations, permissions, scope enums, tenancy, and
-HTTP middleware. This package does not register middleware; it does register
-`api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
+## What it is / who it is for / not for
+
+**What it is.** Token issue, parse and verify, fail-closed scopes, IP allowlist, RFC 6750 refusals in the fleet error format, rotation grace, usage throttle, audit `api_key_id`, and test helpers.
+
+**Who it is for.** qiick Laravel products that issue API keys and want the hashing, scope and refusal mechanics in one package.
+
+**Who it is not for.** Products own Eloquent models, migrations, permissions, scope enums, tenancy, and HTTP middleware. This package does not register middleware; it does register `api-keys:notify-expiring` (bind `ExpiryRecipientResolverContract`).
 
 ## Status
 

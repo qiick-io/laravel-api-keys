@@ -102,6 +102,8 @@ Issue a test credential with the [issuance recipe](#max-key-lifetime) and
 verify that a request with its bearer token reaches the protected route and
 that a request without credentials receives HTTP 401.
 
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-api-keys-protect-route/SKILL.md).
+
 ## Threat model (short)
 
 | Topic | Contract |

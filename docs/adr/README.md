@@ -15,6 +15,7 @@ Format: [MADR-light](https://github.com/adr/madr/blob/main/docs/madr-light/templ
 | 0005 | Expiry notices belong in this package | 2026-11-22 | Accepted |
 | 0006 | Product owns the table; package ships a stub | 2026-11-22 | Accepted |
 | 0007 | Standard personal-data eraser shape | 2026-11-24 | Accepted |
+| 0008 | Ship Laravel Boost guidance in the package | 2026-12-16 | Accepted |
 
 ## Fleet decisions this package implements
 

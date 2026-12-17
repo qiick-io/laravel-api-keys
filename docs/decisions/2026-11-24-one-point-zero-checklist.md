@@ -46,3 +46,23 @@ in `TokenCodecTest`, `RotationServiceTest` and `KeyRestrictionsTest`.
   `ApiKeysEraser`, `ApiKeysExporter`, `ErasureReport` and the named
   `$dryRun` parameter and property so the shared orchestrator can call every
   package by the same signature.
+
+## 2026-12-17 naming exceptions frozen at 1.0
+
+The fleet naming review before 1.0 renamed nothing: every remaining name is
+public API that products already import, and a rename would change no
+behaviour. These names are documented exceptions and stay for 1.x:
+
+- `ApiKeysEraser`, `ApiKeysExporter` and `ErasureReport`: the fleet erasure
+  and export contracts fix these names (decision of 2026-12-06 above).
+- `ConfigLifetimePolicy`: it implements `LifetimePolicyContract` and ends with
+  the role its contract names. It is a lifetime rule, not an authorization
+  policy, and lives in the root namespace.
+- `Testing\ArrayScopeVocabulary` and `Testing\DummyMatchProbe`: test doubles
+  named after what they hold or observe. The `Fake*`, `InMemory*` and `Fixed*`
+  prefixes describe recording fakes, stores, clocks and IDs, which these are
+  not.
+
+The notification classes already end with `Notification`, so their entries in
+`tests/Arch/naming-architecture.php` were removed. Config keys, method names
+and the reference schema are unchanged.

@@ -13,6 +13,23 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+Public Suffix List unchanged since 1.0.0-rc.1.
+
+### Changed
+
+- `SECURITY.md` names `1.x` as the first supported stable line, with its end
+  date set at the `1.0.0` release, states that `0.1.0` and `0.2.0` are no
+  longer supported, and aligns the security-updates section with the fleet policy:
+  separate patch releases, a CVE ID on every advisory, and an SBOM with build
+  provenance on every release (fleet F38, F41).
+- The standards pack and the reusable drift, release SBOM and PR title
+  workflows are pinned to one app-ui commit. PR titles accept the `security`
+  type. `qiick-standards.json` records F37 and F45 as adopted (fleet F36,
+  F45).
+- The public names reviewed against the fleet naming rules stay as they are
+  for 1.x; the exceptions are recorded in the 1.0 checklist decision. No
+  class, method, config key, export row or schema changed.
+
 ## [1.0.0-rc.1]
 
 First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.

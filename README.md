@@ -24,9 +24,9 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-`1.0.0-rc.1` is the first 1.0 release candidate. Follow the README for your
+`1.0.0-rc.2` is the latest 1.0 release candidate. Follow the README for your
 installed tag and read the upgrade notes before moving an existing integration
-forward. [UPGRADING.md](./UPGRADING.md#100-rc1)
+forward. [UPGRADING.md](./UPGRADING.md#100-rc2)
 
 ## Requirements
 
@@ -101,6 +101,8 @@ Apply the live credential perimeter to the protected queries.
 Issue a test credential with the [issuance recipe](#max-key-lifetime) and
 verify that a request with its bearer token reaches the protected route and
 that a request without credentials receives HTTP 401.
+
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-api-keys-protect-route/SKILL.md).
 
 ## Threat model (short)
 

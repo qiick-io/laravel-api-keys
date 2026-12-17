@@ -13,6 +13,31 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-17
+
+Second 1.0 release candidate. Public Suffix List unchanged since 1.0.0-rc.1.
+
+### Upgrade notes
+
+- From `1.0.0-rc.1` there is nothing to do: no config, schema, export or
+  contract change. See [UPGRADING](UPGRADING.md#100-rc2).
+
+### Changed
+
+- `SECURITY.md` names `1.x` as the first supported stable line, with its end
+  date set at the `1.0.0` release, states that `0.1.0` and `0.2.0` are no
+  longer supported, and aligns the security-updates section with the fleet policy:
+  separate patch releases, a CVE ID on every advisory, and an SBOM with build
+  provenance on every release (fleet F38, F41).
+- The standards pack and the reusable drift, release SBOM and PR title
+  workflows are pinned to one app-ui commit. PR titles accept the `security`
+  type. `qiick-standards.json` records F37 and F45 as adopted (fleet F36,
+  F45).
+- The public names reviewed against the fleet naming rules stay as they are
+  for 1.x; the exceptions are recorded in the 1.0 checklist decision, and an
+  architecture test fails on any new unsuffixed class that is not listed. No
+  class, method, config key, export row or schema changed.
+
 ## [1.0.0-rc.1]
 
 First 1.0 release candidate. Public Suffix List unchanged since 0.3.0-beta.4.
@@ -604,7 +629,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1
 [0.3.0-beta.4]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.3...v0.3.0-beta.4
 [0.3.0-beta.3]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.2...v0.3.0-beta.3

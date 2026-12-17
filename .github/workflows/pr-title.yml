@@ -16,5 +16,5 @@ permissions:
 
 jobs:
   pr-title:
-    # qiick-io/app-ui v0.11.0
-    uses: qiick-io/app-ui/.github/workflows/pr-title.yml@b72c14a807f0bdee81f70173213918a36292a1f1
+    # Accepts the fleet's `security` type next to the conventional ones.
+    uses: qiick-io/app-ui/.github/workflows/pr-title.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480

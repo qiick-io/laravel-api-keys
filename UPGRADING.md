@@ -1,5 +1,12 @@
 # Upgrading
 
+## 1.0.0-rc.2
+
+From `1.0.0-rc.1`, run `composer update qiick/laravel-api-keys`. There are no
+config, schema, export or contract changes, so nothing else needs to change.
+The Public Suffix List snapshot is unchanged. Read the `1.0.0-rc.1` section
+below when moving from a beta.
+
 ## 1.0.0-rc.1
 
 - On Laravel 12, upgrade Illuminate to 12.77 or later. Laravel 13 remains supported.

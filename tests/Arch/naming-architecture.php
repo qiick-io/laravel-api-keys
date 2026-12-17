@@ -12,14 +12,6 @@ declare(strict_types=1);
 return [
     'namespace' => 'Qiick\ApiKeys',
 
-    'ignoring' => [
-        'Notifications' => [
-            // Fleet notification names match config keys / externa command.
-            'Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification',
-            'Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification',
-        ],
-    ],
-
     'suffixes' => [
         'Laravel' => 'ServiceProvider',
     ],

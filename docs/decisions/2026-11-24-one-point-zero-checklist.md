@@ -46,3 +46,25 @@ in `TokenCodecTest`, `RotationServiceTest` and `KeyRestrictionsTest`.
   `ApiKeysEraser`, `ApiKeysExporter`, `ErasureReport` and the named
   `$dryRun` parameter and property so the shared orchestrator can call every
   package by the same signature.
+
+## 2026-12-17 naming exceptions frozen at 1.0
+
+The fleet naming review before 1.0 renamed nothing: every remaining name is
+public API that products already import, and a rename would change no
+behaviour. These classes carry no fleet role suffix and stay for 1.x:
+
+| Class | Why it stays |
+| --- | --- |
+| `Erasure\ApiKeysEraser` | The fleet erasure contract fixes the name (decision of 2026-12-06 above). |
+| `Erasure\ErasureReport` | The fleet erasure contract fixes the name. |
+| `Export\ApiKeysExporter` | The fleet export contract fixes the name. |
+| `Testing\ArrayScopeVocabulary` | A test double named after what it holds; it is not a recording fake, store, clock or ID source. |
+| `Testing\DummyMatchProbe` | A test seam named after what it observes; the same reason. |
+
+`tests/Arch/PackageArchitectureTest.php` fails on any other class in `src/`
+without a fleet role suffix (or, in `Testing`, a `Fake`, `InMemory` or `Fixed`
+prefix), and fails when this table and its allowlist differ.
+`ConfigLifetimePolicy` ends with the role its contract names and needs no
+exception. The notification classes already end with `Notification`, so their
+entries in `tests/Arch/naming-architecture.php` were removed. Config keys,
+method names and the reference schema are unchanged.

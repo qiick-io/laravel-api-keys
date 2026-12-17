@@ -27,7 +27,8 @@ Public Suffix List unchanged since 1.0.0-rc.1.
   type. `qiick-standards.json` records F37 and F45 as adopted (fleet F36,
   F45).
 - The public names reviewed against the fleet naming rules stay as they are
-  for 1.x; the exceptions are recorded in the 1.0 checklist decision. No
+  for 1.x; the exceptions are recorded in the 1.0 checklist decision, and an
+  architecture test fails on any new unsuffixed class that is not listed. No
   class, method, config key, export row or schema changed.
 
 ## [1.0.0-rc.1]

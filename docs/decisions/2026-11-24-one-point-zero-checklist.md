@@ -51,18 +51,20 @@ in `TokenCodecTest`, `RotationServiceTest` and `KeyRestrictionsTest`.
 
 The fleet naming review before 1.0 renamed nothing: every remaining name is
 public API that products already import, and a rename would change no
-behaviour. These names are documented exceptions and stay for 1.x:
+behaviour. These classes carry no fleet role suffix and stay for 1.x:
 
-- `ApiKeysEraser`, `ApiKeysExporter` and `ErasureReport`: the fleet erasure
-  and export contracts fix these names (decision of 2026-12-06 above).
-- `ConfigLifetimePolicy`: it implements `LifetimePolicyContract` and ends with
-  the role its contract names. It is a lifetime rule, not an authorization
-  policy, and lives in the root namespace.
-- `Testing\ArrayScopeVocabulary` and `Testing\DummyMatchProbe`: test doubles
-  named after what they hold or observe. The `Fake*`, `InMemory*` and `Fixed*`
-  prefixes describe recording fakes, stores, clocks and IDs, which these are
-  not.
+| Class | Why it stays |
+| --- | --- |
+| `Erasure\ApiKeysEraser` | The fleet erasure contract fixes the name (decision of 2026-12-06 above). |
+| `Erasure\ErasureReport` | The fleet erasure contract fixes the name. |
+| `Export\ApiKeysExporter` | The fleet export contract fixes the name. |
+| `Testing\ArrayScopeVocabulary` | A test double named after what it holds; it is not a recording fake, store, clock or ID source. |
+| `Testing\DummyMatchProbe` | A test seam named after what it observes; the same reason. |
 
-The notification classes already end with `Notification`, so their entries in
-`tests/Arch/naming-architecture.php` were removed. Config keys, method names
-and the reference schema are unchanged.
+`tests/Arch/PackageArchitectureTest.php` fails on any other class in `src/`
+without a fleet role suffix (or, in `Testing`, a `Fake`, `InMemory` or `Fixed`
+prefix), and fails when this table and its allowlist differ.
+`ConfigLifetimePolicy` ends with the role its contract names and needs no
+exception. The notification classes already end with `Notification`, so their
+entries in `tests/Arch/naming-architecture.php` were removed. Config keys,
+method names and the reference schema are unchanged.

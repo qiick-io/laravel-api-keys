@@ -24,9 +24,9 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-`1.0.0-rc.1` is the first 1.0 release candidate. Follow the README for your
+`1.0.0-rc.2` is the latest 1.0 release candidate. Follow the README for your
 installed tag and read the upgrade notes before moving an existing integration
-forward. [UPGRADING.md](./UPGRADING.md#100-rc1)
+forward. [UPGRADING.md](./UPGRADING.md#100-rc2)
 
 ## Requirements
 

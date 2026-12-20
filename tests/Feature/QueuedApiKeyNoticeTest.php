@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Notifications\Notifiable;
 use Illuminate\Notifications\Notification as LaravelNotification;
 use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -26,6 +28,44 @@ use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\QueuedApiKeyNoticeNotification;
 
 mutates(DeliverApiKeyNoticeJob::class);
+
+it('sends queueable notices through the notification fake and reports them as sent on a sync connection', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-11-01T00:00:00Z');
+    $deadline = $now->modify('+3 days');
+    $expiring = new InMemoryApiKeyRecord(publicId: '018f0000-0000-7000-8000-0000000000a1', expiresAt: $deadline);
+    $legacy = (new InMemoryApiKeyRecord(publicId: '018f0000-0000-7000-8000-0000000000a2'))->withTokenVersion(0);
+    $recipient = new class
+    {
+        use Notifiable;
+
+        public function getKey(): int
+        {
+            return 1;
+        }
+    };
+
+    $repository = new FakeApiKeyRepository([$expiring, $legacy], $now);
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ClockContract::class, new FixedClock($now));
+    app()->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver([$recipient]));
+    config([
+        'cache.default' => 'array',
+        'queue.default' => 'inline-notices',
+        'queue.connections.inline-notices' => ['driver' => 'sync'],
+        'api-keys.expiry.notification' => QueuedApiKeyNoticeNotification::class,
+        'api-keys.legacy.warning_notification' => QueuedApiKeyNoticeNotification::class,
+        'api-keys.legacy.accept_until' => $deadline->format(DateTimeInterface::ATOM),
+    ]);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0);
+
+    Notification::assertSentToTimes($recipient, QueuedApiKeyNoticeNotification::class, 2);
+    expect(Artisan::output())->toContain('Expiry notices sent: 1', 'Legacy-format warnings sent: 1')
+        ->not->toContain('notification_failed', 'notices queued: 1', 'warnings queued: 1')
+        ->and($repository->findByPublicId($expiring->publicId())?->expiryNotifiedAt())->not->toBeNull()
+        ->and(cache()->has(LegacyCutoffService::warningKey($legacy->publicId(), $deadline)))->toBeTrue();
+});
 
 it('retries an exhausted queued notice on a later run and deduplicates jobs after delivery', function (bool $isLegacyWarning, string $sentEvent): void {
     config([
@@ -94,6 +134,7 @@ it('retries an exhausted queued notice on a later run and deduplicates jobs afte
         : $repository->findByPublicId($publicId)?->expiryNotifiedAt() !== null;
 
     $summary = $isLegacyWarning ? 'Legacy-format warnings queued' : 'Expiry notices queued';
+    $sentSummary = $isLegacyWarning ? 'Legacy-format warnings sent: 0' : 'Expiry notices sent: 0';
     $this->artisan('api-keys:notify-expiring')->doesntExpectOutputToContain('None of the')->assertSuccessful();
     expect(Queue::size())->toBe(1)->and($isMarked())->toBeFalse();
     Event::assertNotDispatched($sentEvent);
@@ -110,7 +151,10 @@ it('retries an exhausted queued notice on a later run and deduplicates jobs afte
     expect($channel->attempts)->toBe(2)->and($isMarked())->toBeFalse()->and(Queue::size())->toBe(0);
 
     $channel->isUnavailable = false;
-    $this->artisan('api-keys:notify-expiring')->expectsOutputToContain($summary.': 1')->assertSuccessful();
+    $this->artisan('api-keys:notify-expiring')
+        ->expectsOutput($sentSummary)
+        ->expectsOutputToContain($summary.': 1')
+        ->assertSuccessful();
     $this->artisan('api-keys:notify-expiring')->assertSuccessful();
     expect(Queue::size())->toBe(2);
 

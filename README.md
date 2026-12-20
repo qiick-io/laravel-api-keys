@@ -231,6 +231,12 @@ again. Jobs that run after the notice was marked sent skip delivery. Channels
 can succeed independently, so a failed multi-channel send can repeat an
 earlier channel on retry.
 
+The command reports synchronous delivery in its `Expiry notices sent` and
+`Legacy-format warnings sent` summaries, including queueable notifications
+that run on Laravel's `sync` driver. When a notification implements
+`ShouldQueue`, a separate `queued` line counts notices dispatched to
+asynchronous connections.
+
 ## Max key lifetime
 
 `api-keys.max_lifetime_days` (`API_KEYS_MAX_LIFETIME_DAYS`) is enforced on

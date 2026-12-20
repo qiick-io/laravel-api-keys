@@ -9,7 +9,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Notifications\ChannelManager;
+use Illuminate\Contracts\Notifications\Dispatcher as NotificationDispatcher;
 use Illuminate\Notifications\Notification;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Collection;
@@ -61,7 +61,7 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
             ->through($settings['middleware'] ?? []);
     }
 
-    public function handle(ChannelManager $manager): void
+    public function handle(NotificationDispatcher $notifications): void
     {
         $repository = app(ApiKeyRepositoryContract::class);
         $now = app(ClockContract::class)->now()->setTimezone(new DateTimeZone('UTC'));
@@ -97,7 +97,7 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
             }
 
             try {
-                $manager->sendNow($recipients, $this->notification);
+                $notifications->sendNow($recipients, $this->notification);
             } catch (Throwable $exception) {
                 $gate->release($key, $owner);
 
@@ -117,7 +117,7 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
         }
 
         try {
-            $manager->sendNow($recipients, $this->notification);
+            $notifications->sendNow($recipients, $this->notification);
         } catch (Throwable $exception) {
             $repository->releaseExpiryNotice($record, $token);
 

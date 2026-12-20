@@ -198,6 +198,42 @@ it('notifies every eligible key, skipping the others without stopping the run', 
     Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 2);
 });
 
+it('releases the claim and continues the batch when an expiry notification cannot be constructed', function (): void {
+    Notification::fake();
+    Event::fake([ApiKeyExpiryNoticeSentEvent::class]);
+    $failed = commandRecord('b1');
+    $sent = commandRecord('b2');
+    $notificationClass = (new class($sent->publicId(), new DateTimeImmutable(COMMAND_NOW)) extends ApiKeyExpiringNotification
+    {
+        public function __construct(string $apiKeyId, DateTimeImmutable $expiresAt)
+        {
+            if (str_ends_with($apiKeyId, 'b1')) {
+                throw new RuntimeException('Template lookup failed.');
+            }
+
+            parent::__construct($apiKeyId, $expiresAt);
+        }
+    })::class;
+
+    $recipient = commandNotifiable(1);
+    $repository = new ScriptedApiKeyRepository([$failed, $sent]);
+    bindCommand($repository, new RecordingRecipientResolver([
+        $failed->publicId() => [$recipient],
+        $sent->publicId() => [$recipient],
+    ]));
+    config(['api-keys.expiry.notification' => $notificationClass]);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain('notification_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('Template lookup failed.')
+        ->assertSuccessful();
+
+    expect($repository->releasedPublicIds)->toBe([$failed->publicId()])
+        ->and($repository->markedPublicIds)->toBe([$sent->publicId()]);
+    Notification::assertSentTo($recipient, $notificationClass);
+    Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 1);
+});
+
 it('asks the resolver for the configured roles, ignoring unknown and non-string entries', function (mixed $configured, array $expectedRoles): void {
     $resolver = new RecordingRecipientResolver;
     bindCommand(new ScriptedApiKeyRepository([commandRecord('c1')]), $resolver);

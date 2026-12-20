@@ -179,10 +179,9 @@ final class NotifyExpiringApiKeysCommand extends Command
             $claimsWon++;
 
             $expiresAt = $expiresAt->setTimezone($now->getTimezone());
-            $notification = new $notificationClass($record->publicId(), $expiresAt);
 
             try {
-                Notification::send($recipients, $notification);
+                Notification::send($recipients, new $notificationClass($record->publicId(), $expiresAt));
             } catch (\Throwable $exception) {
                 $repository->releaseExpiryNotice($record, $claimToken);
                 $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));

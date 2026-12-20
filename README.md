@@ -223,6 +223,14 @@ owner token) and the next run retries; a worker that dies mid-send
 leaves a lease that lapses after `claim_lease_seconds`; a sent warning is
 marked permanently and never repeats. The cache must be shared by all workers.
 
+For a custom notification that implements `ShouldQueue`, the worker resolves
+recipients again and takes the lease at delivery time. Each notice uses one
+job with the notification's shared connection, queue, delay and middleware.
+If the job exhausts its retries, a later command run can schedule the notice
+again. Jobs that run after the notice was marked sent skip delivery. Channels
+can succeed independently, so a failed multi-channel send can repeat an
+earlier channel on retry.
+
 ## Max key lifetime
 
 `api-keys.max_lifetime_days` (`API_KEYS_MAX_LIFETIME_DAYS`) is enforced on

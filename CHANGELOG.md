@@ -13,6 +13,14 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Fixed
+
+- Expiry notices and legacy-format warnings that implement `ShouldQueue` now
+  run in one job per notice, using the notification's shared queue settings
+  for all recipients and channels. The worker records success after sending.
+  Exhausted jobs leave the notice eligible for a later run, and jobs that run
+  after a successful delivery skip that notice.
+
 ## [1.0.0-rc.2] - 2026-12-17
 
 Second 1.0 release candidate. Public Suffix List unchanged since 1.0.0-rc.1.

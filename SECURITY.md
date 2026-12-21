@@ -5,7 +5,7 @@
 | Version | Security fixes | Supported until |
 | --- | --- | --- |
 | `1.x` (first supported stable line) | From `1.0.0`: as a patch release | set at 1.0.0 release |
-| Latest `1.0.0` release candidate (now `1.0.0-rc.2`) | Fixed in the next pre-release (not a supported line) | none |
+| Latest `1.0.0` release candidate (now `1.0.0-rc.3`) | Fixed in the next pre-release (not a supported line) | none |
 | `0.x` (`0.1.0`, `0.2.0` and the betas), superseded candidates, `develop` | No: upgrade to the latest tagged release | ended |
 
 The end date of a major line is set when it ships and never shortened (Cyber

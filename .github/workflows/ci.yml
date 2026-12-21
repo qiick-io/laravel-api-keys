@@ -183,9 +183,10 @@ jobs:
           API_KEYS_ERASURE_CACHE_STORE: database
 
   # The full gate covers every runtime class at >=95%. Shards keep the per-class
-  # work within the job timeout as the inventory grows.
+  # work within the job timeout. Eight shards put the service provider and token
+  # codec on different runners.
   mutation:
-    name: mutate (shard ${{ matrix.shard }}/4)
+    name: mutate (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [package-matrix, validation-plan]
@@ -196,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Checkout
         if: matrix.shard == 1 || env.RUN_MUTATION == 'true'
@@ -219,12 +220,14 @@ jobs:
 
       - name: Verify the mutation inventory
         if: matrix.shard == 1
+        env:
+          MUTATE_SHARD_COUNT: ${{ strategy.job-total }}
         run: node --test scripts/mutation-inventory.test.mjs
 
       - name: Pest mutate (per-class min 95)
         if: env.RUN_MUTATION == 'true'
         env:
-          MUTATE_SHARD: ${{ matrix.shard }}/4
+          MUTATE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: bash scripts/mutate-per-class.sh
 
   # Expiry-notice claim CAS on SQLite / MySQL / MariaDB / PostgreSQL.

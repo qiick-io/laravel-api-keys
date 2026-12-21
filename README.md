@@ -24,7 +24,7 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-`1.0.0-rc.2` is the latest 1.0 release candidate. Follow the README for your
+`1.0.0-rc.3` is the latest 1.0 release candidate. Follow the README for your
 installed tag and read the upgrade notes before moving an existing integration
 forward. [UPGRADING.md](./UPGRADING.md#100-rc2)
 
@@ -222,6 +222,20 @@ releases the lease (only its owner can: the lease is a cache lock with an
 owner token) and the next run retries; a worker that dies mid-send
 leaves a lease that lapses after `claim_lease_seconds`; a sent warning is
 marked permanently and never repeats. The cache must be shared by all workers.
+
+For a custom notification that implements `ShouldQueue`, the worker resolves
+recipients again and takes the lease at delivery time. Each notice uses one
+job with the notification's shared connection, queue, delay and middleware.
+If the job exhausts its retries, a later command run can schedule the notice
+again. Jobs that run after the notice was marked sent skip delivery. Channels
+can succeed independently, so a failed multi-channel send can repeat an
+earlier channel on retry.
+
+The command reports synchronous delivery in its `Expiry notices sent` and
+`Legacy-format warnings sent` summaries, including queueable notifications
+that run on Laravel's `sync` driver. When a notification implements
+`ShouldQueue`, a separate `queued` line counts notices dispatched to
+asynchronous connections.
 
 ## Max key lifetime
 

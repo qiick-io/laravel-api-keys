@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Notification as LaravelNotification;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\ClockContract;
@@ -15,6 +18,7 @@ use Qiick\ApiKeys\Contracts\RandomSourceContract;
 use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
+use Qiick\ApiKeys\Jobs\DeliverApiKeyNoticeJob;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\LegacyCutoffService;
 
@@ -85,7 +89,11 @@ final class NotifyExpiringApiKeysCommand extends Command
             $now->add(new \DateInterval('P'.$noticeDays.'D')),
             $leaseSeconds,
         );
-        $this->info("Expiry notices sent: {$notified}");
+        $this->info("Expiry notices sent: {$notified['sent']}");
+
+        if (is_a($notificationClass, ShouldQueue::class, true)) {
+            $this->info("Expiry notices queued: {$notified['queued']}");
+        }
 
         $legacyWarned = $this->sendLegacyFormatWarnings(
             $repository,
@@ -96,7 +104,12 @@ final class NotifyExpiringApiKeysCommand extends Command
             $now,
             $leaseSeconds,
         );
-        $this->info("Legacy-format warnings sent: {$legacyWarned}");
+        $warningClass = config('api-keys.legacy.warning_notification');
+        $this->info("Legacy-format warnings sent: {$legacyWarned['sent']}");
+
+        if (is_string($warningClass) && is_a($warningClass, ShouldQueue::class, true)) {
+            $this->info("Legacy-format warnings queued: {$legacyWarned['queued']}");
+        }
 
         return self::SUCCESS;
     }
@@ -109,6 +122,34 @@ final class NotifyExpiringApiKeysCommand extends Command
     private function failureCode(\Throwable $exception): string
     {
         return 'notification_failed ('.$exception::class.')';
+    }
+
+    /**
+     * The queue worker owns the delivery claim and records successful sends.
+     *
+     * @param  list<ExpiryRecipientEnum>  $roles
+     * @return 'sent'|'queued'
+     */
+    private function queueNotice(
+        ShouldQueue $notification,
+        string $publicId,
+        \DateTimeImmutable $deadline,
+        array $roles,
+        int $leaseSeconds,
+        bool $isLegacyWarning,
+    ): string {
+        if (! $notification instanceof LaravelNotification) {
+            throw new \InvalidArgumentException('A queued API key notice must be a Laravel notification.');
+        }
+
+        $job = new DeliverApiKeyNoticeJob(
+            $notification, $publicId, $deadline, $roles, $leaseSeconds, $isLegacyWarning,
+        );
+        $connection = $job->connection ?? config()->string('queue.default');
+
+        app(BusDispatcher::class)->dispatch($job);
+
+        return config('queue.connections.'.$connection.'.driver') === 'sync' ? 'sent' : 'queued';
     }
 
     /**
@@ -133,10 +174,10 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
-     * Claims, sends and marks one expiry notice per key expiring before
-     * `$until`, and returns how many were sent.
+     * Handles at most one expiry notice per key expiring before `$until`.
      *
      * @param  list<ExpiryRecipientEnum>  $roles
+     * @return array{sent: int, queued: int}
      */
     private function sendExpiryNotices(
         ApiKeyRepositoryContract $repository,
@@ -148,8 +189,8 @@ final class NotifyExpiringApiKeysCommand extends Command
         \DateTimeImmutable $now,
         \DateTimeImmutable $until,
         int $leaseSeconds,
-    ): int {
-        $notified = 0;
+    ): array {
+        $notified = ['sent' => 0, 'queued' => 0];
         $claimsTried = 0;
         $claimsWon = 0;
 
@@ -166,6 +207,26 @@ final class NotifyExpiringApiKeysCommand extends Command
                 continue;
             }
 
+            $expiresAt = $expiresAt->setTimezone($now->getTimezone());
+
+            if (is_a($notificationClass, ShouldQueue::class, true)) {
+                try {
+                    $action = $this->queueNotice(
+                        new $notificationClass($record->publicId(), $expiresAt),
+                        $record->publicId(),
+                        $expiresAt,
+                        $roles,
+                        $leaseSeconds,
+                        isLegacyWarning: false,
+                    );
+                    $notified[$action]++;
+                } catch (\Throwable $exception) {
+                    $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
+                }
+
+                continue;
+            }
+
             // Lease claim before send; dead workers are reclaimable after TTL. A fresh token per
             // claim keeps a run whose lease expired from marking or releasing the next run's claim.
             $claimToken = bin2hex($random->bytes(self::CLAIM_TOKEN_BYTES));
@@ -178,11 +239,8 @@ final class NotifyExpiringApiKeysCommand extends Command
 
             $claimsWon++;
 
-            $expiresAt = $expiresAt->setTimezone($now->getTimezone());
-            $notification = new $notificationClass($record->publicId(), $expiresAt);
-
             try {
-                Notification::send($recipients, $notification);
+                Notification::send($recipients, new $notificationClass($record->publicId(), $expiresAt));
             } catch (\Throwable $exception) {
                 $repository->releaseExpiryNotice($record, $claimToken);
                 $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
@@ -200,7 +258,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 notifiedAt: $now,
                 organisationId: $record->organisationId(),
             ));
-            $notified++;
+            $notified['sent']++;
         }
 
         // A widespread binding mismatch and a race can both leave no claims.
@@ -213,6 +271,7 @@ final class NotifyExpiringApiKeysCommand extends Command
 
     /**
      * @param  list<ExpiryRecipientEnum>  $roles
+     * @return array{sent: int, queued: int}
      */
     private function sendLegacyFormatWarnings(
         ApiKeyRepositoryContract $repository,
@@ -222,12 +281,14 @@ final class NotifyExpiringApiKeysCommand extends Command
         array $roles,
         \DateTimeImmutable $now,
         int $leaseSeconds,
-    ): int {
+    ): array {
+        $warned = ['sent' => 0, 'queued' => 0];
+
         // Boot already refused an invalid value, so parse() cannot throw here.
         $acceptUntil = LegacyCutoffService::parse(config('api-keys.legacy.accept_until'));
 
         if ($acceptUntil === null) {
-            return 0;
+            return $warned;
         }
 
         /** @var ApiKeysServiceProvider $provider registers this command, so it is loaded */
@@ -237,7 +298,7 @@ final class NotifyExpiringApiKeysCommand extends Command
         $windowStart = $acceptUntil->modify('-'.$provider->wholeNumberSetting('api-keys.legacy.warn_days_before', 0).' days');
 
         if ($now < $windowStart || $now >= $acceptUntil) {
-            return 0;
+            return $warned;
         }
 
         $notificationClass = config('api-keys.legacy.warning_notification');
@@ -245,10 +306,8 @@ final class NotifyExpiringApiKeysCommand extends Command
         if (! is_string($notificationClass) || ! class_exists($notificationClass)) {
             $this->error('api-keys.legacy.warning_notification must be a notification class.');
 
-            return 0;
+            return $warned;
         }
-
-        $warned = 0;
 
         foreach ($repository->findActiveLegacy() as $record) {
             $idempotencyKey = LegacyCutoffService::warningKey($record->publicId(), $acceptUntil);
@@ -266,8 +325,31 @@ final class NotifyExpiringApiKeysCommand extends Command
                 continue;
             }
 
+            $deadline = $acceptUntil->setTimezone($now->getTimezone());
+
+            if (is_a($notificationClass, ShouldQueue::class, true)) {
+                // Skip sent warnings without holding a lease during the queue wait.
+                $legacyWarningGate->release($idempotencyKey, $leaseOwner);
+
+                try {
+                    $action = $this->queueNotice(
+                        new $notificationClass($record->publicId(), $deadline),
+                        $record->publicId(),
+                        $deadline,
+                        $roles,
+                        $leaseSeconds,
+                        isLegacyWarning: true,
+                    );
+                    $warned[$action]++;
+                } catch (\Throwable $exception) {
+                    $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
+                }
+
+                continue;
+            }
+
             try {
-                Notification::send($recipients, new $notificationClass($record->publicId(), $acceptUntil->setTimezone($now->getTimezone())));
+                Notification::send($recipients, new $notificationClass($record->publicId(), $deadline));
             } catch (\Throwable $exception) {
                 $legacyWarningGate->release($idempotencyKey, $leaseOwner);
                 $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
@@ -278,11 +360,11 @@ final class NotifyExpiringApiKeysCommand extends Command
             $legacyWarningGate->markSent($idempotencyKey, $leaseOwner);
             $events->dispatch(new ApiKeyLegacyFormatWarningSentEvent(
                 apiKeyId: $record->publicId(),
-                acceptUntil: $acceptUntil->setTimezone($now->getTimezone()),
+                acceptUntil: $deadline,
                 warnedAt: $now,
                 organisationId: $record->organisationId(),
             ));
-            $warned++;
+            $warned['sent']++;
         }
 
         return $warned;

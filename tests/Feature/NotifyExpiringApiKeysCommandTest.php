@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -15,6 +16,7 @@ use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
+use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
 use Qiick\ApiKeys\Testing\FakeLegacyFormatWarningGate;
@@ -23,6 +25,7 @@ use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\FailingForKeyExpiryNotification;
 use Qiick\ApiKeys\Tests\Support\FailingForKeyLegacyWarningNotification;
+use Qiick\ApiKeys\Tests\Support\QueuedApiKeyNoticeNotification;
 use Qiick\ApiKeys\Tests\Support\RecordingRecipientResolver;
 use Qiick\ApiKeys\Tests\Support\ScriptedApiKeyRepository;
 
@@ -198,6 +201,42 @@ it('notifies every eligible key, skipping the others without stopping the run', 
     Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 2);
 });
 
+it('releases the claim and continues the batch when an expiry notification cannot be constructed', function (): void {
+    Notification::fake();
+    Event::fake([ApiKeyExpiryNoticeSentEvent::class]);
+    $failed = commandRecord('b1');
+    $sent = commandRecord('b2');
+    $notificationClass = (new class($sent->publicId(), new DateTimeImmutable(COMMAND_NOW)) extends ApiKeyExpiringNotification
+    {
+        public function __construct(string $apiKeyId, DateTimeImmutable $expiresAt)
+        {
+            if (str_ends_with($apiKeyId, 'b1')) {
+                throw new RuntimeException('Template lookup failed.');
+            }
+
+            parent::__construct($apiKeyId, $expiresAt);
+        }
+    })::class;
+
+    $recipient = commandNotifiable(1);
+    $repository = new ScriptedApiKeyRepository([$failed, $sent]);
+    bindCommand($repository, new RecordingRecipientResolver([
+        $failed->publicId() => [$recipient],
+        $sent->publicId() => [$recipient],
+    ]));
+    config(['api-keys.expiry.notification' => $notificationClass]);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain('notification_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('Template lookup failed.')
+        ->assertSuccessful();
+
+    expect($repository->releasedPublicIds)->toBe([$failed->publicId()])
+        ->and($repository->markedPublicIds)->toBe([$sent->publicId()]);
+    Notification::assertSentTo($recipient, $notificationClass);
+    Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 1);
+});
+
 it('asks the resolver for the configured roles, ignoring unknown and non-string entries', function (mixed $configured, array $expectedRoles): void {
     $resolver = new RecordingRecipientResolver;
     bindCommand(new ScriptedApiKeyRepository([commandRecord('c1')]), $resolver);
@@ -221,6 +260,43 @@ function enableLegacyWarning(string $acceptUntil = '2026-12-01T00:00:00Z'): void
         'api-keys.legacy.warn_days_before' => 30,
     ]);
 }
+
+it('keeps a notice retryable when its queue cannot accept the job', function (bool $isLegacyWarning, string $failureLabel): void {
+    $record = commandRecord('d1', tokenVersion: $isLegacyWarning ? 0 : 2);
+    $laterRecord = commandRecord('d2', tokenVersion: $record->tokenVersion());
+    $repository = $isLegacyWarning
+        ? new ScriptedApiKeyRepository(activeLegacy: [$record, $laterRecord])
+        : new ScriptedApiKeyRepository(expiring: [$record, $laterRecord]);
+    $resolver = new RecordingRecipientResolver([
+        $record->publicId() => [commandNotifiable(1)],
+        $laterRecord->publicId() => [commandNotifiable(2)],
+    ]);
+    $gate = new FakeLegacyFormatWarningGate;
+    bindCommand($repository, $resolver, $gate);
+    enableLegacyWarning();
+    config([
+        'api-keys.expiry.notification' => QueuedApiKeyNoticeNotification::class,
+        'api-keys.legacy.warning_notification' => QueuedApiKeyNoticeNotification::class,
+    ]);
+
+    $bus = Mockery::mock(BusDispatcher::class);
+    $bus->expects('dispatch')->twice()->andThrow(new RuntimeException('Queue transport unavailable.'));
+    app()->instance(BusDispatcher::class, $bus);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutput($failureLabel.' failed for '.$record->publicId().': notification_failed (RuntimeException)')
+        ->expectsOutput($failureLabel.' failed for '.$laterRecord->publicId().': notification_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('Queue transport unavailable.')
+        ->assertSuccessful();
+
+    $key = LegacyCutoffService::warningKey($record->publicId(), new DateTimeImmutable('2026-12-01T00:00:00Z'));
+    expect($repository->claimedPublicIds)->toBe([])
+        ->and($repository->markedPublicIds)->toBe([])
+        ->and($gate->claim($key, 900))->not->toBeNull();
+})->with([
+    'expiry notice' => [false, 'Expiry notice'],
+    'legacy warning' => [true, 'Legacy-format warning'],
+]);
 
 it('warns every active legacy key inside the window, skipping the others without stopping the run', function (): void {
     Notification::fake();

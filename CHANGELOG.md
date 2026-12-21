@@ -13,6 +13,27 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-21
+
+### Upgrade notes
+
+- Review environment-backed defaults in older published configs and the queue settings for custom expiry and legacy-format notifications. The Public Suffix List snapshot is unchanged. See [UPGRADING](UPGRADING.md#100-rc3).
+
+### Fixed
+
+- Older published configs now use the shipped environment-backed defaults
+  for missing nested settings when building configuration. Explicit settings
+  and existing configuration caches keep their values.
+- If an expiry notification constructor throws, the command releases its
+  claim and continues processing other notices.
+- Expiry notices and legacy-format warnings that implement `ShouldQueue` now
+  run in one job per notice, using the notification's shared queue settings
+  for all recipients and channels. The worker records success after sending.
+  Exhausted jobs leave the notice eligible for a later run, and jobs that run
+  after a successful delivery skip that notice. Synchronous delivery still
+  counts toward the command's `sent` summaries, with a separate `queued`
+  count for notices dispatched to asynchronous connections.
+
 ## [1.0.0-rc.2] - 2026-12-17
 
 Second 1.0 release candidate. Public Suffix List unchanged since 1.0.0-rc.1.
@@ -629,7 +650,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1
 [0.3.0-beta.4]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.3...v0.3.0-beta.4

@@ -9,6 +9,7 @@ use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Support\Env;
 use Illuminate\Support\ServiceProvider;
 use Qiick\ApiKeys\ApiKeyAuthenticationService;
@@ -373,15 +374,19 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
-     * Only a missing key takes its default; a value the product set, even null, stays.
+     * Fill keys missing from older published config with the shipped defaults.
+     * A cached config uses static fallbacks without evaluating environment variables.
      */
     private function fillMissingNestedDefaults(): void
     {
         $config = $this->config($this->app);
+        $shipped = $this->app instanceof CachesConfiguration && $this->app->configurationIsCached()
+            ? []
+            : require __DIR__.'/../../config/api-keys.php';
 
         foreach (self::nestedDefaults() as $path => $default) {
             if (! $config->has('api-keys.'.$path)) {
-                $config->set('api-keys.'.$path, $default);
+                $config->set('api-keys.'.$path, data_get($shipped, $path, $default));
             }
         }
     }

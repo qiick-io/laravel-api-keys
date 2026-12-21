@@ -13,6 +13,21 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Fixed
+
+- Older published configs now use the shipped environment-backed defaults
+  for missing nested settings when building configuration. Explicit settings
+  and existing configuration caches keep their values.
+- If an expiry notification constructor throws, the command releases its
+  claim and continues processing other notices.
+- Expiry notices and legacy-format warnings that implement `ShouldQueue` now
+  run in one job per notice, using the notification's shared queue settings
+  for all recipients and channels. The worker records success after sending.
+  Exhausted jobs leave the notice eligible for a later run, and jobs that run
+  after a successful delivery skip that notice. Synchronous delivery still
+  counts toward the command's `sent` summaries, with a separate `queued`
+  count for notices dispatched to asynchronous connections.
+
 ## [1.0.0-rc.2] - 2026-12-17
 
 Second 1.0 release candidate. Public Suffix List unchanged since 1.0.0-rc.1.

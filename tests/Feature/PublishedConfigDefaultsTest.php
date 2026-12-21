@@ -50,6 +50,31 @@ it('keeps every nested value the product set, null and empty lists included', fu
         ->and(config('api-keys.legacy.warning_notification'))->toBeNull();
 });
 
+it('uses environment-backed defaults for keys missing from an older published config', function (bool $isCached, int $leaseSeconds, int $warnDays): void {
+    config([
+        'api-keys.expiry' => ['notice_days' => 3],
+        'api-keys.legacy' => ['accept_until' => null],
+    ]);
+    app()->instance('config_loaded_from_cache', $isCached);
+    $_ENV['API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS'] = $_SERVER['API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS'] = '1200';
+    $_ENV['API_KEYS_LEGACY_WARN_DAYS_BEFORE'] = $_SERVER['API_KEYS_LEGACY_WARN_DAYS_BEFORE'] = '14';
+
+    try {
+        app()->getProvider(ApiKeysServiceProvider::class)->register();
+
+        expect((int) config('api-keys.expiry.claim_lease_seconds'))->toBe($leaseSeconds)
+            ->and((int) config('api-keys.legacy.warn_days_before'))->toBe($warnDays)
+            ->and(config('api-keys.expiry.notice_days'))->toBe(3)
+            ->and(config('api-keys.legacy.accept_until'))->toBeNull();
+    } finally {
+        unset($_ENV['API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS'], $_SERVER['API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS']);
+        unset($_ENV['API_KEYS_LEGACY_WARN_DAYS_BEFORE'], $_SERVER['API_KEYS_LEGACY_WARN_DAYS_BEFORE']);
+    }
+})->with([
+    'uncached uses the environment' => [false, 1200, 14],
+    'cached uses static fallbacks' => [true, 900, 90],
+]);
+
 it('keeps the nested defaults equal to the shipped config file with no env vars set', function (): void {
     $shipped = require dirname(__DIR__, 2).'/config/api-keys.php';
 

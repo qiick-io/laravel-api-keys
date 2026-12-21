@@ -1,5 +1,20 @@
 # Upgrading
 
+## 1.0.0-rc.3
+
+From `1.0.0-rc.2`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
+
+- When rebuilding config from an older published file, review environment-backed
+  defaults for missing nested keys. Explicit values keep their precedence.
+  Rebuild the config cache to pick up environment-backed values for missing keys.
+- Custom `ShouldQueue` expiry notices and legacy-format warnings now use one job
+  per notice and share the notification's connection, queue, delay and middleware
+  across recipients and channels. Verify that workers listen on that queue and
+  update monitoring to read the separate `queued` count. A notice counts as sent
+  only after delivery. A failed constructor or an exhausted job leaves the notice
+  eligible for a later run.
+
 ## 1.0.0-rc.2
 
 From `1.0.0-rc.1`, run `composer update qiick/laravel-api-keys`. There are no

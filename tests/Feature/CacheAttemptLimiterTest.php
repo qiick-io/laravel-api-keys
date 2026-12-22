@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Cache\DatabaseStore;
 use Illuminate\Cache\Repository;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -214,4 +215,15 @@ it('retries a database deadlock while opening a window', function (): void {
     $limiter = new CacheAttemptLimiterService(new Repository($store));
 
     expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 1]);
+});
+
+it('recovers when a database deadlock exhausts the locked transaction retries', function (): void {
+    $cache = Mockery::mock(Repository::class, [limiterCacheStore('database')->getStore()])->makePartial();
+    $cache->shouldReceive('many')->with(['bucket', 'bucket:timer'])->times(5)->ordered()
+        ->andThrow(new QueryException('sqlite', 'cache lookup', [], new PDOException('Deadlock found when trying to get lock', 40001)));
+    $cache->shouldReceive('many')->with(['bucket', 'bucket:timer'])->once()->ordered()->passthru();
+    $limiter = new CacheAttemptLimiterService($cache);
+
+    expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 1])
+        ->and($cache->get('bucket'))->toBe(1);
 });

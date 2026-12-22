@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Database\QueryException;
 use Illuminate\Redis\Connections\PhpRedisConnection;
 use Illuminate\Support\InteractsWithTime;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -20,6 +21,12 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
     use InteractsWithTime;
 
     private const int DATABASE_ATTEMPTS = 5;
+
+    private const array DATABASE_DEADLOCK_STATES = ['40001', '40P01'];
+
+    private const int DATABASE_RETRY_MIN_MICROSECONDS = 1_000;
+
+    private const int DATABASE_RETRY_MAX_MICROSECONDS = 20_000;
 
     private const int LOCK_LEASE_SECONDS = 30;
 
@@ -150,16 +157,27 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
             $connection = $store->getConnection();
 
             for ($attempt = 0; $attempt < self::DATABASE_ATTEMPTS; $attempt++) {
-                if ($decay > 0) {
-                    // Insert a lockable row; competing inserts share its unique key.
-                    $connection->transaction(fn (): bool => $store->add($key, 0, $decay), self::DATABASE_ATTEMPTS);
-                }
+                try {
+                    if ($decay > 0) {
+                        // Insert a lockable row; competing inserts share its unique key.
+                        $connection->transaction(fn (): bool => $store->add($key, 0, $decay), self::DATABASE_ATTEMPTS);
+                    }
 
-                $window = $connection->transaction(function () use ($store, $key, $operation): ?array {
-                    // An expired row can disappear while SELECT FOR UPDATE is waiting.
-                    // Only a successful increment holds the lock through this transaction.
-                    return $store->increment($key, 0) === false ? null : $operation();
-                }, self::DATABASE_ATTEMPTS);
+                    $window = $connection->transaction(function () use ($store, $key, $operation): ?array {
+                        // An expired row can disappear while SELECT FOR UPDATE is waiting.
+                        // Only a successful increment holds the lock through this transaction.
+                        return $store->increment($key, 0) === false ? null : $operation();
+                    }, self::DATABASE_ATTEMPTS);
+                } catch (QueryException $exception) {
+                    if ($attempt === self::DATABASE_ATTEMPTS - 1 || ! in_array((string) $exception->getCode(), self::DATABASE_DEADLOCK_STATES, true)) {
+                        throw $exception;
+                    }
+
+                    // Stagger workers that exhausted their transaction retries on the same expired row.
+                    usleep(random_int(self::DATABASE_RETRY_MIN_MICROSECONDS, self::DATABASE_RETRY_MAX_MICROSECONDS) * ($attempt + 1));
+
+                    continue;
+                }
 
                 if ($window !== null) {
                     return $window;

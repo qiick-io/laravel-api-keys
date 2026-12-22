@@ -1,5 +1,17 @@
 # Upgrading
 
+## 1.0.0-rc.4
+
+From `1.0.0-rc.3`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes.
+
+- The bundled Public Suffix List is refreshed to the 2026-12-21 upstream
+  snapshot. It adds 159 plain rules and 11 wildcard rules and removes 17
+  plain rules. Stored origin wildcards over newly listed suffixes fail
+  closed. Search stored `restrictions` for wildcards over the suffixes named
+  in the changelog. Removed suffixes now pass origin wildcard validation.
+  See [Every release: Public Suffix List refresh](#every-release-public-suffix-list-refresh).
+
 ## 1.0.0-rc.3
 
 From `1.0.0-rc.2`, run `composer update qiick/laravel-api-keys`. There are no

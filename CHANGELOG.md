@@ -13,6 +13,13 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-22
+
+### Upgrade notes
+
+- The Public Suffix List snapshot is refreshed. Stored origin wildcards over
+  newly listed suffixes fail closed. See [UPGRADING](UPGRADING.md#100-rc4).
+
 ### Changed
 
 - Refreshed the bundled Public Suffix List to the 2026-12-21 upstream
@@ -709,7 +716,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1

@@ -9,6 +9,7 @@ use Illuminate\Cache\RedisStore;
 use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\Lock as CacheLockContract;
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Redis\Connections\Connection as RedisConnection;
@@ -211,6 +212,23 @@ it('retries a charge when the database window row cannot be locked', function ()
 
     expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 1]);
 });
+
+it('rejects malformed database attempt windows', function (mixed $window): void {
+    $connection = Mockery::mock(ConnectionInterface::class);
+    $connection->expects('transaction')->with(Mockery::type(Closure::class), 5)->andReturn($window);
+    $store = Mockery::mock(DatabaseStore::class);
+    $store->expects('getConnection')->andReturn($connection);
+    $limiter = new CacheAttemptLimiterService(new Repository($store));
+
+    expect(fn () => $limiter->decrement('bucket'))
+        ->toThrow(RuntimeException::class, 'The cache store did not return an attempt window.');
+})->with([
+    'non-array' => [false],
+    'missing count' => [['deadline' => 1_900_000_000, 'retryAfter' => 60]],
+    'invalid count' => [['count' => '1', 'deadline' => 1_900_000_000, 'retryAfter' => 60]],
+    'invalid deadline' => [['count' => 1, 'deadline' => '1900000000', 'retryAfter' => 60]],
+    'invalid remaining time' => [['count' => 1, 'deadline' => 1_900_000_000, 'retryAfter' => '60']],
+]);
 
 it('retries a database deadlock while opening a window', function (): void {
     limiterCacheStore('database');

@@ -205,6 +205,14 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
                 }
 
                 if ($window !== null) {
+                    // Laravel 12's connection contract returns mixed even for a typed callback.
+                    if (! is_array($window)
+                        || ! is_int($window['count'] ?? null)
+                        || ! is_int($window['deadline'] ?? null)
+                        || ! is_int($window['retryAfter'] ?? null)) {
+                        throw new \RuntimeException('The cache store did not return an attempt window.');
+                    }
+
                     return $window;
                 }
 

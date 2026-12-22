@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Export;
 
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -62,6 +63,8 @@ final class ApiKeysExporter
 
         try {
             $credentials = $this->repository->exportForUser($userId, $userPublicId, $publicIds, $organisationId);
+        } catch (DeadlockException) {
+            throw new DeadlockException('API key export could not read its database rows.', 40001);
         } catch (QueryException) {
             // Laravel query errors can include bound personal values.
             throw new RuntimeException('API key export could not read its database rows.');

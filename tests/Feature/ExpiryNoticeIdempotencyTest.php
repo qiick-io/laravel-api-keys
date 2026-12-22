@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
@@ -11,15 +12,20 @@ use Qiick\ApiKeys\Contracts\ClockContract;
 use Qiick\ApiKeys\Contracts\ExpiryRecipientResolverContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
+use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
+use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeExpiryRecipientResolver;
 use Qiick\ApiKeys\Testing\FakeLegacyFormatWarningGate;
 use Qiick\ApiKeys\Testing\FixedClock;
+use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\Tests\Support\ThrowingExpiryNotification;
+use Qiick\ApiKeys\TokenCodecService;
 
 mutates(NotifyExpiringApiKeysCommand::class);
 
@@ -70,6 +76,102 @@ function bindExpiryNoticeCommand(InMemoryApiKeyRecord $record, DateTimeImmutable
 
     return [$repository, $notifiable];
 }
+
+it('uses fresh claim times across repeated notice runs in the same worker', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-01-10T12:00:00Z');
+    $first = expiringRecord('e1')->withExpiresAt($now->modify('+3 days'));
+    $second = expiringRecord('e2')->withExpiresAt($now->modify('+3 days'));
+    [$repository] = bindExpiryNoticeCommand($first, $now);
+    $repository->setRecords([$first, $second]);
+    $clock = app(ClockContract::class);
+    $claimedAt = $now->modify('+15 minutes +1 second');
+
+    Event::listen(ApiKeyExpiryNoticeSentEvent::class, function (ApiKeyExpiryNoticeSentEvent $event) use ($clock, $first, $claimedAt): void {
+        if ($event->apiKeyId === $first->publicId()) {
+            $clock->set($claimedAt);
+        }
+    });
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and($repository->findByPublicId($second->publicId())?->expiryNotifiedAt())->toEqual($claimedAt)
+        ->and(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and($repository->expiryNotifications)->toHaveCount(2);
+});
+
+it('continues the notice run when a recipient resolver fails for one key', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-01-10T12:00:00Z');
+    $first = expiringRecord('e1')->withExpiresAt($now->modify('+3 days'));
+    $second = expiringRecord('e2')->withExpiresAt($now->modify('+3 days'));
+    [$repository, $recipient] = bindExpiryNoticeCommand($first, $now);
+    $repository->setRecords([$first, $second]);
+
+    $resolver = Mockery::mock(ExpiryRecipientResolverContract::class);
+    $resolver->expects('recipientsFor')->with($first, Mockery::any())->andThrow(new RuntimeException('private recipient details'));
+    $resolver->expects('recipientsFor')->with($second, Mockery::any())->andReturn([$recipient]);
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and(Artisan::output())->toContain('Expiry notices sent: 1')->not->toContain('private recipient details')
+        ->and($repository->findByPublicId($first->publicId())?->expiryNotifiedAt())->toBeNull()
+        ->and($repository->findByPublicId($second->publicId())?->expiryNotifiedAt())->not->toBeNull();
+});
+
+it('continues legacy warnings after reporting a failed recipient lookup without private details', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-01-10T12:00:00Z');
+    $first = expiringRecord('e1')->withExpiresAt(null)->withTokenVersion(0);
+    $second = expiringRecord('e2')->withExpiresAt(null)->withTokenVersion(0);
+    [$repository, $recipient] = bindExpiryNoticeCommand($first, $now);
+    $repository->setRecords([$first, $second]);
+    config(['api-keys.legacy.accept_until' => '2026-01-11T12:00:00Z', 'api-keys.legacy.warn_days_before' => 7]);
+
+    $resolver = Mockery::mock(ExpiryRecipientResolverContract::class);
+    $resolver->expects('recipientsFor')->with($first, Mockery::any())->andThrow(new RuntimeException('private recipient details'));
+    $resolver->expects('recipientsFor')->with($second, Mockery::any())->andReturn([$recipient]);
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and(Artisan::output())->toContain(
+            'Legacy-format warning failed for '.$first->publicId().': notification_failed (RuntimeException)',
+            'Legacy-format warnings sent: 1',
+        )->not->toContain('private recipient details');
+    Notification::assertSentTo($recipient, ApiKeyLegacyFormatWarningNotification::class,
+        fn (ApiKeyLegacyFormatWarningNotification $notification): bool => $notification->apiKeyId === $second->publicId());
+});
+
+it('notifies a renewed key again when its new expiry approaches', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-01-10T12:00:00Z');
+    $codec = new TokenCodecService(
+        productPrefix: 'tst',
+        environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
+        random: new FixedRandomSource('rotation-notice-test'),
+    );
+    $issued = $codec->issue();
+    $record = new InMemoryApiKeyRecord(keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, expiresAt: $now->modify('+3 days'));
+    [$repository] = bindExpiryNoticeCommand($record, $now);
+    $clock = app(ClockContract::class);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0);
+
+    $notified = $repository->findByPublicId($record->publicId());
+    $renewedExpiry = $now->modify('+90 days');
+    $rotation = (new RotationService)->rotate($notified, $codec, $clock, 0, $renewedExpiry);
+    $renewed = $notified->withExpiresAt($rotation->expiresAt);
+
+    if ($rotation->shouldResetExpiryNotice) {
+        $renewed = $renewed->withExpiryNotifiedAt(null)->withExpiryNoticeClaimedAt(null);
+    }
+
+    $repository->setRecords([$renewed]);
+    $clock->set($renewedExpiry->modify('-2 days'));
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and(Artisan::output())->toContain('Expiry notices sent: 1')
+        ->and($repository->expiryNotifications)->toHaveCount(2);
+});
 
 it('B1: a second run sends nothing after markExpiryNotified', function (): void {
     Notification::fake();

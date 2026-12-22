@@ -12,6 +12,8 @@ namespace Qiick\ApiKeys;
  *
  * Products must persist `previous_key_prefix` when set so the old token (incl.
  * a legacy prefix) stays findable during the grace window.
+ * Persist the resulting expiry and clear all three expiry notice columns when
+ * shouldResetExpiryNotice is true, in the same update as the new secret.
  */
 final readonly class RotationData implements \JsonSerializable
 {
@@ -25,6 +27,8 @@ final readonly class RotationData implements \JsonSerializable
         public int $tokenVersion = TokenCodecService::DEFAULT_TOKEN_VERSION,
         public ?string $previousKeyPrefix = null,
         public string $hashAlgorithm = TokenCodecService::DEFAULT_HASH_ALGORITHM,
+        public ?\DateTimeImmutable $expiresAt = null,
+        public bool $shouldResetExpiryNotice = false,
     ) {}
 
     /**

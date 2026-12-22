@@ -25,6 +25,30 @@ function bootApiKeysProvider(): void
     app()->getProvider(ApiKeysServiceProvider::class)->boot();
 }
 
+it('rejects invalid matcher, recipient and lifetime configuration at boot', function (string $key, mixed $value): void {
+    config(['api-keys.legacy.accept_until' => '2027-01-15T00:00:00Z', $key => $value]);
+
+    expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, $key);
+})->with([
+    ['api-keys.legacy_matchers', stdClass::class],
+    ['api-keys.legacy_matchers', [42]],
+    ['api-keys.legacy_matchers', [new stdClass]],
+    ['api-keys.expiry.recipients', ['owners']],
+    ['api-keys.max_lifetime_days', PHP_INT_MAX],
+]);
+
+it('accepts the maximum key lifetime and reports the supported range for a longer one', function (): void {
+    config(['api-keys.max_lifetime_days' => 36_500]);
+    bootApiKeysProvider();
+
+    config(['api-keys.max_lifetime_days' => 36_501]);
+    expect(bootApiKeysProvider(...))->toThrow(function (InvalidArgumentException $exception): void {
+        expect($exception->getMessage())->toBe(
+            'api-keys.max_lifetime_days (API_KEYS_MAX_LIFETIME_DAYS) must be a whole number of days between 1 and 36500, or unset to disable.',
+        );
+    });
+});
+
 it('fails boot, naming the key and its variable, when a number read from the environment is not a whole number', function (string $key, string $envName, mixed $configured, int $minimum): void {
     config([$key => $configured]);
 

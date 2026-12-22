@@ -13,6 +13,16 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.5] - 2026-12-22
+
+Security: fixes GHSA-xv4f-7x24-x8gj
+
+### Upgrade notes
+
+- Verify the quota cache store with `php artisan api-keys:check`. Requests
+  that exceed a quota receive HTTP 429. See [UPGRADING](UPGRADING.md#100-rc5).
+- The bundled Public Suffix List snapshot is unchanged.
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Upgrade notes
@@ -28,7 +38,7 @@ were added; see UPGRADING.md.
   suffixes fail closed. See [the upgrade guidance](UPGRADING.md#every-release-public-suffix-list-refresh).
 
 <details>
-<summary>Public Suffix List rules added in this release</summary>
+<summary>Public Suffix List rules added and removed in this release</summary>
 
 **Plain rules**
 
@@ -76,6 +86,13 @@ were added; see UPGRADING.md.
 `*.loop32.app`, `*.sbox.sh`, `*.shared.atlassian-3p-us-gov-mod.com`,
 `*.shared.atlassian-3p.com`, `*.shared.atlassian-isolated-3p.com`, `*.strw.app`,
 `*.xver.run`.
+
+**Removed rules**
+
+`1kapp.com`, `adimo.co.uk`, `appchizi.com`, `applinzi.com`, `diadem.cloud`,
+`hercules-app.com`, `leapcell.app`, `leapcell.dev`, `leapcell.online`,
+`mircloud.host`, `mircloud.ru`, `mircloud.us`, `nett.to`, `ntdll.top`,
+`sinaapp.com`, `vipsinaapp.com`, `wafflecell.com`.
 
 </details>
 
@@ -716,7 +733,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.5...HEAD
+[1.0.0-rc.5]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...v1.0.0-rc.2

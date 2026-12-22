@@ -24,9 +24,9 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-`1.0.0-rc.4` is the latest 1.0 release candidate. Follow the README for your
+`1.0.0-rc.5` is the latest 1.0 release candidate. Follow the README for your
 installed tag and read the upgrade notes before moving an existing integration
-forward. [UPGRADING.md](./UPGRADING.md#100-rc4)
+forward. [UPGRADING.md](./UPGRADING.md#100-rc5)
 
 ## Requirements
 
@@ -110,7 +110,7 @@ In an application with Laravel Boost, run `php artisan boost:install` and select
 | --- | --- |
 | Proxies | `KeyContextData::ip` / `ClientIpService::from` MUST use `Request::ip()` only after `TrustProxies` is configured correctly. Never pass raw `X-Forwarded-For` / `X-Real-IP` from untrusted clients. |
 | Enumeration | Format-miss and hash-miss return the **same** `401 invalid_token` body/headers. A dummy `hash_equals` runs when no candidates match. Pre-auth `FailedAttemptLimiterService` is default-on in recipes. The public `key_prefix` is non-secret by design. |
-| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlistService`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store and window-start behavior under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContextData::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
+| Failed-attempt limiter | Buckets IPv4 by `/32` and IPv6 by `/64`. IPv4-mapped (`::ffff:a.b.c.d`) expands to dotted IPv4 before bucketing (same path as `IpAllowlistService`). Null/empty/unparseable client IPs **skip** the limiter (never share one bucket — that would lock out everyone behind a misconfigured proxy). Repository/infra exceptions are **not** counted. The limiter counts only failed guesses, so valid requests in flight never take a slot. Once the bucket is full, a guess over the limit **and** a correct key are both answered HTTP 429, subject to the cache store under [Quotas](#quotas-minute--day--month). Shared egress / NAT: many clients behind one public IP share one bucket and can lock each other out; keep the recipe default **on** (20/min) and raise only with a clear threat model. Wire after `TrustProxies` so `KeyContextData::ip` is the real client, not the LB. An IPv6 /64 per bucket leaves an attacker holding a /48 65,536 buckets: pass `maxPerMinutePerIpv6Slash48` (at least 1) for a second tier over the whole /48. |
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
 | Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditService::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
@@ -156,34 +156,24 @@ When `KeyAuthorizerContract::rateLimit()` supplies decisions, a null
 `InvalidArgumentException` when constructing the decision. An empty decision
 list uses the record limits and the package minute default.
 
-The authenticator counts a request first with `AttemptLimiterContract::hit()` and
-refuses it when that count is over the limit. A refused request hands back the
-hits it took on every window, so it counts against none of them. It never
-checks and then counts in two steps.
+The default limiter reserves room atomically in each fixed window. A full window
+returns HTTP 429 with the time remaining in that window. If a later quota refuses
+the request, earlier reservations are refunded while their original windows
+are live. A refund leaves the window deadline in place even at zero hits.
 
-The package binds `CacheAttemptLimiterService`, which counts with Laravel's own
-`RateLimiter` on the cache store in `api-keys.cache_store`
-(`API_KEYS_CACHE_STORE`; null means the default store). Redis is not
-required: any Laravel cache store works, and the choice is yours. For
-production, use a store that increments atomically across workers: Redis,
-Memcached, DynamoDB, or the database store on MySQL or PostgreSQL.
+The limiter uses the cache store in `api-keys.cache_store`
+(`API_KEYS_CACHE_STORE`, with the default store used when unset). In production,
+use Redis, the database cache on MySQL or PostgreSQL, or a store with shared
+cache locks such as Memcached or DynamoDB. A file cache coordinates only
+workers sharing its filesystem. SQLite requires `transaction_mode => 'IMMEDIATE'`
+(PHP 8.4+) and a `busy_timeout` for concurrent writes.
 
-- **File store:** not atomic. Parallel workers can let more attempts through
-  than the limits, even on one server.
-- **SQLite database store:** needs `transaction_mode => 'IMMEDIATE'` (PHP 8.4+)
-  and a `busy_timeout`. Without them, parallel requests answer 503.
-- **Window-start race:** Laravel resets a counter with `put()` when a window
-  opens. Under load that reset can erase most of the window's count, so a
-  window can admit up to just under twice its limit. It happens at most once
-  per window and is accepted by design.
-
-[docs/security.md](./docs/security.md) has the decision, the measurements and
-the table of stores.
+[The security guide](docs/security.md) describes the store requirements.
 
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active
-limiter and exits 1 on invalid settings or on the null store, which keeps no
-counters. It warns, without failing, on the file store, and on the array store
+limiter and exits 1 on invalid settings or if its cache store cannot keep or
+lock attempt windows. It warns on the file store and on the array store
 outside tests. If the store fails or does not count an attempt at request
 time, the authenticator answers `503 service_unavailable`: the limits are
 never skipped.
@@ -205,7 +195,7 @@ successful send, and only while the row still holds that token and expiry (see
 `ExpiryNoticeClaimSqlService`). A run whose lease expired therefore cannot mark or
 release the next run's claim, and a key rotated in between is not stamped as
 notified for its new expiry. The lease cutoff is computed from the worker's
-`ClockContract` (`$now`), not the database server clock.
+`ClockContract` just before each claim.
 
 Two operational risks (accepted as documented nits after #18):
 
@@ -242,7 +232,7 @@ asynchronous connections.
 `api-keys.max_lifetime_days` (`API_KEYS_MAX_LIFETIME_DAYS`) is enforced on
 rotation by the default `ConfigLifetimePolicy`: `RotationService` refuses an
 expiry later than now + that many days, or no expiry at all. Unset disables
-it. Any other value must be a whole number >= 1; anything else (`0`, `30abc`,
+it. Any other value must be a whole number in 1–36,500. Invalid values (`0`, `30abc`,
 `thirty`) fails at boot instead of being silently cast. Bind your own
 `Contracts\LifetimePolicyContract` to replace the default.
 
@@ -293,9 +283,9 @@ final class RevokeExposedKey implements CompromisedKeyRevokerContract
 ## Rotation (product persistence)
 
 ```php
-DB::transaction(function () use ($key, $codec, $clock, $rotationService) {
+DB::transaction(function () use ($key, $codec, $clock, $rotationService, $newExpiresAt) {
     $locked = ApiKey::query()->whereKey($key->id)->lockForUpdate()->firstOrFail();
-    $rotation = $rotationService->rotate($locked, $codec, $clock, config('api-keys.rotation_grace_hours'));
+    $rotation = $rotationService->rotate($locked, $codec, $clock, config('api-keys.rotation_grace_hours'), newExpiresAt: $newExpiresAt);
 
     // Write every field unconditionally (nulls when grace is 0;
     // previous_key_prefix is set when migrating a legacy prefix with grace).
@@ -308,11 +298,26 @@ DB::transaction(function () use ($key, $codec, $clock, $rotationService) {
         'previous_key_prefix' => $rotation->previousKeyPrefix,
         'last_rotated_at' => $rotation->lastRotatedAt,
         'token_version' => $rotation->tokenVersion,
-    ])->save();
+        'expires_at' => $rotation->expiresAt,
+    ]);
+
+    if ($rotation->shouldResetExpiryNotice) {
+        $locked->forceFill([
+            'expiry_notified_at' => null,
+            'expiry_notice_claimed_at' => null,
+            'expiry_notice_claim_token' => null,
+        ]);
+    }
+
+    $locked->save();
 
     return $rotation; // show newPlainText once
 });
 ```
+
+To renew a key, pass the new expiry as `newExpiresAt`. Persist the expiry and
+reset its notices with the secret in the same row update. Preserve the existing
+notice state when the expiry is unchanged.
 
 Pass zero grace hours when a credential is compromised so the displaced
 secret stops working as soon as the rotation commits.

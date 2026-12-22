@@ -25,15 +25,20 @@ function limiterStoreUnderTest(): ?string
  * @param  list<array{0: string, 1: string}>  $operations  [operation, ip-or-key]
  * @return list<string>
  */
-function raceLimiterWorkers(array $operations, int $maxAttempts): array
+function raceLimiterWorkers(array $operations, int $maxAttempts, int $previousDeadline = 0): array
 {
     // Enough lead for every process to boot before the common start instant.
-    $startAt = sprintf('%.6F', microtime(true) + 0.5 + 0.05 * count($operations));
+    $startAt = sprintf('%.6F', max($previousDeadline + 0.1, microtime(true) + 0.5 + 0.05 * count($operations)));
     $processes = [];
 
     foreach ($operations as [$operation, $target]) {
         $command = [PHP_BINARY, __DIR__.'/../Support/attempt-limiter-worker.php', (string) limiterStoreUnderTest(), $operation, $target, (string) $maxAttempts, $startAt];
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+
+        if (! is_resource($process)) {
+            throw new RuntimeException('Could not start an attempt limiter test worker.');
+        }
+
         $processes[] = [$process, $pipes];
     }
 
@@ -67,6 +72,8 @@ beforeEach(function (): void {
 
     limiterWorker('forget', 'api-keys:v1:failures:v4:203.0.113.10');
     limiterWorker('forget', 'race:key');
+    limiterWorker('forget', 'api-keys:v1:key:race-quota');
+    limiterWorker('forget', 'api-keys:v1:key:race-quota:day');
 });
 
 /**
@@ -107,7 +114,14 @@ it('caps visible guesses when valid requests from the same IP race them', functi
         $operations[] = ['guess', '203.0.113.10'];
     }
 
-    $outcomes = raceLimiterWorkers($operations, 10);
+    // Keep every worker in the test while staying within the PostgreSQL
+    // connection limit. The bursts use the same live failure window.
+    $outcomes = [];
+
+    foreach (array_chunk($operations, 60) as $batch) {
+        array_push($outcomes, ...raceLimiterWorkers($batch, 10));
+    }
+
     $admittedGuesses = 0;
 
     foreach ($operations as $index => [$operation]) {
@@ -138,6 +152,28 @@ it('admits less than twice the limit per window on a per-key bucket', function (
         ->and((int) limiterWorker('count', 'race:key'))->toBeGreaterThanOrEqual(10);
 });
 
+it('enforces a shared quota across successive parallel request batches', function (): void {
+    $limit = 5;
+    $outcomes = [];
+
+    foreach (range(1, 4) as $batch) {
+        array_push($outcomes, ...raceLimiterWorkers(array_fill(0, 20, ['quota', 'race-quota']), $limit));
+    }
+
+    $admitted = array_filter($outcomes, fn (string $outcome): bool => $outcome === '200');
+    $refused = array_diff($outcomes, $admitted);
+
+    expect($admitted)->toHaveCount($limit)
+        ->and($refused)->toHaveCount(count($outcomes) - $limit)
+        ->and(limiterWorker('count', 'api-keys:v1:key:race-quota:day'))->toBe((string) $limit)
+        ->and(limiterWorker('count', 'api-keys:v1:key:race-quota'))->toBe((string) $limit);
+
+    foreach ($refused as $response) {
+        expect($response)->toMatch('/^429:[0-9]+$/D')
+            ->and((int) substr($response, 4))->toBeBetween(86_300, 86_400);
+    }
+});
+
 it('ignores a decrement that arrives after the window expired', function (): void {
     expect(limiterWorker('hit-short', 'race:key'))->toBe('1');
 
@@ -148,4 +184,34 @@ it('ignores a decrement that arrives after the window expired', function (): voi
 
     expect(limiterWorker('count', 'race:key'))->toBe('missing')
         ->and(limiterWorker('hit-short', 'race:key'))->toBe('1');
+});
+
+it('enforces quota across consecutive short database windows', function (): void {
+    if (! in_array(limiterStoreUnderTest(), ['mysql', 'pgsql'], true)) {
+        $this->markTestSkipped('Runs on MySQL and PostgreSQL.');
+    }
+
+    $limit = 5;
+    $workers = 16;
+    $previousDeadline = 0;
+    $expectedCounts = [...range(1, $limit), ...array_fill(0, $workers - $limit, $limit + 1)];
+
+    for ($window = 0; $window < 4; $window++) {
+        $outcomes = raceLimiterWorkers(array_fill(0, $workers, ['charge-short', 'race:short']), $limit, $previousDeadline);
+        $counts = [];
+        $deadlines = [];
+
+        foreach ($outcomes as $outcome) {
+            expect($outcome)->toMatch('/^\d+:\d+$/D');
+            [$deadline, $count] = array_map(intval(...), explode(':', $outcome));
+            $counts[] = $count;
+            $deadlines[] = $deadline;
+        }
+
+        sort($counts);
+        expect($counts)->toBe($expectedCounts)
+            ->and(array_unique($deadlines))->toBe([$deadlines[0]])
+            ->and($deadlines[0])->toBeGreaterThan($previousDeadline);
+        $previousDeadline = $deadlines[0];
+    }
 });

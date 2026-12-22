@@ -75,7 +75,7 @@ abstract class ErasureTestCase extends PackageTestCase
         return [
             'driver' => $engine,
             'host' => '127.0.0.1',
-            'port' => $port,
+            'port' => (int) getenv('API_KEYS_ERASURE_DB_PORT') ?: $port,
             'database' => $database,
             'username' => $engine === 'pgsql' ? 'postgres' : 'root',
             'password' => (string) getenv('API_KEYS_ERASURE_DB_PASSWORD'),

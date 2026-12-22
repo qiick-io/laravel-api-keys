@@ -6,6 +6,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\Events\KeyForgotten;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -302,9 +303,26 @@ it('also erases the permanent beta-prefix warning marker', function (): void {
     Cache::forever($betaMarker, 'sent');
     Cache::forever($marker, 'sent');
 
-    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
+    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [strtoupper($keyPublicId)]);
 
     expect($report->changed())->toBe(2)
         ->and(Cache::has($betaMarker))->toBeFalse()
         ->and(Cache::has($marker))->toBeFalse();
+});
+
+it('keeps database concurrency failures safe to report inside an outer transaction', function (): void {
+    $connection = DB::connection();
+    $repository = Mockery::mock(ApiKeyErasureRepositoryContract::class);
+    $repository->allows('connection')->andReturn($connection);
+    $repository->expects('eraseForUser')->andThrow(new DeadlockException('sensitive database diagnostics', 40001));
+    $eraser = new ApiKeysEraser($repository);
+
+    expect(fn () => $connection->transaction(fn () => $eraser->erase('subject', (string) Str::uuid(), 'delete')))
+        ->toThrow(function (DeadlockException $exception): void {
+            expect($exception->getMessage())->toBe('API key erasure could not complete its database operation.')
+                ->and($exception->getPrevious())->toBeNull()
+                ->and($exception->getCode())->toBe(40001);
+        });
+
+    expect($connection->transactionLevel())->toBe(0);
 });

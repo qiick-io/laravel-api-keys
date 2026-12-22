@@ -15,7 +15,7 @@ final readonly class ParsedTokenData implements \JsonSerializable
         public string $productPrefix,
         public TokenEnvironmentEnum $environment,
         public string $publicId,
-        public string $secret,
+        #[\SensitiveParameter] public string $secret,
         public string $keyPrefix,
     ) {}
 

@@ -237,7 +237,7 @@ it('releases the claim and continues the batch when an expiry notification canno
     Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 1);
 });
 
-it('asks the resolver for the configured roles, ignoring unknown and non-string entries', function (mixed $configured, array $expectedRoles): void {
+it('asks the resolver for the configured roles in order', function (array $configured, array $expectedRoles): void {
     $resolver = new RecordingRecipientResolver;
     bindCommand(new ScriptedApiKeyRepository([commandRecord('c1')]), $resolver);
     config(['api-keys.expiry.recipients' => $configured]);
@@ -246,9 +246,18 @@ it('asks the resolver for the configured roles, ignoring unknown and non-string 
 
     expect($resolver->requestedRoles)->toBe([$expectedRoles]);
 })->with([
-    'listed roles' => [['organisation', 5, 'bogus', 'owner'], [ExpiryRecipientEnum::Organisation, ExpiryRecipientEnum::Owner]],
-    'not a list' => ['owner', [ExpiryRecipientEnum::Owner, ExpiryRecipientEnum::Issuer]],
+    'custom roles' => [['organisation', 'owner'], [ExpiryRecipientEnum::Organisation, ExpiryRecipientEnum::Owner]],
+    'explicitly empty' => [[], []],
 ]);
+
+it('fails the command after recipients configuration changes to an invalid value', function (mixed $configured): void {
+    bindCommand(new ScriptedApiKeyRepository([commandRecord('c1')]), new RecordingRecipientResolver);
+    config(['api-keys.expiry.recipients' => $configured]);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain('api-keys.expiry.recipients')
+        ->assertFailed();
+})->with([[['organisation', 5, 'bogus', 'owner']], ['owner']]);
 
 /**
  * Turns the legacy warning on with a cut-off on 2026-12-01 and a 30-day window.

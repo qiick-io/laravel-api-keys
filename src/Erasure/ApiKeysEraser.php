@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Erasure;
 
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -40,6 +41,8 @@ final class ApiKeysEraser
         bool $dryRun = false,
     ): ErasureReport {
         $this->validate($userPublicId, $mode, $publicIds, $identifiers);
+        $userPublicId = strtolower($userPublicId);
+        $publicIds = array_map(strtolower(...), $publicIds);
 
         if ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId)) {
             throw new InvalidArgumentException('The erasure organisation ID must be a lowercase UUID.');
@@ -68,6 +71,9 @@ final class ApiKeysEraser
 
                 return $report;
             });
+        } catch (DeadlockException) {
+            // Preserve Laravel's outer transaction retry signal without keeping SQL bindings.
+            throw new DeadlockException('API key erasure could not complete its database operation.', 40001);
         } catch (QueryException) {
             // Laravel query errors can include bound personal values. Keep the
             // exception chain clean when the product reports the failure.
@@ -90,7 +96,7 @@ final class ApiKeysEraser
         }
 
         foreach ([$userPublicId, ...$publicIds] as $publicId) {
-            if (! Str::isUuid($publicId)) {
+            if (! is_string($publicId) || ! Str::isUuid($publicId)) {
                 throw new InvalidArgumentException('Erasure public IDs must be UUIDs.');
             }
         }

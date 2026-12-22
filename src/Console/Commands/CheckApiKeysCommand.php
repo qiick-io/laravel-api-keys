@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Console\Commands;
 
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\DatabaseStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
+use Illuminate\Cache\RedisStore;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\QueryException;
@@ -28,8 +30,8 @@ use Symfony\Component\Console\Formatter\OutputFormatter;
  *
  * It re-validates the settings, checks that `app.timezone` is UTC, builds the
  * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
- * and prints which one is active. It fails on the null cache store (no
- * counters at all) and warns on the file store (not atomic across workers) and
+ * and prints which one is active. It fails on a store that cannot keep or lock
+ * attempt windows and warns on the file store (local filesystem locks) and
  * on the array store outside tests. Boot deliberately skips the store so
  * artisan keeps working; run this command in the deploy pipeline.
  */
@@ -124,11 +126,10 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
-     * Names the active limiter and judges its store. Only a store that keeps no
-     * counters at all fails; the others are the product's choice and get a
-     * warning when they cannot hold the limits across workers.
+     * Names the active limiter and checks whether its configured store can
+     * coordinate updates or is suitable only on one server or in tests.
      *
-     * @throws \RuntimeException on the null store: the limits and the failed-attempt limiter would be off
+     * @throws \RuntimeException when the store cannot keep or coordinate attempt windows
      */
     private function describeAttemptLimiter(AttemptLimiterContract $limiter): string
     {
@@ -145,14 +146,18 @@ final class CheckApiKeysCommand extends Command
             throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
         }
 
+        if (! $store instanceof RedisStore && ! $store instanceof DatabaseStore && ! $store instanceof LockProvider) {
+            throw new \RuntimeException("The {$storeName} cache store cannot lock attempt windows. Set api-keys.cache_store to a store that supports locks, or bind your own AttemptLimiterContract.");
+        }
+
         if ($store instanceof FileStore) {
-            $this->warn('The file cache store does not increment atomically: parallel workers can let more attempts through than the limits. In production use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
+            $this->warn('The file cache store only coordinates workers sharing its filesystem. For distributed workers use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
         }
 
         if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
             $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
         }
 
-        return "Laravel RateLimiter on the {$storeName} cache store.";
+        return "Fixed windows on the {$storeName} cache store.";
     }
 }

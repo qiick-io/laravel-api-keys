@@ -25,29 +25,19 @@ abstract class ApiKeyNoticeNotification extends Notification
     protected function identifyKey(MailMessage $mail): MailMessage
     {
         $record = $this->record();
+        $mail->view ??= ['html' => 'api-keys::notice-html', 'text' => 'api-keys::notice-text'];
 
         if ($record === null) {
             return $mail->line('Key ID: '.$this->apiKeyId);
         }
 
-        $name = self::literalMarkdown($record->name());
+        // The views render literal text. Keep a user-supplied name on one line.
+        $name = preg_replace('/\s+/u', ' ', $record->name()) ?? '';
 
         if ($name !== '') {
             $mail->line('Name: '.$name);
         }
 
         return $mail->line('Prefix: '.$record->keyPrefix());
-    }
-
-    /**
-     * Names are user-supplied. Keep each one on a single line and escape
-     * Markdown punctuation so it cannot change the contents of the notice.
-     */
-    private static function literalMarkdown(string $text): string
-    {
-        $singleLine = preg_replace('/\s+/u', ' ', $text) ?? '';
-
-        // The fixed byte pattern has no UTF-8 validation or recursive matches.
-        return preg_replace('/([\\\\`*_{}\[\]()<>#+\-.!|~])/', '\\\\$1', $singleLine) ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
     }
 }

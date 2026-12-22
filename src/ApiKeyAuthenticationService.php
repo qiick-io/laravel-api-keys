@@ -547,7 +547,8 @@ final class ApiKeyAuthenticationService
             $decisions = $this->defaultRateLimits($record->id(), $minute, $day, $month);
         }
 
-        $countedBucketKeys = [];
+        $chargedWindows = [];
+        $limiter = $this->attemptLimiter;
 
         foreach ($decisions as $decision) {
             $maxAttempts = $decision->maxAttempts;
@@ -558,23 +559,23 @@ final class ApiKeyAuthenticationService
 
             // Count first, then compare: one atomic step, so concurrent requests cannot all see room.
             try {
-                $hits = $this->onAttemptStore(fn (): int => $this->attemptLimiter->hit($decision->bucketKey, $decision->decaySeconds));
+                $window = $this->onAttemptStore(fn (): array => $limiter instanceof CacheAttemptLimiterService
+                    ? $limiter->charge($decision->bucketKey, $decision->decaySeconds, $maxAttempts)
+                    : ['count' => $limiter->hit($decision->bucketKey, $decision->decaySeconds), 'deadline' => 0, 'retryAfter' => null]);
             } catch (ApiKeyRejectionException $storeFailure) {
                 // The request is refused as 503, so the windows already counted take it back.
-                $this->refundQuietly($countedBucketKeys);
+                $this->refundQuietly($chargedWindows);
 
                 throw $storeFailure;
             }
 
-            $countedBucketKeys[] = $decision->bucketKey;
-
-            if ($hits > $maxAttempts) {
-                // A refused request counts against no window, the earlier ones included.
-                foreach ($countedBucketKeys as $countedBucketKey) {
-                    $this->onAttemptStore(fn () => $this->attemptLimiter->decrement($countedBucketKey));
+            if ($window['count'] > $maxAttempts) {
+                if (! $limiter instanceof CacheAttemptLimiterService) {
+                    $chargedWindows[] = [$decision->bucketKey, 0];
                 }
 
-                $retryAfter = $this->onAttemptStore(fn (): int => $this->attemptLimiter->availableIn($decision->bucketKey));
+                $this->refundQuietly($chargedWindows);
+                $retryAfter = $window['retryAfter'] ?? $this->onAttemptStore(fn (): int => $limiter->availableIn($decision->bucketKey));
 
                 throw ApiKeyRejectionException::rateLimited(
                     $retryAfter,
@@ -583,6 +584,8 @@ final class ApiKeyAuthenticationService
                     resetAfterSeconds: $retryAfter,
                 );
             }
+
+            $chargedWindows[] = [$decision->bucketKey, $window['deadline']];
         }
     }
 
@@ -590,13 +593,17 @@ final class ApiKeyAuthenticationService
      * Takes one attempt back from each bucket. A store that fails here is
      * reported, never thrown: the caller is already refusing the request.
      *
-     * @param  list<string>  $bucketKeys
+     * @param  list<array{string, int}>  $chargedWindows
      */
-    private function refundQuietly(array $bucketKeys): void
+    private function refundQuietly(array $chargedWindows): void
     {
-        foreach ($bucketKeys as $bucketKey) {
+        foreach ($chargedWindows as [$bucketKey, $deadline]) {
             try {
-                $this->attemptLimiter->decrement($bucketKey);
+                if ($this->attemptLimiter instanceof CacheAttemptLimiterService) {
+                    $this->attemptLimiter->refund($bucketKey, $deadline);
+                } else {
+                    $this->attemptLimiter->decrement($bucketKey);
+                }
             } catch (\Throwable $exception) {
                 $this->reportException($exception);
             }

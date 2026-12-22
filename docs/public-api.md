@@ -248,7 +248,7 @@ authorization and rate limits are evaluated independently of this setting.
 
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
-`AttemptLimiterContract` (Laravel's `RateLimiter`, see `docs/security.md`).
+`AttemptLimiterContract` (see [the store requirements](security.md)).
 
 ## Environment variables
 

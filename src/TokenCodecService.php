@@ -250,7 +250,7 @@ final class TokenCodecService
      * max(20, {@see LegacyTokenMatcherContract::secretLength()}) characters.
      */
     private function isUsableMatcherPrefix(
-        string $token,
+        #[\SensitiveParameter] string $token,
         string $prefix,
         LegacyTokenMatcherContract $matcher,
     ): bool {
@@ -489,7 +489,7 @@ final class TokenCodecService
     /**
      * GitHub-style CRC32 of the token without the trailing checksum, as 6 base62 chars.
      */
-    public function checksumFor(string $tokenWithoutChecksum): string
+    public function checksumFor(#[\SensitiveParameter] string $tokenWithoutChecksum): string
     {
         $crc = crc32($tokenWithoutChecksum) & 0xFFFFFFFF;
         $alphabet = self::ALPHABET;

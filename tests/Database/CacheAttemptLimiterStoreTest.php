@@ -7,7 +7,10 @@ use Illuminate\Cache\MemcachedStore;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Sleep;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Tests\Support\RacedRefundCacheRepository;
 
@@ -36,12 +39,20 @@ function realLimiterStore(string $storeName): Repository
     $store = match ($storeName) {
         'redis' => new RedisStore(
             new RedisManager(new Container, 'phpredis', [
-                'default' => ['host' => '127.0.0.1', 'port' => 6379, 'database' => 15],
+                'default' => [
+                    'host' => '127.0.0.1',
+                    'port' => (int) (getenv('API_KEYS_REDIS_PORT') ?: 6379),
+                    'database' => 15,
+                ],
             ]),
             'api-keys-limiter-store-test:',
         ),
         'memcached' => new MemcachedStore(
-            (new MemcachedConnector)->connect([['host' => '127.0.0.1', 'port' => 11211, 'weight' => 100]]),
+            (new MemcachedConnector)->connect([[
+                'host' => '127.0.0.1',
+                'port' => (int) (getenv('API_KEYS_MEMCACHED_PORT') ?: 11211),
+                'weight' => 100,
+            ]]),
             'api-keys-limiter-store-test:',
         ),
     };
@@ -160,11 +171,14 @@ it('fails loudly when memcached cannot be reached', function (): void {
         'api-keys-limiter-store-test:',
     ));
 
+    Carbon::setTestNow(Carbon::now());
+    Sleep::fake(syncWithCarbon: true);
+
     try {
-        (new CacheAttemptLimiterService($unreachable))->hit('bucket');
-        $this->fail('expected the unreachable server to be reported');
-    } catch (RuntimeException $exception) {
-        // Laravel's RateLimiter reads Memcached's `false` as 0: the limiter must not admit that.
-        expect($exception->getMessage())->toBe('The cache store did not count the attempt.');
+        expect(fn () => (new CacheAttemptLimiterService($unreachable))->hit('bucket'))
+            ->toThrow(LockTimeoutException::class);
+    } finally {
+        Sleep::fake(false);
+        Carbon::setTestNow();
     }
 });

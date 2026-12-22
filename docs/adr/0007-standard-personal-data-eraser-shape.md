@@ -14,7 +14,7 @@ Packages held personal data with different erase entry points. Products need one
 
 ## Decision
 
-This package ships `ApiKeysEraser` with the fleet eraser signature and report shape: revoke keys owned by principals in the supplied public ids (reason `owner`), clear last-used and actor fields that point at the person, and report cache limiter entries as TTL-bound. Rows stay because owner foreign keys are restrict; erasure always anonymises rather than deleting key history required for evidence.
+This package ships `ApiKeysEraser` with the fleet eraser signature and report shape: delete or anonymise credentials owned by the subject according to the requested mode, and clear actor references to the subject on other credentials. Remove the owned credentials’ quota and legacy warning cache entries after the transaction commits.
 
 ## Alternatives considered
 

@@ -13,13 +13,12 @@ use Qiick\ApiKeys\RateLimitDecisionData;
  * The package never asks "is there room?" and then counts in a second step:
  * concurrent requests would all see room and all get through. It counts first
  * with {@see hit()}, which must be one atomic increment in the shared store,
- * and compares the returned count with the limit. An attempt that turns out
- * not to count (over the limit, or a successful key on the failed-attempt limiter) is
- * handed back with {@see decrement()}.
+ * and compares the returned count with the limit. If a later quota refuses
+ * the request, an earlier accepted attempt is handed back with {@see decrement()}.
  *
- * The package binds {@see CacheAttemptLimiterService}: Laravel's `RateLimiter` on
- * `api-keys.cache_store`, with the window-start race accepted in
- * docs/security.md. Tests use the in-memory fake.
+ * The package binds {@see CacheAttemptLimiterService} on `api-keys.cache_store`
+ * and reserves only available quota in its fixed windows. Tests can use
+ * the in-memory fake.
  */
 interface AttemptLimiterContract
 {

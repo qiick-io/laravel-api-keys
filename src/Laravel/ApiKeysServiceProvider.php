@@ -26,10 +26,12 @@ use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
 use Qiick\ApiKeys\Contracts\LegacyTokenMatcherContract;
 use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 use Qiick\ApiKeys\Contracts\RandomSourceContract;
+use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiterService;
 use Qiick\ApiKeys\LegacyCutoffService;
+use Qiick\ApiKeys\NoticeDeliveryStatusService;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
 use Qiick\ApiKeys\RandomBytesService;
@@ -48,6 +50,8 @@ use Qiick\ApiKeys\TokenCodecService;
 final class ApiKeysServiceProvider extends ServiceProvider
 {
     private const int MAX_DEFAULT_RATE_LIMIT_PER_MINUTE = 6_000;
+
+    private const int MAX_LIFETIME_DAYS = 36_500;
 
     /**
      * @internal Defaults of the keys nested one level down, by path under `api-keys.`.
@@ -85,6 +89,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->registerRotation();
         $this->registerAuthenticator();
         $this->registerRejectionSettings();
+        $this->app->scoped(NoticeDeliveryStatusService::class);
     }
 
     /**
@@ -169,12 +174,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 );
             }
 
-            $legacyMatchers = $this->config($app)->get('api-keys.legacy_matchers', []);
-
-            if (! is_array($legacyMatchers)) {
-                $legacyMatchers = [];
-            }
-
+            $legacyMatchers = $this->configuredLegacyMatchers();
             $legacyAcceptUntil = $this->validatedLegacyAcceptUntil();
             $tokenVersion = $this->config($app)->get('api-keys.token_version', TokenCodecService::DEFAULT_TOKEN_VERSION);
 
@@ -252,6 +252,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->validateConfiguration();
+        $this->loadViewsFrom(__DIR__.'/../../resources/views', 'api-keys');
 
         if ($this->app->runningInConsole()) {
             $this->publishes([
@@ -278,6 +279,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     public function validateConfiguration(): void
     {
         $this->validatedLegacyAcceptUntil();
+        $this->configuredExpiryRecipients();
         $this->validatedHashAlgorithm();
         $this->validatedMaxLifetimeDays();
         $this->config($this->app)->set('api-keys.failed_attempts_per_minute', $this->failedAttemptsPerMinute());
@@ -414,11 +416,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
      */
     private function validatedLegacyAcceptUntil(): ?\DateTimeImmutable
     {
-        $legacyMatchers = $this->config($this->app)->get('api-keys.legacy_matchers', []);
-
-        if (! is_array($legacyMatchers)) {
-            $legacyMatchers = [];
-        }
+        $legacyMatchers = $this->configuredLegacyMatchers();
 
         $acceptUntil = LegacyCutoffService::parse($this->config($this->app)->get('api-keys.legacy.accept_until'));
 
@@ -435,8 +433,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
      * Validate `api-keys.max_lifetime_days` at application start.
      *
      * Unset (null or empty) disables the policy. Anything else must be a whole
-     * number of days >= 1: a typo such as `30abc` or `thirty` would otherwise
-     * be cast to 30 or to 0 and silently change or switch off enforcement.
+     * number of days in the supported range, so date arithmetic remains safe.
      */
     private function validatedMaxLifetimeDays(): ?int
     {
@@ -448,13 +445,59 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
         $days = $this->wholeNumber($configured);
 
-        if ($days === null || $days < 1) {
+        if ($days === null || $days < 1 || $days > self::MAX_LIFETIME_DAYS) {
             throw new \InvalidArgumentException(
-                'api-keys.max_lifetime_days (API_KEYS_MAX_LIFETIME_DAYS) must be a whole number of days >= 1, or unset to disable.',
+                'api-keys.max_lifetime_days (API_KEYS_MAX_LIFETIME_DAYS) must be a whole number of days between 1 and '.self::MAX_LIFETIME_DAYS.', or unset to disable.',
             );
         }
 
         return $days;
+    }
+
+    /** @return list<ExpiryRecipientEnum> */
+    public function configuredExpiryRecipients(): array
+    {
+        $recipients = $this->config($this->app)->get('api-keys.expiry.recipients');
+
+        if (! is_array($recipients) || ! array_is_list($recipients)) {
+            throw new \InvalidArgumentException('api-keys.expiry.recipients must be a list of recipient roles.');
+        }
+
+        $roles = [];
+
+        foreach ($recipients as $recipient) {
+            $role = is_string($recipient) ? ExpiryRecipientEnum::tryFrom($recipient) : null;
+
+            if ($role === null) {
+                throw new \InvalidArgumentException('api-keys.expiry.recipients may only contain owner, issuer or organisation.');
+            }
+
+            $roles[] = $role;
+        }
+
+        return $roles;
+    }
+
+    /** @return list<LegacyTokenMatcherContract|string> */
+    private function configuredLegacyMatchers(): array
+    {
+        $matchers = $this->config($this->app)->get('api-keys.legacy_matchers', []);
+
+        if (! is_array($matchers) || ! array_is_list($matchers)) {
+            throw new \InvalidArgumentException('api-keys.legacy_matchers must be a list of matcher classes or instances.');
+        }
+
+        foreach ($matchers as $matcher) {
+            if ($matcher instanceof LegacyTokenMatcherContract) {
+                continue;
+            }
+
+            if (! is_string($matcher) || (! $this->app->bound($matcher) && ! is_a($matcher, LegacyTokenMatcherContract::class, true))) {
+                throw new \InvalidArgumentException('api-keys.legacy_matchers entries must resolve to LegacyTokenMatcherContract instances.');
+            }
+        }
+
+        return $matchers;
     }
 
     /**
@@ -571,7 +614,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
-     * @param  array<mixed>  $legacyMatchers
+     * @param  list<LegacyTokenMatcherContract|string>  $legacyMatchers
      * @return list<LegacyTokenMatcherContract>
      */
     private function resolveLegacyMatchers(Application $app, array $legacyMatchers): array
@@ -592,9 +635,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
                 continue;
             }
 
-            if ($matcher instanceof LegacyTokenMatcherContract) {
-                $resolved[] = $matcher;
-            }
+            $resolved[] = $matcher;
         }
 
         return $resolved;

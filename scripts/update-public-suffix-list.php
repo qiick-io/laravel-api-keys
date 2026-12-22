@@ -10,8 +10,8 @@ declare(strict_types=1);
  * of the list as the first argument. The output is a plain PHP array, so the
  * runtime only `require`s it (opcache-friendly, no parsing per request).
  * IDN rules are converted to their ASCII (punycode) form, which is how origins
- * arrive; this needs ext-intl when the script runs, not at runtime. Run
- * `vendor/bin/pint resources` afterwards to keep the file in the house style.
+ * arrive; this needs ext-intl when the script runs, not at runtime. The header
+ * records the fetch date and the upstream commit when the list includes it.
  *
  * Fails (exit 1) and leaves the current snapshot untouched on a list that is not
  * valid UTF-8 or holds too few rules: a broken download must never empty the
@@ -78,9 +78,17 @@ declare(strict_types=1);
 
 PHP;
 
+$header .= '// Fetched: '.gmdate('Y-m-d')."\n";
+
+if (preg_match('/^\/\/ COMMIT: ([0-9a-f]{40})\r?$/m', $list, $upstreamMetadata) === 1) {
+    $header .= '// Upstream commit: '.$upstreamMetadata[1]."\n";
+}
+
+$ruleLines = array_map(static fn (string|int $rule): string => '    '.var_export($rule, true).' => true,', array_keys($rules));
+
 // Write beside the target, then rename: a reader never sees a half-written file.
 $temporary = $target.'.tmp';
-file_put_contents($temporary, $header.'// Fetched: '.gmdate('Y-m-d')."\n\nreturn ".var_export($rules, true).";\n");
+file_put_contents($temporary, $header."\nreturn [\n".implode("\n", $ruleLines)."\n];\n");
 rename($temporary, $target);
 
 echo count($rules)." rules written.\n";

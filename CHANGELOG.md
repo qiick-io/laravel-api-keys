@@ -13,6 +13,72 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-22
+
+### Upgrade notes
+
+- The Public Suffix List snapshot is refreshed. Stored origin wildcards over
+  newly listed suffixes fail closed. See [UPGRADING](UPGRADING.md#100-rc4).
+
+### Changed
+
+- Refreshed the bundled Public Suffix List to the 2026-12-21 upstream
+  snapshot. It adds 159 plain rules and 11 wildcard rules and removes
+  17 plain rules. API keys with stored origin wildcards over newly listed
+  suffixes fail closed. See [the upgrade guidance](UPGRADING.md#every-release-public-suffix-list-refresh).
+
+<details>
+<summary>Public Suffix List rules added in this release</summary>
+
+**Plain rules**
+
+`1sol.pk`, `abasthan.app`, `agent37.app`, `agental.site`, `agric.bw`,
+`aiwebinfra.app`, `ap-southeast-2.convex.cloud`, `ap-southeast-2.convex.site`,
+`apac.smithbox.dev`, `api.myxclade.com`, `app.layerbase.tech`, `applippli.site`,
+`apps.aos.qa.quanticxusercontent.com`, `apps.aos.quanticxusercontent.com`,
+`apps.arraylake.app`, `apps.mistral.run`, `artifen.site`, `atoms.world`,
+`aws.smithbox.dev`, `azure.smithbox.dev`, `bbroot.com`, `bg5.net`,
+`bigscoots-staging.com`, `bkk1.xverstorage.com`, `blacktops.app`, `blacktops.page`,
+`bonto.page`, `bot.cd`, `brainerce.app`, `c-om.kr`, `c-om.us`,
+`ca-central-1.convex.cloud`, `ca-central-1.convex.site`, `cans.page`,
+`cloud.mistral.run`, `clusterz.app`, `codara.cloud`, `codigate.app`, `ctfd.io`,
+`cutveysites.com`, `deed.page`, `deepdynamic.space`, `digicompute.dev`,
+`draftbit.dev`, `draftbit.page`, `dyn.ninja`, `editor-canvas-dev.weweb.app`,
+`editor-canvas.weweb.app`, `ee.cd`, `elf.site`, `entrypages.net`,
+`eu.smithbox.dev`, `eu.vesence.app`, `eureka.zone`, `faable.link`,
+`ferrite.run`, `flypod.page`, `foundable.app`, `frame.awenusercontent.com`,
+`framersandbox.com`, `freshasite.com`, `frmr.app`, `frmr.build`, `frmr.link`,
+`frmr.run`, `fs.kg`, `fusebase.site`, `getadri.app`, `gitmoap.page`,
+`greybull.site`, `here-apps.io`, `hidns.cc`, `hosting.agentlab.run`,
+`hostney.app`, `hostney.cloud`, `html2site.com`, `infusion-ai.cloud`, `int.yt`,
+`ipdisk.co.kr`, `iptime.org`, `is-a.si`, `is.here.io`, `kgdrop.com`, `kk5.uk`,
+`l.cd`, `lambforge.app`, `lancert.dev`, `layerbase.tech`, `lifedb.host`,
+`liveme.page`, `localhost.cc`, `louped.dev`, `louped.page`, `lumi.ing`,
+`mazeusercontent.co`, `me.bw`, `meetsurge.page`, `meticulous-preview.app`,
+`miovisionusercontent.com`, `mydoo.page`, `mysoftr.app`, `mythex.app`,
+`myxclade.com`, `nanou.page`, `neolo.app`, `nl0.net`, `on.spaceapp.dev`,
+`onakuru.app`, `onamp.dev`, `one9x.app`, `onhomemade.com`, `onstacks.site`,
+`path.build`, `pdaspace.cz`, `phronsandbox.com`, `phronusercontent.com`,
+`plurabase.app`, `preview.vekrunapp.com`, `production.weweb.app`,
+`pub.atoms.world`, `pymaia.app`, `relumesite.ai`, `rigaway.app`, `runable.site`,
+`runable.tech`, `runkeg.dev`, `shipo.dev`, `shipstatic.com`, `shop.bw`,
+`sites.aspirethemes.com`, `skyscribe.site`, `smithbox.dev`, `softr.app`,
+`spheron.live`, `staging.weweb.app`, `staticrun.app`, `statikcms.app`,
+`suddn.page`, `thefusebase.app`, `threadedstack.dev`, `tnas.online`,
+`tun.unrent.page`, `uk.app`, `unrent.page`, `us.vesence.app`, `usercontent.me`,
+`var.re`, `vesence.app`, `visordeploy.com`, `wirechunk.site`, `withamp.app`,
+`wolkie.dev`, `wwxx.uk`, `xport.free`, `xport.host`, `xport.sh`, `zite.so`,
+`zz.ac`, `zzo.kr`.
+
+**Wildcard rules**
+
+`*.airoapp.ai`, `*.hercules.cloud`, `*.host.cloud`, `*.litng.ai`,
+`*.loop32.app`, `*.sbox.sh`, `*.shared.atlassian-3p-us-gov-mod.com`,
+`*.shared.atlassian-3p.com`, `*.shared.atlassian-isolated-3p.com`, `*.strw.app`,
+`*.xver.run`.
+
+</details>
+
 ## [1.0.0-rc.3] - 2026-12-21
 
 ### Upgrade notes
@@ -650,7 +716,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-api-keys/compare/v0.3.0-beta.4...v1.0.0-rc.1

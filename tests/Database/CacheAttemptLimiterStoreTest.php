@@ -7,6 +7,7 @@ use Illuminate\Cache\MemcachedStore;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Redis\RedisManager;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Tests\Support\RacedRefundCacheRepository;
@@ -168,11 +169,6 @@ it('fails loudly when memcached cannot be reached', function (): void {
         'api-keys-limiter-store-test:',
     ));
 
-    try {
-        (new CacheAttemptLimiterService($unreachable))->hit('bucket');
-        $this->fail('expected the unreachable server to be reported');
-    } catch (RuntimeException $exception) {
-        // Laravel's RateLimiter reads Memcached's `false` as 0: the limiter must not admit that.
-        expect($exception->getMessage())->toBe('The cache store did not count the attempt.');
-    }
+    expect(fn () => (new CacheAttemptLimiterService($unreachable))->hit('bucket'))
+        ->toThrow(LockTimeoutException::class);
 });

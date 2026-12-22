@@ -114,7 +114,14 @@ it('caps visible guesses when valid requests from the same IP race them', functi
         $operations[] = ['guess', '203.0.113.10'];
     }
 
-    $outcomes = raceLimiterWorkers($operations, 10);
+    // Keep every worker in the test while staying within the PostgreSQL
+    // connection limit. The bursts use the same live failure window.
+    $outcomes = [];
+
+    foreach (array_chunk($operations, 60) as $batch) {
+        array_push($outcomes, ...raceLimiterWorkers($batch, 10));
+    }
+
     $admittedGuesses = 0;
 
     foreach ($operations as $index => [$operation]) {

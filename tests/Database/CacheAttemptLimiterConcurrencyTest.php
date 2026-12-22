@@ -25,10 +25,10 @@ function limiterStoreUnderTest(): ?string
  * @param  list<array{0: string, 1: string}>  $operations  [operation, ip-or-key]
  * @return list<string>
  */
-function raceLimiterWorkers(array $operations, int $maxAttempts): array
+function raceLimiterWorkers(array $operations, int $maxAttempts, int $previousDeadline = 0): array
 {
     // Enough lead for every process to boot before the common start instant.
-    $startAt = sprintf('%.6F', microtime(true) + 0.5 + 0.05 * count($operations));
+    $startAt = sprintf('%.6F', max($previousDeadline + 0.1, microtime(true) + 0.5 + 0.05 * count($operations)));
     $processes = [];
 
     foreach ($operations as [$operation, $target]) {
@@ -177,4 +177,34 @@ it('ignores a decrement that arrives after the window expired', function (): voi
 
     expect(limiterWorker('count', 'race:key'))->toBe('missing')
         ->and(limiterWorker('hit-short', 'race:key'))->toBe('1');
+});
+
+it('enforces quota across consecutive short database windows', function (): void {
+    if (! in_array(limiterStoreUnderTest(), ['mysql', 'pgsql'], true)) {
+        $this->markTestSkipped('Runs on MySQL and PostgreSQL.');
+    }
+
+    $limit = 5;
+    $workers = 16;
+    $previousDeadline = 0;
+    $expectedCounts = [...range(1, $limit), ...array_fill(0, $workers - $limit, $limit + 1)];
+
+    for ($window = 0; $window < 4; $window++) {
+        $outcomes = raceLimiterWorkers(array_fill(0, $workers, ['charge-short', 'race:short']), $limit, $previousDeadline);
+        $counts = [];
+        $deadlines = [];
+
+        foreach ($outcomes as $outcome) {
+            expect($outcome)->toMatch('/^\d+:\d+$/D');
+            [$deadline, $count] = array_map(intval(...), explode(':', $outcome));
+            $counts[] = $count;
+            $deadlines[] = $deadline;
+        }
+
+        sort($counts);
+        expect($counts)->toBe($expectedCounts)
+            ->and(array_unique($deadlines))->toBe([$deadlines[0]])
+            ->and($deadlines[0])->toBeGreaterThan($previousDeadline);
+        $previousDeadline = $deadlines[0];
+    }
 });

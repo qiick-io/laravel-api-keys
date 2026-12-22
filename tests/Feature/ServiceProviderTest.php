@@ -364,6 +364,16 @@ it('fails api-keys:check on the null cache store, which would switch the limits 
         ->assertFailed();
 });
 
+it('fails api-keys:check when the attempt store has no locks', function (): void {
+    Cache::extend('unlocked', fn () => Cache::repository(Mockery::mock(Store::class)));
+    config(['cache.stores.unlocked' => ['driver' => 'unlocked']]);
+    useDefaultCacheStore('unlocked');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The unlocked cache store cannot lock attempt windows')
+        ->assertFailed();
+});
+
 it('warns from api-keys:check on the file cache store, which is not atomic across workers', function (): void {
     config(['cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
     useDefaultCacheStore('file');

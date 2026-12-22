@@ -14,7 +14,7 @@ declare(strict_types=1);
  * request / slow-request (a key that authenticates).
  * Full authentication against a day quota: quota (prints the status and Retry-After).
  * Operations on a raw counter key: hit (give the attempt back when over max),
- * hit-short (hit with a one-second window), decrement, forget, and count
+ * hit-short (one-second hit), charge-short (three-second quota), decrement, forget, and count
  * (prints the stored value, or "missing"). setup (re)creates Laravel's cache table.
  */
 
@@ -154,6 +154,11 @@ echo match ($operation) {
         return 0;
     })(),
     'hit-short' => $limiter->hit($key, 1),
+    'charge-short' => (function () use ($limiter, $maxAttempts, $key): string {
+        $window = $limiter->charge($key, 3, $maxAttempts);
+
+        return $window['deadline'].':'.$window['count'];
+    })(),
     'quota' => (function () use ($limiter, $maxAttempts, $key): string {
         putenv('QIICK_API_KEYS_ALLOW_FAKES=1');
         $codec = new TokenCodecService(

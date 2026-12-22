@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Cache\DatabaseStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -192,3 +194,24 @@ it('does not apply an old reservation refund to a new window', function (string 
 
     expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 2, 'retryAfter' => 60]);
 })->with('in-process stores');
+
+it('retries a charge when the database window row cannot be locked', function (): void {
+    limiterCacheStore('database');
+    $store = Mockery::mock(DatabaseStore::class, [DB::connection(), 'cache'])->makePartial();
+    $store->shouldReceive('increment')->with('bucket', 0)->once()->ordered()->andReturnFalse();
+    $store->shouldReceive('increment')->with('bucket', 0)->once()->ordered()->passthru();
+    $limiter = new CacheAttemptLimiterService(new Repository($store));
+
+    expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 1]);
+});
+
+it('retries a database deadlock while opening a window', function (): void {
+    limiterCacheStore('database');
+    $store = Mockery::mock(DatabaseStore::class, [DB::connection(), 'cache'])->makePartial();
+    $store->shouldReceive('add')->with('bucket', 0, 60)->once()->ordered()
+        ->andThrow(new PDOException('Deadlock found when trying to get lock', 40001));
+    $store->shouldReceive('add')->with('bucket', 0, 60)->once()->ordered()->passthru();
+    $limiter = new CacheAttemptLimiterService(new Repository($store));
+
+    expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 1]);
+});

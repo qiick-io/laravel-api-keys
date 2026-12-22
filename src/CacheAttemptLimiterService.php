@@ -147,17 +147,31 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
         }
 
         if ($store instanceof DatabaseStore) {
-            if ($decay > 0) {
-                // Insert a lockable row before taking a row lock; competing inserts share its unique key.
-                $store->add($key, 0, $decay);
+            $connection = $store->getConnection();
+
+            for ($attempt = 0; $attempt < self::DATABASE_ATTEMPTS; $attempt++) {
+                if ($decay > 0) {
+                    // Insert a lockable row; competing inserts share its unique key.
+                    $connection->transaction(fn (): bool => $store->add($key, 0, $decay), self::DATABASE_ATTEMPTS);
+                }
+
+                $window = $connection->transaction(function () use ($store, $key, $operation): ?array {
+                    // An expired row can disappear while SELECT FOR UPDATE is waiting.
+                    // Only a successful increment holds the lock through this transaction.
+                    return $store->increment($key, 0) === false ? null : $operation();
+                }, self::DATABASE_ATTEMPTS);
+
+                if ($window !== null) {
+                    return $window;
+                }
+
+                if ($decay < 0) {
+                    // A refund cannot open a missing window.
+                    return ['count' => 0, 'deadline' => 0, 'retryAfter' => 0];
+                }
             }
 
-            return $store->getConnection()->transaction(function () use ($store, $key, $operation): array {
-                // DatabaseStore holds SELECT FOR UPDATE until this outer transaction ends.
-                $store->increment($key, 0);
-
-                return $operation();
-            }, self::DATABASE_ATTEMPTS);
+            throw new \RuntimeException('The database cache store could not lock the attempt window.');
         }
 
         if (! $store instanceof LockProvider) {

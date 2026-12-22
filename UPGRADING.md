@@ -1,6 +1,17 @@
 # Upgrading
 
-## Unreleased
+## 1.0.0-rc.5
+
+From `1.0.0-rc.4`, run `composer update qiick/laravel-api-keys`. There are no
+schema changes. The Public Suffix List snapshot is unchanged.
+
+- Upgrade all workers sharing the quota store together. The default limiter
+  needs Redis, the database cache store, or a cache store that supports shared
+  Laravel locks. `php artisan api-keys:check` exits 1 if the configured limiter
+  store cannot keep or lock quota windows. Custom stores can provide locks or
+  use a custom `AttemptLimiterContract` binding.
+- Requests that exceed a quota receive HTTP 429 with `Retry-After` set to the
+  time remaining in the quota window.
 
 - Review stored origin wildcards over domains with an active `*.domain` rule
   in the bundled Public Suffix List. The wildcard now fails closed. Use
@@ -11,8 +22,6 @@
 - Validate `legacy_matchers` and `expiry.recipients` as lists. Set
   `max_lifetime_days` between 1 and 36,500 or leave it unset. Rebuild cached
   configuration after correcting settings.
-- Upgrade all workers sharing the quota store together. Custom cache stores
-  need shared locks or a custom `AttemptLimiterContract` binding.
 
 ## 1.0.0-rc.4
 

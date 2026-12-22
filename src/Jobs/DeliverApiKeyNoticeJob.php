@@ -23,6 +23,7 @@ use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Events\ApiKeyLegacyFormatWarningSentEvent;
 use Qiick\ApiKeys\LegacyCutoffService;
+use Qiick\ApiKeys\NoticeDeliveryStatusService;
 use Throwable;
 use UnitEnum;
 
@@ -36,6 +37,8 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
 {
     /** 128 random bits per expiry claim. */
     private const int CLAIM_TOKEN_BYTES = 16;
+
+    public ?string $deliveryTrackingId = null;
 
     /**
      * @param  list<ExpiryRecipientEnum>  $roles
@@ -63,8 +66,10 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
 
     public function handle(NotificationDispatcher $notifications): void
     {
+        $this->recordOutcome(isDelivered: false);
         $repository = app(ApiKeyRepositoryContract::class);
-        $now = app(ClockContract::class)->now()->setTimezone(new DateTimeZone('UTC'));
+        $clock = app(ClockContract::class);
+        $now = $clock->now()->setTimezone(new DateTimeZone('UTC'));
         $record = $repository->findByPublicId($this->publicId);
 
         if ($record === null || $record->revokedAt() !== null || $record->credentialKind() !== CredentialKindEnum::ApiKey || $now >= $this->deadline) {
@@ -80,8 +85,9 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
         }
 
         $recipients = iterator_to_array(app(ExpiryRecipientResolverContract::class)->recipientsFor($record, $this->roles), false);
+        $now = $clock->now()->setTimezone(new DateTimeZone('UTC'));
 
-        if ($recipients === []) {
+        if ($recipients === [] || $now >= $this->deadline) {
             return;
         }
 
@@ -98,6 +104,7 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
 
             try {
                 $notifications->sendNow($recipients, $this->notification);
+                $this->recordOutcome(isDelivered: true);
             } catch (Throwable $exception) {
                 $gate->release($key, $owner);
 
@@ -118,6 +125,7 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
 
         try {
             $notifications->sendNow($recipients, $this->notification);
+            $this->recordOutcome(isDelivered: true);
         } catch (Throwable $exception) {
             $repository->releaseExpiryNotice($record, $token);
 
@@ -126,5 +134,12 @@ final class DeliverApiKeyNoticeJob extends SendQueuedNotifications
 
         $repository->markExpiryNotified($record, $now, $token);
         $events->dispatch(new ApiKeyExpiryNoticeSentEvent($this->publicId, $this->deadline, $now, $record->organisationId()));
+    }
+
+    private function recordOutcome(bool $isDelivered): void
+    {
+        if ($this->deliveryTrackingId !== null) {
+            app(NoticeDeliveryStatusService::class)->recordOutcome($this->deliveryTrackingId, $isDelivered);
+        }
     }
 }

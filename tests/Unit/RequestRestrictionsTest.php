@@ -40,6 +40,7 @@ it('refuses a pattern list that the parser would deny', function (array $argumen
     'wildcard on a private public suffix' => [['origins' => ['https://*.github.io']]],
     'wildcard on a hosting suffix' => [['origins' => ['https://*.vercel.app']]],
     'wildcard on a PSL wildcard rule' => [['origins' => ['https://*.foo.ck']]],
+    'wildcard on a shared registration parent' => [['origins' => ['https://*.kawasaki.jp']]],
     'wildcard on mixed-case public suffix' => [['origins' => ['https://*.Co.UK']]],
     'wildcard on an IP literal' => [['origins' => ['https://*.0.0.1']]],
     'wildcard ending in a dot' => [['origins' => ['https://*.example.com.']]],

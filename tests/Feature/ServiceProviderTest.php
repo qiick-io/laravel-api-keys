@@ -369,8 +369,8 @@ it('warns from api-keys:check on the file cache store, which is not atomic acros
     useDefaultCacheStore('file');
 
     $this->artisan('api-keys:check')
-        ->expectsOutputToContain('The file cache store does not increment atomically')
-        ->expectsOutputToContain('Attempt limiter: Laravel RateLimiter on the file cache store.')
+        ->expectsOutputToContain('The file cache store only coordinates workers sharing its filesystem.')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the file cache store.')
         ->expectsOutputToContain('API keys configuration is ready')
         ->assertSuccessful();
 });
@@ -380,7 +380,7 @@ it('warns from api-keys:check on the array cache store outside tests only', func
 
     $this->artisan('api-keys:check')
         ->doesntExpectOutputToContain('array cache store keeps')
-        ->expectsOutputToContain('Attempt limiter: Laravel RateLimiter on the array cache store.')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the array cache store.')
         ->assertSuccessful();
 
     app()->detectEnvironment(fn (): string => 'production');
@@ -394,9 +394,9 @@ it('raises no store warning on an atomic store', function (): void {
     useDefaultCacheStore('database');
 
     $this->artisan('api-keys:check')
-        ->doesntExpectOutputToContain('does not increment atomically')
+        ->doesntExpectOutputToContain('only coordinates workers sharing its filesystem')
         ->doesntExpectOutputToContain('keeps attempt counters per process')
-        ->expectsOutputToContain('Attempt limiter: Laravel RateLimiter on the database cache store.')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the database cache store.')
         ->assertSuccessful();
 });
 

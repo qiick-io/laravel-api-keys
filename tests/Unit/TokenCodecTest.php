@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\GeneratedTokenData;
+use Qiick\ApiKeys\ParsedTokenData;
 use Qiick\ApiKeys\Testing\FixedEnvironment;
 use Qiick\ApiKeys\Testing\FixedRandomSource;
 use Qiick\ApiKeys\Tests\Support\RecordingLegacyTokenMatcher;
@@ -500,4 +501,15 @@ it('accepts a current digest only in a form match() can verify for its row', fun
     'short hex' => ['$sha512$v=1$'.hash('sha256', 'x'), 'sha512', 2, false],
     'trailing newline' => [hash('sha256', 'x')."\n", 'sha256', 2, false],
     'leading text' => ['x'.hash('sha256', 'x'), 'sha256', 2, false],
+]);
+
+it('marks arguments carrying token material as sensitive at each boundary', function (string $class, string $method, string $argument): void {
+    $parameters = new ReflectionMethod($class, $method)->getParameters();
+    $sensitive = array_filter($parameters, static fn (ReflectionParameter $parameter): bool => $parameter->name === $argument && $parameter->getAttributes(SensitiveParameter::class) !== []);
+
+    expect($sensitive)->toHaveCount(1);
+})->with([
+    [TokenCodecService::class, 'isUsableMatcherPrefix', 'token'],
+    [TokenCodecService::class, 'checksumFor', 'tokenWithoutChecksum'],
+    [ParsedTokenData::class, '__construct', 'secret'],
 ]);

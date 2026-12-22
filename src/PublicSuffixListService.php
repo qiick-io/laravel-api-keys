@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys;
 
 /**
- * @internal Answers "is this domain a public suffix?" from Mozilla's Public Suffix List.
+ * @internal Blocks wildcard bases that are public suffixes or shared registration parents.
  *
  * Used to refuse origin wildcards such as `*.co.uk` or `*.github.io`, where
  * anyone can register a sibling and inherit the key's origin restriction. The
@@ -32,7 +32,8 @@ final class PublicSuffixListService
             return false;
         }
 
-        if (isset($rules[$domain])) {
+        // A wildcard parent can have independently registered children.
+        if (isset($rules[$domain]) || isset($rules['*.'.$domain])) {
             return true;
         }
 

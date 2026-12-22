@@ -1,5 +1,19 @@
 # Upgrading
 
+## Unreleased
+
+- Review stored origin wildcards over domains with an active `*.domain` rule
+  in the bundled Public Suffix List. The wildcard now fails closed. Use
+  concrete origins or a subdomain under your control.
+- When renewing through `RotationService`, persist `RotationData::expiresAt`
+  and clear the three notice fields when `shouldResetExpiryNotice` is true.
+  See the [rotation example](README.md#rotation-product-persistence).
+- Validate `legacy_matchers` and `expiry.recipients` as lists. Set
+  `max_lifetime_days` between 1 and 36,500 or leave it unset. Rebuild cached
+  configuration after correcting settings.
+- Upgrade all workers sharing the quota store together. Custom cache stores
+  need shared locks or a custom `AttemptLimiterContract` binding.
+
 ## 1.0.0-rc.4
 
 From `1.0.0-rc.3`, run `composer update qiick/laravel-api-keys`. There are no

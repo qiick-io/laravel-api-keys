@@ -36,12 +36,20 @@ function realLimiterStore(string $storeName): Repository
     $store = match ($storeName) {
         'redis' => new RedisStore(
             new RedisManager(new Container, 'phpredis', [
-                'default' => ['host' => '127.0.0.1', 'port' => 6379, 'database' => 15],
+                'default' => [
+                    'host' => '127.0.0.1',
+                    'port' => (int) (getenv('API_KEYS_REDIS_PORT') ?: 6379),
+                    'database' => 15,
+                ],
             ]),
             'api-keys-limiter-store-test:',
         ),
         'memcached' => new MemcachedStore(
-            (new MemcachedConnector)->connect([['host' => '127.0.0.1', 'port' => 11211, 'weight' => 100]]),
+            (new MemcachedConnector)->connect([[
+                'host' => '127.0.0.1',
+                'port' => (int) (getenv('API_KEYS_MEMCACHED_PORT') ?: 11211),
+                'weight' => 100,
+            ]]),
             'api-keys-limiter-store-test:',
         ),
     };

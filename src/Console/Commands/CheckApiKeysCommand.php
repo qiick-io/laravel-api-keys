@@ -29,7 +29,7 @@ use Symfony\Component\Console\Formatter\OutputFormatter;
  * It re-validates the settings, checks that `app.timezone` is UTC, builds the
  * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on the null cache store (no
- * counters at all) and warns on the file store (not atomic across workers) and
+ * counters at all) and warns on the file store (local filesystem locks) and
  * on the array store outside tests. Boot deliberately skips the store so
  * artisan keeps working; run this command in the deploy pipeline.
  */
@@ -146,13 +146,13 @@ final class CheckApiKeysCommand extends Command
         }
 
         if ($store instanceof FileStore) {
-            $this->warn('The file cache store does not increment atomically: parallel workers can let more attempts through than the limits. In production use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
+            $this->warn('The file cache store only coordinates workers sharing its filesystem. For distributed workers use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
         }
 
         if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
             $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
         }
 
-        return "Laravel RateLimiter on the {$storeName} cache store.";
+        return "Fixed windows on the {$storeName} cache store.";
     }
 }

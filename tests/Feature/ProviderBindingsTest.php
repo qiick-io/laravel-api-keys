@@ -73,14 +73,13 @@ it('rejects unknown or malformed issuance algorithms at boot and resolution', fu
         ->and(fn () => freshBinding(TokenCodecService::class))->toThrow(InvalidArgumentException::class, 'api-keys.hash_algorithm');
 })->with(['SHA512', 'md5', null, 512]);
 
-it('takes legacy matchers as class names or instances, skipping anything else', function (): void {
+it('takes legacy matchers as class names or instances', function (): void {
     $cutOff = new DateTimeImmutable('2099-01-01T00:00:00Z');
     $otherMatcher = new RegexLegacyTokenMatcher('/^(?<prefix>zz_[A-Za-z0-9]{9})[A-Za-z0-9]{31}$/D', $cutOff);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle($cutOff));
     config([
         'api-keys.legacy.accept_until' => '2099-01-01T00:00:00Z',
-        // Junk first: a matcher list must skip it, never stop at it or keep it.
-        'api-keys.legacy_matchers' => [new stdClass, 42, RegexLegacyTokenMatcher::class, $otherMatcher],
+        'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class, $otherMatcher],
     ]);
 
     $codec = freshBinding(TokenCodecService::class);
@@ -114,8 +113,9 @@ it('refuses a legacy matcher class that is not a LegacyTokenMatcherContract', fu
         ->toThrow(InvalidArgumentException::class, 'api-keys.legacy_matchers entries must resolve to LegacyTokenMatcherContract instances.');
 });
 
-it('reads a legacy matcher list that is not an array as empty', function (): void {
+it('rejects a scalar legacy matcher list at resolution', function (): void {
     config(['api-keys.legacy_matchers' => 'not-a-list', 'api-keys.legacy.accept_until' => null]);
 
-    expect(freshBinding(TokenCodecService::class)->prefixOf('ek_ABCDEFGHI'.str_repeat('a', 31), new DateTimeImmutable))->toBeNull();
+    expect(fn () => freshBinding(TokenCodecService::class))
+        ->toThrow(InvalidArgumentException::class, 'api-keys.legacy_matchers must be a list of matcher classes or instances.');
 });

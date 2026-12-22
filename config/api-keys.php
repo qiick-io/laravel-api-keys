@@ -87,11 +87,9 @@ return [
     'resource_metadata_url' => env('API_KEYS_RESOURCE_METADATA_URL'),
 
     /*
-     * Cache store for the per-key limits and the failed-attempt limiter, counted
-     * with Laravel's RateLimiter. Null uses the default store. For production
-     * pick a store that increments atomically: redis, memcached, dynamodb, or
-     * database on MySQL/PostgreSQL. The file store is not atomic across
-     * workers and api-keys:check warns about it.
+     * Cache store for fixed quota and failed-attempt windows. Null uses the
+     * default store. Distributed workers need Redis, MySQL/PostgreSQL, or a
+     * store with shared locks, such as Memcached or DynamoDB.
      */
     'cache_store' => env('API_KEYS_CACHE_STORE'),
 
@@ -99,7 +97,7 @@ return [
      * Optional organisation max lifetime in days, enforced on rotation by the
      * default ConfigLifetimePolicy (a product binding of LifetimePolicyContract
      * replaces it). Unset disables it; any other value must be a whole number
-     * >= 1, or the app fails at boot. Not cast here, so a typo cannot
+     * between 1 and 36,500, or the app fails at boot. Not cast here, so a typo cannot
      * silently become another number.
      */
     'max_lifetime_days' => env('API_KEYS_MAX_LIFETIME_DAYS'),

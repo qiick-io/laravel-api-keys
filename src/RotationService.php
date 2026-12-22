@@ -64,6 +64,7 @@ final class RotationService
         }
 
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
+        $shouldResetExpiryNotice = $expiresAt != $record->expiresAt();
 
         if ($this->lifetimePolicy !== null) {
             LifetimeAssertionService::assertAllows($this->lifetimePolicy, $expiresAt, $now);
@@ -93,6 +94,8 @@ final class RotationService
                 tokenVersion: $issued->tokenVersion,
                 previousKeyPrefix: null,
                 hashAlgorithm: $issued->hashAlgorithm,
+                expiresAt: $expiresAt,
+                shouldResetExpiryNotice: $shouldResetExpiryNotice,
             );
         }
 
@@ -106,6 +109,8 @@ final class RotationService
             tokenVersion: $issued->tokenVersion,
             previousKeyPrefix: $canonical ? null : $keyPrefix,
             hashAlgorithm: $issued->hashAlgorithm,
+            expiresAt: $expiresAt,
+            shouldResetExpiryNotice: $shouldResetExpiryNotice,
         );
     }
 

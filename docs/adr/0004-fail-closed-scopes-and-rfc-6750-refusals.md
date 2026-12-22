@@ -14,7 +14,7 @@ Products answered the same API-key failures with different status codes and bodi
 
 ## Decision
 
-Scope sets fail closed on empty or unknown entries. Wire refusals follow one contract: `401 invalid_token` with `WWW-Authenticate: Bearer error="invalid_token"`; `403 insufficient_scope` with the required scope; `403 ip_not_allowed` with a stable error body. Activity written under a key carries `api_key_id`.
+Scope sets fail closed on empty or unknown entries. Wire refusals follow one contract: `401 invalid_token` with `WWW-Authenticate: Bearer error="invalid_token"`; `403 insufficient_scope` with the required scope. The authenticator also uses the generic `401 invalid_token` when no candidate passes the IP allowlist. Activity written under a key carries `api_key_id`.
 
 ## Alternatives considered
 

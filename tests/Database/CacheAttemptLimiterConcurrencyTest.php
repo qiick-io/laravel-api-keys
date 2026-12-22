@@ -34,6 +34,11 @@ function raceLimiterWorkers(array $operations, int $maxAttempts): array
     foreach ($operations as [$operation, $target]) {
         $command = [PHP_BINARY, __DIR__.'/../Support/attempt-limiter-worker.php', (string) limiterStoreUnderTest(), $operation, $target, (string) $maxAttempts, $startAt];
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+
+        if (! is_resource($process)) {
+            throw new RuntimeException('Could not start an attempt limiter test worker.');
+        }
+
         $processes[] = [$process, $pipes];
     }
 
@@ -67,6 +72,8 @@ beforeEach(function (): void {
 
     limiterWorker('forget', 'api-keys:v1:failures:v4:203.0.113.10');
     limiterWorker('forget', 'race:key');
+    limiterWorker('forget', 'api-keys:v1:key:race-quota');
+    limiterWorker('forget', 'api-keys:v1:key:race-quota:day');
 });
 
 /**
@@ -136,6 +143,28 @@ it('admits less than twice the limit per window on a per-key bucket', function (
     expect($admitted)->toBeGreaterThanOrEqual(10)->toBeLessThan(20)
         ->and(raceLimiterWorkers([['hit', 'race:key']], 10)[0])->toBe('0')
         ->and((int) limiterWorker('count', 'race:key'))->toBeGreaterThanOrEqual(10);
+});
+
+it('enforces a shared quota across successive parallel request batches', function (): void {
+    $limit = 5;
+    $outcomes = [];
+
+    foreach (range(1, 4) as $batch) {
+        array_push($outcomes, ...raceLimiterWorkers(array_fill(0, 20, ['quota', 'race-quota']), $limit));
+    }
+
+    $admitted = array_filter($outcomes, fn (string $outcome): bool => $outcome === '200');
+    $refused = array_diff($outcomes, $admitted);
+
+    expect($admitted)->toHaveCount($limit)
+        ->and($refused)->toHaveCount(count($outcomes) - $limit)
+        ->and(limiterWorker('count', 'api-keys:v1:key:race-quota:day'))->toBe((string) $limit)
+        ->and(limiterWorker('count', 'api-keys:v1:key:race-quota'))->toBe((string) $limit);
+
+    foreach ($refused as $response) {
+        expect($response)->toMatch('/^429:[0-9]+$/D')
+            ->and((int) substr($response, 4))->toBeBetween(86_300, 86_400);
+    }
 });
 
 it('ignores a decrement that arrives after the window expired', function (): void {

@@ -12,6 +12,7 @@ declare(strict_types=1);
  * pgsql (Laravel's database cache store, on the databases the CI smoke job starts).
  * Operations on the failed-attempt brake for an IP: guess (a failed guess) and
  * request / slow-request (a key that authenticates).
+ * Full authentication against a day quota: quota (prints the status and Retry-After).
  * Operations on a raw counter key: hit (give the attempt back when over max),
  * hit-short (hit with a one-second window), decrement, forget, and count
  * (prints the stored value, or "missing"). setup (re)creates Laravel's cache table.
@@ -27,8 +28,22 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Redis\RedisManager;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
+use Qiick\ApiKeys\ApiKeyUsageService;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
+use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\IpAllowlistService;
+use Qiick\ApiKeys\KeyContextData;
+use Qiick\ApiKeys\SystemClockService;
+use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
+use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
+use Qiick\ApiKeys\Testing\FakeKeyAuthorizer;
+use Qiick\ApiKeys\Testing\FixedEnvironment;
+use Qiick\ApiKeys\Testing\FixedRandomSource;
+use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
+use Qiick\ApiKeys\TokenCodecService;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -67,15 +82,16 @@ $limiter = new CacheAttemptLimiterService(new Repository($store));
 function attemptLimiterRaceDatabase(string $engine): Connection
 {
     $password = getenv('API_KEYS_CLAIM_PASSWORD') !== false ? (string) getenv('API_KEYS_CLAIM_PASSWORD') : 'password';
+    $port = (int) getenv('API_KEYS_CLAIM_PORT');
     $sqlitePath = sys_get_temp_dir().'/api-keys-limiter-race.sqlite';
     // Laravel resolves a missing SQLite file against base_path(), which a bare container lacks.
     touch($sqlitePath);
     $capsule = new Capsule;
     $capsule->addConnection(match ($engine) {
         'sqlite' => ['driver' => 'sqlite', 'database' => $sqlitePath, 'busy_timeout' => 10_000, 'journal_mode' => 'wal', 'transaction_mode' => 'IMMEDIATE'],
-        'mysql' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 3306, 'database' => 'api_keys_claim', 'username' => 'root', 'password' => $password],
-        'mariadb' => ['driver' => 'mariadb', 'host' => '127.0.0.1', 'port' => 3307, 'database' => 'api_keys_claim', 'username' => 'root', 'password' => $password],
-        'pgsql' => ['driver' => 'pgsql', 'host' => '127.0.0.1', 'port' => 5432, 'database' => 'api_keys_claim', 'username' => 'postgres', 'password' => $password],
+        'mysql' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => $port ?: 3306, 'database' => 'api_keys_claim', 'username' => 'root', 'password' => $password],
+        'mariadb' => ['driver' => 'mariadb', 'host' => '127.0.0.1', 'port' => $port ?: 3307, 'database' => 'api_keys_claim', 'username' => 'root', 'password' => $password],
+        'pgsql' => ['driver' => 'pgsql', 'host' => '127.0.0.1', 'port' => $port ?: 5432, 'database' => 'api_keys_claim', 'username' => 'postgres', 'password' => $password],
     });
 
     return $capsule->getConnection();
@@ -96,6 +112,18 @@ function createAttemptLimiterRaceTable(Connection $database): void
 }
 
 $maxAttempts = (int) $maxAttempts;
+
+$database?->getPdo();
+
+if ($store instanceof RedisStore) {
+    $store->connection();
+}
+
+$waitMicroseconds = (int) (((float) $startAt - microtime(true)) * 1_000_000);
+
+if ($waitMicroseconds > 0) {
+    usleep($waitMicroseconds);
+}
 
 echo match ($operation) {
     // A failed guess, as ApiKeyAuthenticationService handles it: refused early when the bucket is full, else counted.
@@ -126,6 +154,36 @@ echo match ($operation) {
         return 0;
     })(),
     'hit-short' => $limiter->hit($key, 1),
+    'quota' => (function () use ($limiter, $maxAttempts, $key): string {
+        putenv('QIICK_API_KEYS_ALLOW_FAKES=1');
+        $codec = new TokenCodecService(
+            productPrefix: 'tst',
+            environment: new FixedEnvironment(TokenEnvironmentEnum::Test),
+            random: new FixedRandomSource('isolated-database-quota-test-fixture'),
+        );
+        $issued = $codec->issue();
+        $record = (new InMemoryApiKeyRecord(id: $key, keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
+            ->withRateLimitPerMinute(1000)
+            ->withRateLimitPerDay($maxAttempts);
+        $authenticator = new ApiKeyAuthenticationService(
+            codec: $codec,
+            repository: new FakeApiKeyRepository([$record]),
+            authorizer: new FakeKeyAuthorizer,
+            vocabulary: new ArrayScopeVocabulary(['items:read']),
+            ipAllowlist: new IpAllowlistService,
+            usageRecorder: new ApiKeyUsageService,
+            clock: new SystemClockService,
+            attemptLimiter: $limiter,
+        );
+
+        try {
+            $authenticator->authenticate($issued->plainText, new KeyContextData(ip: '192.0.2.1', isPerimeterRequired: false));
+
+            return '200';
+        } catch (ApiKeyRejectionException $rejection) {
+            return $rejection->getStatusCode().':'.$rejection->render()->headers->get('Retry-After');
+        }
+    })(),
     'decrement' => (function () use ($limiter, $key): int {
         $limiter->decrement($key);
 

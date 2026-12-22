@@ -13,6 +13,8 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+Security: fixes GHSA-xv4f-7x24-x8gj
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Upgrade notes
@@ -28,7 +30,7 @@ were added; see UPGRADING.md.
   suffixes fail closed. See [the upgrade guidance](UPGRADING.md#every-release-public-suffix-list-refresh).
 
 <details>
-<summary>Public Suffix List rules added in this release</summary>
+<summary>Public Suffix List rules added and removed in this release</summary>
 
 **Plain rules**
 
@@ -76,6 +78,13 @@ were added; see UPGRADING.md.
 `*.loop32.app`, `*.sbox.sh`, `*.shared.atlassian-3p-us-gov-mod.com`,
 `*.shared.atlassian-3p.com`, `*.shared.atlassian-isolated-3p.com`, `*.strw.app`,
 `*.xver.run`.
+
+**Removed rules**
+
+`1kapp.com`, `adimo.co.uk`, `appchizi.com`, `applinzi.com`, `diadem.cloud`,
+`hercules-app.com`, `leapcell.app`, `leapcell.dev`, `leapcell.online`,
+`mircloud.host`, `mircloud.ru`, `mircloud.us`, `nett.to`, `ntdll.top`,
+`sinaapp.com`, `vipsinaapp.com`, `wafflecell.com`.
 
 </details>
 

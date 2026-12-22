@@ -165,3 +165,30 @@ it('is the AttemptLimiterContract the package binds by default', function (): vo
 
     expect(app(AttemptLimiterContract::class))->toBeInstanceOf(CacheAttemptLimiterService::class);
 });
+
+it('keeps the original deadline when a fully refunded bucket is charged again', function (string $store): void {
+    $this->freezeTime();
+    $limiter = cacheLimiter($store);
+    $limiter->hit('bucket', 60);
+    $this->travel(20)->seconds();
+    $limiter->decrement('bucket');
+
+    expect($limiter->hit('bucket', 3600))->toBe(1)
+        ->and($limiter->availableIn('bucket'))->toBe(40);
+
+    $this->travel(41)->seconds();
+
+    expect($limiter->hit('bucket', 3600))->toBe(1)
+        ->and($limiter->availableIn('bucket'))->toBe(3600);
+})->with('in-process stores');
+
+it('does not apply an old reservation refund to a new window', function (string $store): void {
+    $this->freezeTime();
+    $limiter = cacheLimiter($store);
+    $oldWindow = $limiter->charge('bucket', 2, 1);
+    $this->travel(3)->seconds();
+    $limiter->charge('bucket', 60, 1);
+    $limiter->refund('bucket', $oldWindow['deadline']);
+
+    expect($limiter->charge('bucket', 60, 1))->toMatchArray(['count' => 2, 'retryAfter' => 60]);
+})->with('in-process stores');

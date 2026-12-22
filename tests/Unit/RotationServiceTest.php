@@ -40,6 +40,24 @@ function rotationRecord(TokenCodecService $codec, ?DateTimeImmutable $now = null
     );
 }
 
+it('returns the expiry and instructs the product to reset notices only on renewal', function (int $graceHours): void {
+    $codec = rotationCodec();
+    $now = new DateTimeImmutable('2026-01-15 12:00:00 UTC');
+    $clock = new FixedClock($now);
+    $expiry = $now->modify('+3 days');
+    $renewedExpiry = $now->modify('+90 days');
+    $record = rotationRecord($codec)->withExpiresAt($expiry);
+    $service = new RotationService;
+
+    $renewed = $service->rotate($record, $codec, $clock, $graceHours, $renewedExpiry);
+    $unchanged = $service->rotate($record, $codec, $clock, $graceHours, clone $expiry);
+
+    expect($renewed->expiresAt)->toBe($renewedExpiry)
+        ->and($renewed->shouldResetExpiryNotice)->toBeTrue()
+        ->and($unchanged->expiresAt)->toEqual($expiry)
+        ->and($unchanged->shouldResetExpiryNotice)->toBeFalse();
+})->with([0, 24]);
+
 it('normalizes invalid, negative, and above-max grace hours to zero (A4)', function (): void {
     expect(RotationService::normalizeGraceHours(24))->toBe(24)
         ->and(RotationService::normalizeGraceHours(0))->toBe(0)

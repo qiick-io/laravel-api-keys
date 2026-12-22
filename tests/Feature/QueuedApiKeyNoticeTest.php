@@ -67,6 +67,26 @@ it('sends queueable notices through the notification fake and reports them as se
         ->and(cache()->has(LegacyCutoffService::warningKey($legacy->publicId(), $deadline)))->toBeTrue();
 });
 
+it('reports zero sent when a queued sync notice could not acquire its claim', function (bool $shouldDispatchAfterCommit): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-11-01T00:00:00Z');
+    $record = new InMemoryApiKeyRecord(expiresAt: $now->modify('+3 days'));
+    $repository = new FakeApiKeyRepository([$record], $now);
+    expect($repository->claimExpiryNotice($record, $now, 900, str_repeat('a', 32)))->toBeTrue();
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ClockContract::class, new FixedClock($now));
+    app()->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver([new stdClass]));
+    config([
+        'queue.default' => 'inline-notices',
+        'queue.connections.inline-notices' => ['driver' => 'sync', 'after_commit' => $shouldDispatchAfterCommit],
+        'api-keys.expiry.notification' => QueuedApiKeyNoticeNotification::class,
+    ]);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and(Artisan::output())->toContain('Expiry notices sent: 0', 'Expiry notices queued: 0');
+    Notification::assertNothingSent();
+})->with([false, true]);
+
 it('retries an exhausted queued notice on a later run and deduplicates jobs after delivery', function (bool $isLegacyWarning, string $sentEvent): void {
     config([
         'cache.default' => 'array',

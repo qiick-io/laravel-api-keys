@@ -96,9 +96,9 @@ it('leaves the name out of the expiry mail when the display name is empty or inv
 it('shows the name as literal text, so it cannot add a link or a heading to the mail', function (): void {
     $record = notifiedRecord("[Renew now](https://evil.example)\n# Urgent");
     $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
-    $html = (string) Markdown::parse($mail->introLines[1]);
+    $html = view($mail->view['html'], $mail->data())->render();
 
-    expect($mail->introLines[1])->toBe('Name: \[Renew now\]\(https://evil\.example\) \# Urgent')
+    expect($mail->introLines[1])->toBe('Name: [Renew now](https://evil.example) # Urgent')
         ->and($html)->not->toContain('<a ')
         ->and($html)->not->toContain('<h1')
         ->and($html)->toContain('[Renew now](https://evil.example) # Urgent');
@@ -119,3 +119,15 @@ it('serialises an identifier and renders the name only after the notice is resto
     expect($restored->toMail(new stdClass)->introLines)->toContain('Key ID: '.$record->publicId())
         ->and($restored->toArray(new stdClass)['key_prefix'])->toBeNull();
 })->with([ApiKeyExpiringNotification::class, ApiKeyLegacyFormatWarningNotification::class]);
+
+it('renders name punctuation literally in each MIME part', function (): void {
+    $record = notifiedRecord('ci-deploy (prod) v1.2 <b> & ops');
+    $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00Z')))->toMail(new stdClass);
+    $data = $mail->data();
+    $markdown = app(Markdown::class);
+    $html = $mail->view ? view($mail->view['html'], $data)->render() : (string) $markdown->render($mail->markdown, $data);
+    $text = $mail->view ? view($mail->view['text'], $data)->render() : (string) $markdown->renderText($mail->markdown, $data);
+
+    expect($text)->toContain('Name: ci-deploy (prod) v1.2 <b> & ops')
+        ->and($html)->toContain('Name: ci-deploy (prod) v1.2 &lt;b&gt; &amp; ops');
+});

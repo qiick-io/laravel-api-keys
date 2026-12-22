@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository as CacheRepository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
@@ -12,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\ApiKeyAuthenticationService;
 use Qiick\ApiKeys\ApiKeyUsageService;
 use Qiick\ApiKeys\AuthorizationDecisionData;
+use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -162,6 +165,7 @@ it('passes a bounded UTF-8 user agent and UTC timestamp to the usage adapter', f
     expect($repository->recordedUsages[0]['userAgent'])->toBe($expected)
         ->and($repository->recordedUsages[0]['usedAt']->format(DateTimeInterface::ATOM))->toBe('2026-03-29T02:30:00+00:00');
 })->with([
+    'short ASCII' => ['Example client', 'Example client'],
     'long ASCII' => [str_repeat('A', 5000), str_repeat('A', 512)],
     'multibyte' => [str_repeat('é', 513), str_repeat('é', 512)],
     'invalid UTF-8' => ["agent\xFF", null],
@@ -2062,3 +2066,55 @@ it('refuses an unbound key when the product builds the context with defaults', f
     expect(fn () => $auth->authenticate($token, $context, ScopeData::tryFromString('items:write')))
         ->toThrow(fn (ApiKeyRejectionException $exception) => expect($exception->errorCode())->toBe('invalid_token'));
 })->with([true, false]);
+
+it('uses the refusing cache window deadline and refunds only its earlier reservation', function (bool $hasRolledOver): void {
+    $this->freezeTime();
+    $store = new ArrayStore;
+    $cache = Mockery::mock(CacheRepository::class, [$store])->makePartial();
+    $limiter = new CacheAttemptLimiterService($cache);
+    $limiter->charge('day', 86_400, 1);
+    $cache->shouldReceive('many')->with(['day', 'day:timer'])->once()
+        ->andReturnUsing(function (array $keys) use ($store, $limiter, $hasRolledOver): array {
+            if ($hasRolledOver) {
+                $this->travel(61)->seconds();
+                $limiter->charge('minute', 60, 2);
+            }
+
+            return $store->many($keys);
+        });
+    ['auth' => $auth, 'token' => $token] = authenticator([
+        'limiter' => $limiter,
+        'authorizer' => (new FakeKeyAuthorizer)->withRateLimits([
+            new RateLimitDecisionData('minute', 2, 60),
+            new RateLimitDecisionData('day', 1, 86_400),
+        ]),
+    ]);
+
+    expect(fn () => $auth->authenticate($token, keyContext()))->toThrow(function (ApiKeyRejectionException $exception) use ($hasRolledOver): void {
+        expect($exception->getStatusCode())->toBe(429)
+            ->and($exception->render()->headers->get('Retry-After'))->toBe($hasRolledOver ? '86339' : '86400');
+    });
+    expect($cache->get('minute'))->toBe($hasRolledOver ? 1 : 0)
+        ->and($cache->get('day'))->toBe(1);
+})->with([false, true]);
+
+it('reports a quota refund failure and keeps the selected refusal', function (): void {
+    $limiter = Mockery::mock(AttemptLimiterContract::class);
+    $limiter->expects('hit')->with('minute', 60)->andReturn(2);
+    $limiter->expects('availableIn')->with('minute')->andReturn(31);
+    $failure = new RuntimeException('Cache refund failed.');
+    $limiter->expects('decrement')->with('minute')->andThrow($failure);
+    $reported = [];
+    ['auth' => $auth, 'token' => $token] = authenticator([
+        'limiter' => $limiter,
+        'authorizer' => (new FakeKeyAuthorizer)->withRateLimits([new RateLimitDecisionData('minute', 1, 60)]),
+        'exceptionReporter' => function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        },
+    ]);
+
+    expect(fn () => $auth->authenticate($token, keyContext()))->toThrow(function (ApiKeyRejectionException $exception): void {
+        expect($exception->getStatusCode())->toBe(429);
+    });
+    expect($reported)->toBe([$failure]);
+});

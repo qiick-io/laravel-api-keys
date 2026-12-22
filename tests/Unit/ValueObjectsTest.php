@@ -56,7 +56,8 @@ it('shows a rotation without its secrets, with or without a grace window', funct
             'previousKeyValidUntil' => null,
             'previousKeyPrefix' => null,
             'tokenVersion' => TokenCodecService::DEFAULT_TOKEN_VERSION,
-        ]);
+        ])
+        ->and($withoutGrace->shouldResetExpiryNotice)->toBeFalse();
 });
 
 it('keeps a 60-second window by default and accepts a one-second window', function (): void {

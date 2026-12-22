@@ -8,6 +8,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Notifications\Notification as LaravelNotification;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -83,9 +84,42 @@ it('reports zero sent when a queued sync notice could not acquire its claim', fu
     ]);
 
     expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
-        ->and(Artisan::output())->toContain('Expiry notices sent: 0', 'Expiry notices queued: 0');
+        ->and(Artisan::output())->toContain('Expiry notices sent: 0', 'Expiry notices queued: 0')
+        ->not->toContain('notification_failed');
     Notification::assertNothingSent();
 })->with([false, true]);
+
+it('reports a sync notice deferred by an open transaction as queued until commit', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-11-01T00:00:00Z');
+    $record = new InMemoryApiKeyRecord(expiresAt: $now->modify('+3 days'));
+    $repository = new FakeApiKeyRepository([$record], $now);
+    app()->instance(ApiKeyRepositoryContract::class, $repository);
+    app()->instance(ClockContract::class, new FixedClock($now));
+    $recipient = new class
+    {
+        use Notifiable;
+
+        public function getKey(): int
+        {
+            return 1;
+        }
+    };
+    app()->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver([$recipient]));
+    config([
+        'queue.default' => 'inline-notices',
+        'queue.connections.inline-notices' => ['driver' => 'sync', 'after_commit' => true],
+        'api-keys.expiry.notification' => QueuedApiKeyNoticeNotification::class,
+    ]);
+
+    DB::transaction(function (): void {
+        expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+            ->and(Artisan::output())->toContain('Expiry notices sent: 0', 'Expiry notices queued: 1');
+        Notification::assertNothingSent();
+    });
+
+    expect($repository->findByPublicId($record->publicId())?->expiryNotifiedAt())->toEqual($now);
+});
 
 it('retries an exhausted queued notice on a later run and deduplicates jobs after delivery', function (bool $isLegacyWarning, string $sentEvent): void {
     config([
@@ -208,10 +242,27 @@ it('skips queued notices whose eligibility changed before the worker ran', funct
 
     $repository = new FakeApiKeyRepository($records, $now);
     app()->instance(ApiKeyRepositoryContract::class, $repository);
-    app()->instance(ClockContract::class, new FixedClock($now));
-    app()->instance(ExpiryRecipientResolverContract::class, new FakeExpiryRecipientResolver(
+    $clock = new FixedClock($now);
+    app()->instance(ClockContract::class, $clock);
+    $resolver = new FakeExpiryRecipientResolver(
         $change === 'missing recipients' ? [] : [new stdClass],
-    ));
+    );
+
+    if ($change === 'deadline elapsed' || $change === 'deadline reached during recipient lookup') {
+        $resolver = Mockery::mock(ExpiryRecipientResolverContract::class);
+
+        if ($change === 'deadline elapsed') {
+            $resolver->shouldNotReceive('recipientsFor');
+        } else {
+            $resolver->expects('recipientsFor')->andReturnUsing(function () use ($clock, $deadline): array {
+                $clock->set($deadline);
+
+                return [new stdClass];
+            });
+        }
+    }
+
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
     config(['api-keys.legacy.accept_until' => ($change === 'changed cut-off' ? $deadline->modify('+1 day') : $deadline)->format(DateTimeInterface::ATOM)]);
     Event::fake([ApiKeyExpiryNoticeSentEvent::class, ApiKeyLegacyFormatWarningSentEvent::class]);
 
@@ -234,6 +285,7 @@ it('skips queued notices whose eligibility changed before the worker ran', funct
     'revoked key',
     'OAuth grant',
     'deadline elapsed',
+    'deadline reached during recipient lookup',
     'changed expiry',
     'converted key',
     'changed cut-off',

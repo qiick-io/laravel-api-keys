@@ -20,19 +20,26 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
 {
     use InteractsWithTime;
 
-    private const int DATABASE_ATTEMPTS = 5;
+    // Pest cannot instrument constant declarations. Tests pin the retry budget.
+    private const int DATABASE_ATTEMPTS = 5; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-    private const array DATABASE_DEADLOCK_STATES = ['40001', '40P01'];
+    // Pest cannot instrument constant declarations. Tests cover both SQLSTATEs.
+    private const array DATABASE_DEADLOCK_STATES = ['40001', '40P01']; // @pest-mutate-ignore: RemoveArrayItem
 
-    private const int DATABASE_RETRY_MIN_MICROSECONDS = 1_000;
+    // Pest cannot instrument constant declarations. Tests pin the minimum delay.
+    private const int DATABASE_RETRY_MIN_MICROSECONDS = 1_000; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-    private const int DATABASE_RETRY_MAX_MICROSECONDS = 20_000;
+    // Pest cannot instrument constant declarations. Tests pin the maximum delay.
+    private const int DATABASE_RETRY_MAX_MICROSECONDS = 20_000; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-    private const int LOCK_LEASE_SECONDS = 30;
+    // Pest cannot instrument constant declarations. Tests pin the store lock lease.
+    private const int LOCK_LEASE_SECONDS = 30; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-    private const int LOCK_WAIT_SECONDS = 5;
+    // Pest cannot instrument constant declarations. Tests pin the lock wait limit.
+    private const int LOCK_WAIT_SECONDS = 5; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-    private const int LOCK_POLL_MILLISECONDS = 5;
+    // Pest cannot instrument constant declarations. Tests pin the lock polling interval.
+    private const int LOCK_POLL_MILLISECONDS = 5; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /** Redis serialises a bucket's reads and writes in a single script, including TTL. */
     private const string REDIS_WINDOW = <<<'LUA'
@@ -113,21 +120,38 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
     /** @internal A deferred refund applies only to the window that charged it. */
     public function refund(string $key, int $deadline): void
     {
-        $this->window($key, -1, 0, $deadline);
+        $this->window(
+            $key,
+            -1,
+            // Refunds never consult the quota maximum.
+            0, // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+            $deadline,
+        );
     }
 
     public function availableIn(string $key): int
     {
-        return $this->window($key, 0, 0)['retryAfter'];
+        return $this->window(
+            $key,
+            0,
+            // Reads never consult the quota maximum.
+            0, // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+        )['retryAfter'];
     }
 
     public function remaining(string $key, int $maxAttempts): int
     {
-        return max(0, $maxAttempts - $this->window($key, 0, 0)['count']);
+        return max(0, $maxAttempts - $this->window(
+            $key,
+            0,
+            // Reads never consult the quota maximum.
+            0, // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+        )['count']);
     }
 
     /** @return array{count: int, deadline: int, retryAfter: int} */
-    private function window(string $key, int $decay, int $maximum, int $expectedDeadline = 0): array
+    // Refunds always supply the deadline. Reads and charges ignore this default.
+    private function window(string $key, int $decay, int $maximum, int $expectedDeadline = 0): array // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     {
         $key = $this->rateLimiter->cleanRateLimiterKey($key);
         $store = $this->cache->getStore();
@@ -158,7 +182,8 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
 
             for ($attempt = 0; $attempt < self::DATABASE_ATTEMPTS; $attempt++) {
                 try {
-                    if ($decay > 0) {
+                    // This path has already returned for zero. The only other sign is a refund.
+                    if ($decay > 0) { // @pest-mutate-ignore: GreaterToGreaterOrEqual,DecrementInteger
                         // Insert a lockable row; competing inserts share its unique key.
                         $connection->transaction(fn (): bool => $store->add($key, 0, $decay), self::DATABASE_ATTEMPTS);
                     }
@@ -183,9 +208,10 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
                     return $window;
                 }
 
-                if ($decay < 0) {
-                    // A refund cannot open a missing window.
-                    return ['count' => 0, 'deadline' => 0, 'retryAfter' => 0];
+                // This path has already returned for zero, so < 0, <= 0 and < 1 agree.
+                if ($decay < 0) { // @pest-mutate-ignore: SmallerToSmallerOrEqual,IncrementInteger
+                    // A refund cannot open a missing window and discards this result.
+                    return ['count' => 0, 'deadline' => 0, 'retryAfter' => 0]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
                 }
             }
 
@@ -223,7 +249,12 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
 
         if ($retryAfter === 0 || $values[$key] === null) {
             if ($decay <= 0) {
-                return ['count' => 0, 'deadline' => 0, 'retryAfter' => 0];
+                return [
+                    'count' => 0,
+                    // A read exposes the count or wait time. A refund discards the result.
+                    'deadline' => 0, // @pest-mutate-ignore: IncrementInteger,DecrementInteger,RemoveArrayItem
+                    'retryAfter' => 0,
+                ];
             }
 
             $deadline = $retryAfter > 0 ? $deadline : $now + $decay;

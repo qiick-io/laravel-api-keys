@@ -9,6 +9,7 @@ use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Support\Sleep;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\Tests\Support\RacedRefundCacheRepository;
 
@@ -169,6 +170,13 @@ it('fails loudly when memcached cannot be reached', function (): void {
         'api-keys-limiter-store-test:',
     ));
 
-    expect(fn () => (new CacheAttemptLimiterService($unreachable))->hit('bucket'))
-        ->toThrow(LockTimeoutException::class);
+    $this->freezeTime();
+    Sleep::fake(syncWithCarbon: true);
+
+    try {
+        expect(fn () => (new CacheAttemptLimiterService($unreachable))->hit('bucket'))
+            ->toThrow(LockTimeoutException::class);
+    } finally {
+        Sleep::fake(false);
+    }
 });

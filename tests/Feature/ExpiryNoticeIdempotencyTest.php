@@ -15,6 +15,7 @@ use Qiick\ApiKeys\Contracts\RandomSourceContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Events\ApiKeyExpiryNoticeSentEvent;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
+use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\FakeExpiryRecipientResolver;
@@ -115,6 +116,29 @@ it('continues the notice run when a recipient resolver fails for one key', funct
         ->and(Artisan::output())->toContain('Expiry notices sent: 1')->not->toContain('private recipient details')
         ->and($repository->findByPublicId($first->publicId())?->expiryNotifiedAt())->toBeNull()
         ->and($repository->findByPublicId($second->publicId())?->expiryNotifiedAt())->not->toBeNull();
+});
+
+it('continues legacy warnings after reporting a failed recipient lookup without private details', function (): void {
+    Notification::fake();
+    $now = new DateTimeImmutable('2026-01-10T12:00:00Z');
+    $first = expiringRecord('e1')->withExpiresAt(null)->withTokenVersion(0);
+    $second = expiringRecord('e2')->withExpiresAt(null)->withTokenVersion(0);
+    [$repository, $recipient] = bindExpiryNoticeCommand($first, $now);
+    $repository->setRecords([$first, $second]);
+    config(['api-keys.legacy.accept_until' => '2026-01-11T12:00:00Z', 'api-keys.legacy.warn_days_before' => 7]);
+
+    $resolver = Mockery::mock(ExpiryRecipientResolverContract::class);
+    $resolver->expects('recipientsFor')->with($first, Mockery::any())->andThrow(new RuntimeException('private recipient details'));
+    $resolver->expects('recipientsFor')->with($second, Mockery::any())->andReturn([$recipient]);
+    app()->instance(ExpiryRecipientResolverContract::class, $resolver);
+
+    expect(Artisan::call('api-keys:notify-expiring'))->toBe(0)
+        ->and(Artisan::output())->toContain(
+            'Legacy-format warning failed for '.$first->publicId().': notification_failed (RuntimeException)',
+            'Legacy-format warnings sent: 1',
+        )->not->toContain('private recipient details');
+    Notification::assertSentTo($recipient, ApiKeyLegacyFormatWarningNotification::class,
+        fn (ApiKeyLegacyFormatWarningNotification $notification): bool => $notification->apiKeyId === $second->publicId());
 });
 
 it('notifies a renewed key again when its new expiry approaches', function (): void {

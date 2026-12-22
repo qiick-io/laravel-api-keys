@@ -37,6 +37,18 @@ it('rejects invalid matcher, recipient and lifetime configuration at boot', func
     ['api-keys.max_lifetime_days', PHP_INT_MAX],
 ]);
 
+it('accepts the maximum key lifetime and reports the supported range for a longer one', function (): void {
+    config(['api-keys.max_lifetime_days' => 36_500]);
+    bootApiKeysProvider();
+
+    config(['api-keys.max_lifetime_days' => 36_501]);
+    expect(bootApiKeysProvider(...))->toThrow(function (InvalidArgumentException $exception): void {
+        expect($exception->getMessage())->toBe(
+            'api-keys.max_lifetime_days (API_KEYS_MAX_LIFETIME_DAYS) must be a whole number of days between 1 and 36500, or unset to disable.',
+        );
+    });
+});
+
 it('fails boot, naming the key and its variable, when a number read from the environment is not a whole number', function (string $key, string $envName, mixed $configured, int $minimum): void {
     config([$key => $configured]);
 

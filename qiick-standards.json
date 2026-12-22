@@ -5,7 +5,7 @@
     "package": true,
     "erasure": true,
     "conventions": {
-        "adopted": ["F36", "F37", "F41", "F44", "F45"],
+        "adopted": ["F36", "F37", "F41", "F43", "F44", "F45"],
         "divergences": {
             "F11": {
                 "reason": "The pinned app-ui checker requires the owned rate_limit_exceeded entry in the emitted-code table and rejects it there because it has replacedBy. Keep the table limited to emitted codes. Remove this exception when the checker skips replaced codes in its required entries.",

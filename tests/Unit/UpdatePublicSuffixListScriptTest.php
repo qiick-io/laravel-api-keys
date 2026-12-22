@@ -70,3 +70,13 @@ it('writes a complete list', function (): void {
     expect($rules)->toHaveKey('github.io')
         ->and(count($rules))->toBe(1501);
 });
+
+it('writes the upstream commit and fetch date into the formatted snapshot', function (): void {
+    $upstreamCommit = '0123456789abcdef0123456789abcdef01234567';
+    $list = "// COMMIT: {$upstreamCommit}\r\n".realisticPublicSuffixList(1500);
+
+    expect(runPublicSuffixListUpdate($list, $this->target))->toBe(0)
+        ->and(file_get_contents($this->target))
+        ->toMatch('/^\/\/ Fetched: \d{4}-\d{2}-\d{2}$/m')
+        ->toContain("\n// Upstream commit: {$upstreamCommit}\n\nreturn [\n    'github.io' => true,\n");
+});

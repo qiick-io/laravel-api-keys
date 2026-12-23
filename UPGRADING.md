@@ -1,5 +1,41 @@
 # Upgrading
 
+## 1.0.0-rc.7
+
+From `1.0.0-rc.6`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
+
+This release fixes [GHSA-q7j7-787f-6jrg](https://github.com/qiick-io/laravel-api-keys/security/advisories/GHSA-q7j7-787f-6jrg).
+
+**Review stored IP allowlists before you upgrade.** An IPv4-mapped entry with
+prefix `/96`, such as `::ffff:0:0/96`, used to match every IPv4 client. It is
+now invalid, and an allowlist that holds one denies its key from every address.
+List the keys to correct with the installed version, for example in
+`php artisan tinker`:
+
+```php
+$ips = new Qiick\ApiKeys\IpAllowlistService;
+
+App\Models\ApiKey::query()->whereNotNull('ip_allowlist')->get()
+    ->filter(fn ($key) => collect($key->ip_allowlist)->contains(
+        fn ($entry) => is_string($entry) && str_ends_with($entry, '/96') && str_contains($entry, ':')
+            && strlen((string) $ips->packed(substr($entry, 0, -3))) === 4,
+    ))
+    ->pluck('ip_allowlist', 'key_prefix');
+```
+
+Replace each entry with the IPv4 addresses or ranges the key needs. Write
+`0.0.0.0/0` only if every IPv4 address must be allowed. Mapped prefixes longer
+than `/96` still work.
+
+- `api-keys:notify-expiring` exits 1 when expiry notices or legacy-format
+  warnings were due and every one of them failed. If you use the default
+  notifications, create Laravel's `notifications` table
+  (`php artisan make:notifications-table`, then `php artisan migrate`).
+- `api-keys:check` warns when quotas are counted on a file SQLite database
+  without locking settings. Set `transaction_mode` to `IMMEDIATE` and a
+  `busy_timeout` on that connection.
+
 ## 1.0.0-rc.6
 
 From `1.0.0-rc.5`, run `composer update qiick/laravel-api-keys`. There are no

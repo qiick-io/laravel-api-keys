@@ -87,6 +87,12 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
         $this->rateLimiter = new RateLimiter($cache);
     }
 
+    /** @internal The deploy check inspects the same repository that counts quotas. */
+    public function cacheRepository(): Repository
+    {
+        return $this->cache;
+    }
+
     public function hit(string $key, int $decaySeconds = RateLimitDecisionData::MINUTE_WINDOW_SECONDS): int
     {
         return $this->charge($key, $decaySeconds, PHP_INT_MAX)['count'];
@@ -154,7 +160,7 @@ final class CacheAttemptLimiterService implements AttemptLimiterContract
     private function window(string $key, int $decay, int $maximum, int $expectedDeadline = 0): array // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     {
         $key = $this->rateLimiter->cleanRateLimiterKey($key);
-        $store = $this->cache->getStore();
+        $store = $this->cacheRepository()->getStore();
 
         if ($store instanceof RedisStore) {
             $connection = $store->connection();

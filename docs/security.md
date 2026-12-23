@@ -1,7 +1,10 @@
 # Attempt limits on the product’s cache store
 
-`CacheAttemptLimiterService` counts on `api-keys.cache_store`, using the Laravel
-default cache store when the setting is null. The first charge sets the window
+By default, `CacheAttemptLimiterService` counts on `api-keys.cache_store`, using
+the Laravel default cache store when the setting is null. An application can
+bind the limiter to a different cache repository. `api-keys:check` inspects
+the repository the limiter holds, following memoized and failover stores to
+their backing stores. The first charge sets the window
 expiry. Later charges and refunds preserve that deadline. A full quota bucket
 refuses further reservations, and any reservations from earlier buckets in
 that request are refunded only while their original windows are live.
@@ -15,10 +18,10 @@ failure and the response remains HTTP 429.
 | --- | --- |
 | Redis | A single Lua operation reads and updates the counter and TTL. |
 | Database on MySQL or PostgreSQL | A cache row lock serialises bucket updates. Use the writer connection and keep quota accounting outside an application transaction that might roll back. |
-| Database on SQLite | Use `transaction_mode => 'IMMEDIATE'` on PHP 8.4+ and a `busy_timeout` for concurrent writes. |
+| Database on SQLite | Use `transaction_mode => 'IMMEDIATE'` on PHP 8.4+ and a `busy_timeout` for concurrent writes. `api-keys:check` warns if the database is `:memory:`. |
 | Memcached and DynamoDB | A cache lock serialises changes. Use a shared store and keep store operations within the lock lease. |
 | File | Workers must share the same lock filesystem. `api-keys:check` warns. |
-| Array | Per-process counters for tests. `api-keys:check` warns outside tests. |
+| Array | Per-process counters. `api-keys:check` fails when the Laravel environment is exactly `production`, is silent in `testing`, and warns in other environments. |
 | Null | Keeps no counters. `api-keys:check` fails. |
 
 A custom store can supply a shared Laravel cache lock or bind its own

@@ -13,6 +13,13 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Fixed
+
+- `api-keys:check` validates the store the cache limiter actually uses,
+  including memoized and nested failover stores. It rejects `array` in
+  `production` and `null` in every environment. It warns about `file` and
+  in-memory SQLite stores.
+
 ## [1.0.0-rc.5] - 2026-12-22
 
 Security: fixes GHSA-xv4f-7x24-x8gj

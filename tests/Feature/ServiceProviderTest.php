@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Repository as CacheRepositoryContract;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
@@ -30,6 +31,16 @@ use Qiick\ApiKeys\TokenCodecService;
 
 mutates(ApiKeysServiceProvider::class);
 mutates(CheckApiKeysCommand::class);
+
+enum QuotaCacheStoreEnum: string
+{
+    case File = 'file';
+}
+
+enum NumberedQuotaCacheStoreEnum: int
+{
+    case File = 1;
+}
 
 beforeEach(function (): void {
     Schema::create('users', static function (Blueprint $table): void {
@@ -356,12 +367,12 @@ it('fails at boot on an api-keys.cache_store that is not a store name', function
 })->with(['', 0, false]);
 
 it('fails api-keys:check on the null cache store, which would switch the limits off', function (): void {
-    config(['cache.stores.none' => ['driver' => 'null'], 'api-keys.cache_store' => 'none']);
-    app()->forgetInstance(AttemptLimiterContract::class);
+    app()->detectEnvironment(fn (): string => 'production');
+    useDefaultCacheStore('null');
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The null cache store keeps no attempt counters')
-        ->assertFailed();
+        ->assertExitCode(1);
 });
 
 it('fails api-keys:check when the attempt store has no locks', function (): void {
@@ -370,11 +381,12 @@ it('fails api-keys:check when the attempt store has no locks', function (): void
     useDefaultCacheStore('unlocked');
 
     $this->artisan('api-keys:check')
-        ->expectsOutputToContain('The unlocked cache store cannot lock attempt windows')
+        ->expectsOutputToContain('The unnamed cache store cannot lock attempt windows')
         ->assertFailed();
 });
 
 it('warns from api-keys:check on the file cache store, which is not atomic across workers', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
     config(['cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
     useDefaultCacheStore('file');
 
@@ -385,7 +397,7 @@ it('warns from api-keys:check on the file cache store, which is not atomic acros
         ->assertSuccessful();
 });
 
-it('warns from api-keys:check on the array cache store outside tests only', function (): void {
+it('allows the array quota store in tests and warns in other non-production environments', function (string $environment): void {
     useDefaultCacheStore('array');
 
     $this->artisan('api-keys:check')
@@ -393,19 +405,135 @@ it('warns from api-keys:check on the array cache store outside tests only', func
         ->expectsOutputToContain('Attempt limiter: Fixed windows on the array cache store.')
         ->assertSuccessful();
 
-    app()->detectEnvironment(fn (): string => 'production');
+    app()->detectEnvironment(fn (): string => $environment);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The array cache store keeps attempt counters per process')
         ->assertSuccessful();
+})->with(['staging', 'prod']);
+
+it('fails api-keys:check when the production quota store uses the array driver', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    useDefaultCacheStore('array');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Set api-keys.cache_store to a shared store.')
+        ->assertExitCode(1);
 });
 
-it('raises no store warning on an atomic store', function (): void {
+it('fails api-keys:check when a production quota failover uses an unsuitable backing store', function (string $driver, string $problem, string $fallback): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    config([
+        'cache.stores.quota-failover' => ['driver' => 'failover', 'stores' => ['database', $fallback]],
+        'cache.stores.nested-failover' => ['driver' => 'failover', 'stores' => ['database', 'quota-fallback']],
+        'cache.stores.quota-fallback' => ['driver' => $driver],
+        'api-keys.cache_store' => 'quota-failover',
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain($problem)
+        ->assertExitCode(1);
+})->with([
+    'array' => ['array', 'The array cache store keeps attempt counters per process'],
+    'null' => ['null', 'The null cache store keeps no attempt counters'],
+])->with([
+    'direct fallback' => 'quota-fallback',
+    'nested fallback' => 'nested-failover',
+]);
+
+it('warns from api-keys:check about a file store in a nested quota failover', function (UnitEnum $backingStore): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    $fileStore = ['driver' => 'file', 'path' => sys_get_temp_dir().'/api-keys-cache-store-test'];
+    config([
+        'cache.stores.file' => $fileStore,
+        'cache.stores.1' => $fileStore,
+        'cache.stores.quota-failover' => ['driver' => 'failover', 'stores' => ['database', 'nested-failover']],
+        'cache.stores.nested-failover' => ['driver' => 'failover', 'stores' => [$backingStore]],
+    ]);
+    useDefaultCacheStore('quota-failover');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The file cache store only coordinates workers sharing its filesystem.')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the quota-failover cache store.')
+        ->assertSuccessful();
+})->with([QuotaCacheStoreEnum::File, NumberedQuotaCacheStoreEnum::File]);
+
+it('fails api-keys:check on an invalid quota failover chain', function (array $stores, string $problem): void {
+    config(['cache.stores.quota-failover' => ['driver' => 'failover', 'stores' => $stores]]);
+    useDefaultCacheStore('quota-failover');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain($problem)
+        ->assertExitCode(1);
+})->with([
+    'cycle' => [['quota-failover'], 'The quota cache stores form a cycle'],
+    'empty' => [[], 'The quota-failover cache store has no backing stores'],
+    'null member' => [[null], 'The quota-failover cache store must list named backing stores'],
+]);
+
+it('fails api-keys:check when an application binds the cache limiter to array despite the Redis configuration', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    config(['api-keys.cache_store' => 'redis']);
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService(Cache::store('array')));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The array cache store keeps attempt counters per process')
+        ->assertExitCode(1);
+});
+
+it('accepts a cache limiter bound to Redis when the default store is array', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    useDefaultCacheStore('array');
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService(Cache::store('redis')));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the redis cache store.')
+        ->doesntExpectOutputToContain('only coordinates workers sharing its filesystem')
+        ->assertSuccessful();
+});
+
+it('checks an application cache repository that has no Laravel store name', function (): void {
+    $repository = Mockery::mock(CacheRepositoryContract::class);
+    $repository->expects('getStore')->andReturn(Cache::store('redis')->getStore());
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService($repository));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the unnamed cache store.')
+        ->assertSuccessful();
+});
+
+it('fails api-keys:check when a memoized production quota store wraps an unsuitable store', function (string $store, string $problem): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Cache::extend('memoized-quota', fn () => Cache::memo($store));
+    config(['cache.stores.memoized-quota' => ['driver' => 'memoized-quota']]);
+    useDefaultCacheStore('memoized-quota');
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain($problem)
+        ->assertExitCode(1);
+})->with([
+    'array' => ['array', 'The array cache store keeps attempt counters per process'],
+    'null' => ['null', 'The null cache store keeps no attempt counters'],
+]);
+
+it('accepts a memoized Redis quota store in production', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService(Cache::memo('redis')));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('API keys configuration is ready.')
+        ->assertSuccessful();
+});
+
+it('warns from api-keys:check on an in-memory SQLite quota store', function (): void {
+    config([
+        'database.connections.quota' => ['driver' => 'sqlite', 'database' => ':memory:'],
+        'cache.stores.database.connection' => 'quota',
+    ]);
     useDefaultCacheStore('database');
 
     $this->artisan('api-keys:check')
-        ->doesntExpectOutputToContain('only coordinates workers sharing its filesystem')
-        ->doesntExpectOutputToContain('keeps attempt counters per process')
+        ->expectsOutputToContain('The in-memory SQLite cache store keeps attempt counters per connection')
         ->expectsOutputToContain('Attempt limiter: Fixed windows on the database cache store.')
         ->assertSuccessful();
 });
@@ -550,6 +678,7 @@ function legacyWarningsOnStore(string $store): void
 
 it('names the warning store, and warns about the array store outside tests', function (string $environment, bool $isWarned): void {
     legacyWarningsOnStore('array');
+    config(['api-keys.cache_store' => 'redis']);
     app()->detectEnvironment(fn () => $environment);
 
     $command = $this->artisan('api-keys:check')

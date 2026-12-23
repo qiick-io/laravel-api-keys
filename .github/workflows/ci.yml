@@ -183,12 +183,14 @@ jobs:
           API_KEYS_ERASURE_CACHE_STORE: database
 
   # The full gate covers every runtime class at >=95%. Shards keep the per-class
-  # work within the job timeout. Eight shards put the service provider and token
-  # codec on different runners.
+  # work within the job timeout. ApiKeysServiceProvider alone takes about 22
+  # minutes, so with eight shards its bucket reached 26 of 30 minutes. Thirteen
+  # shards leave it with three small classes (about 23 minutes) and keep the
+  # token codec on another runner; 40 minutes leaves headroom for runner variance.
   mutation:
     name: mutate (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     needs: [package-matrix, validation-plan]
     env:
       MUTATE_SCOPE: ${{ needs.validation-plan.outputs.mutate-scope }}
@@ -197,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - name: Checkout
         if: matrix.shard == 1 || env.RUN_MUTATION == 'true'

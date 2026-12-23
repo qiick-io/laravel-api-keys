@@ -13,6 +13,10 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Changed
+
+- README and install docs no longer pin the current release candidate. Install with `qiick/laravel-api-keys:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.
+
 ### Fixed
 
 - `api-keys:check` validates the store the cache limiter actually uses,

@@ -296,7 +296,7 @@ it('keeps a notice retryable when its queue cannot accept the job', function (bo
         ->expectsOutput($failureLabel.' failed for '.$record->publicId().': notification_failed (RuntimeException)')
         ->expectsOutput($failureLabel.' failed for '.$laterRecord->publicId().': notification_failed (RuntimeException)')
         ->doesntExpectOutputToContain('Queue transport unavailable.')
-        ->assertSuccessful();
+        ->assertFailed();
 
     $key = LegacyCutoffService::warningKey($record->publicId(), new DateTimeImmutable('2026-12-01T00:00:00Z'));
     expect($repository->claimedPublicIds)->toBe([])

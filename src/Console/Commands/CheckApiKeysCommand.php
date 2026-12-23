@@ -15,7 +15,9 @@ use Illuminate\Cache\Repository as LaravelCacheRepository;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
@@ -153,6 +155,27 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
+     * A DEFERRED transaction reads before it takes the write lock, so SQLite refuses concurrent
+     * quota writes at once, whatever the timeout, and those requests are answered 503.
+     */
+    private function warnAboutSqliteLocking(ConnectionInterface $connection, string $storeName): void
+    {
+        if (! $connection instanceof SQLiteConnection || $connection->getDatabaseName() === ':memory:') {
+            return;
+        }
+
+        $transactionMode = $connection->getConfig('transaction_mode');
+        $isWriteLockedFirst = is_string($transactionMode) && in_array(strtoupper($transactionMode), ['IMMEDIATE', 'EXCLUSIVE'], true);
+
+        // The connection's own value: PDO sets a timeout when the configuration has none.
+        $busyTimeout = $connection->scalar('PRAGMA busy_timeout');
+
+        if (! $isWriteLockedFirst || ! is_numeric($busyTimeout) || $busyTimeout < 1) {
+            $this->warn("The {$storeName} cache store counts attempts on SQLite without IMMEDIATE transactions and a busy timeout: concurrent API requests can be answered 503. Set transaction_mode to IMMEDIATE and busy_timeout (for example 5000) on its database connection.");
+        }
+    }
+
+    /**
      * Every failover target can receive quota operations when an earlier store fails.
      *
      * @param  list<Store>  $wrappingStores
@@ -175,6 +198,10 @@ final class CheckApiKeysCommand extends Command
 
         if ($store instanceof DatabaseStore && $store->getConnection()->getDatabaseName() === ':memory:') {
             $this->warn('The in-memory SQLite cache store keeps attempt counters per connection. Use a shared quota store in production.');
+        }
+
+        if ($store instanceof DatabaseStore) {
+            $this->warnAboutSqliteLocking($store->getConnection(), $storeName);
         }
 
         if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {

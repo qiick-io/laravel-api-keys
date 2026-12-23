@@ -56,11 +56,17 @@ it('unwraps only IPv4-mapped forms, keeping ::1 and :: as IPv6 (A9b)', function 
         ->and(allowlist()->allows('::203.0.113.10', ['203.0.113.10']))->toBeFalse();
 });
 
-it('rewrites mapped CIDR prefixes (prefix−96) and denies prefix < 96 (A9b)', function (): void {
+it('rewrites mapped CIDR prefixes (prefix−96) and denies prefix ≤ 96 (A9b)', function (): void {
     // ::ffff:10.0.0.0/104 → 10.0.0.0/8
     expect(allowlist()->allows('10.0.0.5', ['::ffff:10.0.0.0/104']))->toBeTrue()
         ->and(allowlist()->allows('11.0.0.5', ['::ffff:10.0.0.0/104']))->toBeFalse()
-        ->and(allowlist()->allows('10.0.0.5', ['::ffff:10.0.0.0/96']))->toBeTrue() // /96 → /0
+        ->and(allowlist()->allows('10.0.0.5', ['::ffff:0:0/97']))->toBeTrue() // /97 → /1
+        ->and(allowlist()->allows('203.0.113.5', ['::ffff:0:0/97']))->toBeFalse()
+        // /96 would become the match-all /0.
+        ->and(allowlist()->allows('10.0.0.5', ['::ffff:10.0.0.0/96']))->toBeFalse()
+        ->and(allowlist()->allows('10.0.0.5', ['::ffff:0:0/96']))->toBeFalse()
+        ->and(allowlist()->allows('::ffff:10.0.0.5', ['::ffff:0:0/96']))->toBeFalse()
+        ->and(allowlist()->allows('10.0.0.5', ['10.0.0.5', '::ffff:0:0/96']))->toBeFalse()
         ->and(allowlist()->allows('10.0.0.5', ['::ffff:10.0.0.0/95']))->toBeFalse()
         // Fail-closed: a matching sibling must not salvage a mapped prefix < 96.
         ->and(allowlist()->allows('10.0.0.5', ['10.0.0.5', '::ffff:10.0.0.0/95']))->toBeFalse()
@@ -108,6 +114,7 @@ it('validates a single entry with the rules allows() applies', function (mixed $
     'zone id' => ['fe80::1%eth0', false],
     'IPv4 prefix too long' => ['203.0.113.0/33', false],
     'IPv6 prefix too long' => ['2001:db8::/129', false],
+    'mapped match-all' => ['::ffff:0:0/96', false],
     'mapped prefix below 96' => ['::ffff:203.0.113.0/95', false],
     'non-numeric prefix' => ['203.0.113.0/abc', false],
     'two slashes' => ['203.0.113.0/24/8', false],

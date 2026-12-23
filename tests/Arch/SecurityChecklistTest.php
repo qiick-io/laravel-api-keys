@@ -3,9 +3,8 @@
 declare(strict_types=1);
 
 /*
- * 1.0 checklist item 2: every numbered item of the design's security checklist
- * (design §6, A1–A18) has a test that names it, so the release PR can link
- * each item to its evidence.
+ * Every numbered item of docs/security-checklist.md (A1–A18) has a test that
+ * names it, so the release PR can link each item to its evidence.
  */
 it('names every design security item in at least one test', function (string $item): void {
     $testFiles = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__), FilesystemIterator::SKIP_DOTS));

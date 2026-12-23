@@ -3,12 +3,14 @@
 ## Unreleased
 
 Run `php artisan api-keys:check` before deploying to production. The command
-exits 1 if the quota cache uses `array` or `null`, including as a backing store
-at any depth in a failover chain. Set `API_KEYS_CACHE_STORE` to a shared store,
-such as Redis or the database cache on MySQL or PostgreSQL, or update each
-failover target in `config/cache.php`. When `API_KEYS_CACHE_STORE` is unset, the
-command checks Laravel's default cache store. The `file` driver still produces
-a warning and is suitable only on a single server with a shared local filesystem.
+exits 1 for `array` when Laravel's environment is exactly `production`, and
+for `null` in any environment. This applies to backing stores at any depth
+in a failover chain or behind a memoized store. Set `API_KEYS_CACHE_STORE`
+to a shared store such as Redis or the database cache on MySQL or PostgreSQL,
+or update the failover targets in `config/cache.php`. If the application
+binds its own `CacheAttemptLimiterService`, configure the store on that binding.
+The `file` driver still warns and is suitable only for workers sharing a local
+filesystem. An in-memory SQLite quota store also warns.
 
 ## 1.0.0-rc.5
 

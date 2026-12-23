@@ -13,6 +13,15 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-23
+
+### Upgrade notes
+
+- Run `php artisan api-keys:check` before deploying. It now checks the store
+  behind failover and memoized stores, and exits 1 for `array` in
+  `production`. See [UPGRADING](UPGRADING.md#100-rc6).
+- The bundled Public Suffix List snapshot is unchanged.
+
 ### Changed
 
 - README and install docs no longer pin the current release candidate. Install with `qiick/laravel-api-keys:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.
@@ -744,7 +753,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.5...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.2...v1.0.0-rc.3

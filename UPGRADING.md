@@ -1,6 +1,9 @@
 # Upgrading
 
-## Unreleased
+## 1.0.0-rc.6
+
+From `1.0.0-rc.5`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
 
 Run `php artisan api-keys:check` before deploying to production. The command
 exits 1 for `array` when Laravel's environment is exactly `production`, and

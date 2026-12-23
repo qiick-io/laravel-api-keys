@@ -70,7 +70,7 @@ test('the shards cover every source type once beside the dedicated cache limiter
     const full = inventory({ API_KEYS_LIMITER_STORE: '' });
     assert.equal(full.status, 0, full.stderr);
 
-    const shardCount = Number(process.env.MUTATE_SHARD_COUNT ?? 8);
+    const shardCount = Number(process.env.MUTATE_SHARD_COUNT ?? 13);
     const shards = Array.from({ length: shardCount }, (_, index) => {
         const result = inventory({ API_KEYS_LIMITER_STORE: '', MUTATE_SHARD: `${index + 1}/${shardCount}` });
         assert.equal(result.status, 0, result.stderr);

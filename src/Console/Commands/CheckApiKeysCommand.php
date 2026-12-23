@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Console\Commands;
 
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\DatabaseStore;
+use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
+use Illuminate\Cache\MemoizedStore;
 use Illuminate\Cache\NullStore;
-use Illuminate\Cache\RedisStore;
+use Illuminate\Cache\Repository as LaravelCacheRepository;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
@@ -22,7 +26,10 @@ use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\Services\ApiKeySchemaService;
 use Qiick\ApiKeys\TokenCodecService;
+use ReflectionProperty;
 use Symfony\Component\Console\Formatter\OutputFormatter;
+
+use function Illuminate\Support\enum_value;
 
 /**
  * @api Deploy-time check: `php artisan api-keys:check` fails (exit 1) when the
@@ -31,9 +38,10 @@ use Symfony\Component\Console\Formatter\OutputFormatter;
  * It re-validates the settings, checks that `app.timezone` is UTC, builds the
  * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on a store that cannot keep or lock
- * attempt windows and warns on the file store (local filesystem locks) and
- * on the array store outside tests. Boot deliberately skips the store so
- * artisan keeps working; run this command in the deploy pipeline.
+ * attempt windows, including every failover store. It rejects the array
+ * store in production and warns on file stores (local filesystem locks).
+ * Boot deliberately skips the store so artisan keeps working; run this
+ * command in the deploy pipeline.
  */
 final class CheckApiKeysCommand extends Command
 {
@@ -126,7 +134,7 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
-     * Names the active limiter and checks whether its configured store can
+     * Names the active limiter and checks whether its bound store can
      * coordinate updates or is suitable only on one server or in tests.
      *
      * @throws \RuntimeException when the store cannot keep or coordinate attempt windows
@@ -137,16 +145,27 @@ final class CheckApiKeysCommand extends Command
             return $limiter::class.' (bound by the application).';
         }
 
-        // Boot already validated api-keys.cache_store: a store name, or null for the default.
-        $configuredStore = config('api-keys.cache_store');
-        $storeName = is_string($configuredStore) ? $configuredStore : config()->string('cache.default');
-        $store = Cache::store($storeName)->getStore();
+        $repository = $limiter->cacheRepository();
+        $storeName = ($repository instanceof LaravelCacheRepository ? $repository->getName() : null) ?? 'unnamed';
+        $this->checkQuotaStore($repository->getStore(), $storeName);
 
+        return "Fixed windows on the {$storeName} cache store.";
+    }
+
+    /**
+     * Every failover target can receive quota operations when an earlier store fails.
+     *
+     * @param  list<Store>  $wrappingStores
+     *
+     * @throws \RuntimeException when the store cannot keep or coordinate attempt windows
+     */
+    private function checkQuotaStore(Store $store, string $storeName, array $wrappingStores = []): void
+    {
         if ($store instanceof NullStore) {
             throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
         }
 
-        if (! $store instanceof RedisStore && ! $store instanceof DatabaseStore && ! $store instanceof LockProvider) {
+        if (! $store instanceof LockProvider) {
             throw new \RuntimeException("The {$storeName} cache store cannot lock attempt windows. Set api-keys.cache_store to a store that supports locks, or bind your own AttemptLimiterContract.");
         }
 
@@ -154,10 +173,55 @@ final class CheckApiKeysCommand extends Command
             $this->warn('The file cache store only coordinates workers sharing its filesystem. For distributed workers use redis, memcached, dynamodb, or database on MySQL/PostgreSQL.');
         }
 
+        if ($store instanceof DatabaseStore && $store->getConnection()->getDatabaseName() === ':memory:') {
+            $this->warn('The in-memory SQLite cache store keeps attempt counters per connection. Use a shared quota store in production.');
+        }
+
         if ($store instanceof ArrayStore && ! $this->laravel->environment('testing')) {
+            if ($this->laravel->environment('production')) {
+                throw new \RuntimeException('The array cache store keeps attempt counters per process: production limits need shared counters. Set api-keys.cache_store to a shared store.');
+            }
+
             $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
         }
 
-        return "Fixed windows on the {$storeName} cache store.";
+        if (! $store instanceof FailoverStore && ! $store instanceof MemoizedStore) {
+            return;
+        }
+
+        if (in_array($store, $wrappingStores, true)) {
+            throw new \RuntimeException("The quota cache stores form a cycle at {$storeName}. Remove the cycle from the cache store definitions.");
+        }
+
+        $wrappingStores[] = $store;
+
+        // Laravel 12 and 13 have no accessors for the resolved backing stores.
+        if ($store instanceof MemoizedStore) {
+            /** @var LaravelCacheRepository $backingRepository */
+            $backingRepository = new ReflectionProperty(MemoizedStore::class, 'repository')->getValue($store);
+            $this->checkQuotaStore($backingRepository->getStore(), $backingRepository->getName() ?? $storeName, $wrappingStores);
+
+            return;
+        }
+
+        /** @var CacheManager $manager */
+        $manager = new ReflectionProperty(FailoverStore::class, 'cache')->getValue($store);
+        /** @var array<array-key, mixed> $backingStoreNames */
+        $backingStoreNames = new ReflectionProperty(FailoverStore::class, 'stores')->getValue($store);
+
+        if ($backingStoreNames === []) {
+            throw new \RuntimeException("The {$storeName} cache store has no backing stores. Configure its stores in cache.stores.");
+        }
+
+        foreach ($backingStoreNames as $backingStoreName) {
+            $name = enum_value($backingStoreName);
+
+            if (! is_string($name) && ! is_int($name)) {
+                throw new \RuntimeException("The {$storeName} cache store must list named backing stores in cache.stores.");
+            }
+
+            $name = (string) $name;
+            $this->checkQuotaStore($manager->store($name)->getStore(), $name, $wrappingStores);
+        }
     }
 }

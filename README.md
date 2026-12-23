@@ -9,6 +9,7 @@
 # qiick/laravel-api-keys
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-api-keys/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-api-keys)
+[![Packagist](https://img.shields.io/packagist/v/qiick/laravel-api-keys?include_prereleases)](https://packagist.org/packages/qiick/laravel-api-keys)
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
@@ -24,9 +25,9 @@ Contract-only API key mechanics for qiick Laravel products: issue, parse, verify
 
 ## Status
 
-`1.0.0-rc.5` is the latest 1.0 release candidate. Follow the README for your
+This package is a 1.0 release candidate. Follow the README for your
 installed tag and read the upgrade notes before moving an existing integration
-forward. [UPGRADING.md](./UPGRADING.md#100-rc5)
+forward. [UPGRADING.md](./UPGRADING.md)
 
 ## Requirements
 
@@ -35,7 +36,7 @@ forward. [UPGRADING.md](./UPGRADING.md#100-rc5)
 
 ## Installation and quick start
 
-1. Require the exact tag you are integrating and run
+1. Until `1.0.0`: `composer require qiick/laravel-api-keys:^1.0@rc`, then run
    `php artisan vendor:publish --tag=api-keys-config`. Set
    `API_KEYS_PRODUCT_PREFIX` to your three-letter product code.
 2. Copy the [create-table migration stub](database/stubs/create_api_keys_table.php.stub)
@@ -173,10 +174,11 @@ workers sharing its filesystem. SQLite requires `transaction_mode => 'IMMEDIATE'
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active
 limiter and exits 1 on invalid settings or if its cache store cannot keep or
-lock attempt windows. It warns on the file store and on the array store
-outside tests. If the store fails or does not count an attempt at request
-time, the authenticator answers `503 service_unavailable`: the limits are
-never skipped.
+lock attempt windows. It inspects the bound cache limiter's store, including
+memoized and failover backing stores. It rejects `array` when the Laravel
+environment is exactly `production` and warns about `file` or in-memory SQLite.
+If the store fails or does not count an attempt at request time, the
+authenticator answers `503 service_unavailable`.
 
 To count on another store or connection than `api-keys.cache_store`, bind your own:
 

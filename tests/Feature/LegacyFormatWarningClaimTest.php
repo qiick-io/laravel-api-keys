@@ -107,7 +107,7 @@ it('releases the claim when the send fails, so the next run retries', function (
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
         ->expectsOutputToContain('Legacy-format warning failed for '.LEGACY_WARNING_PUBLIC_ID)
-        ->assertSuccessful();
+        ->assertFailed();
     Event::assertNotDispatched(ApiKeyLegacyFormatWarningSentEvent::class);
 
     Notification::fake();

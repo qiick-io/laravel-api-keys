@@ -18,7 +18,7 @@ failure and the response remains HTTP 429.
 | --- | --- |
 | Redis | A single Lua operation reads and updates the counter and TTL. |
 | Database on MySQL or PostgreSQL | A cache row lock serialises bucket updates. Use the writer connection and keep quota accounting outside an application transaction that might roll back. |
-| Database on SQLite | Use `transaction_mode => 'IMMEDIATE'` on PHP 8.4+ and a `busy_timeout` for concurrent writes. `api-keys:check` warns if the database is `:memory:`. |
+| Database on SQLite | Use `transaction_mode => 'IMMEDIATE'` on PHP 8.4+ and a `busy_timeout` for concurrent writes. `api-keys:check` warns if either is missing or the database is `:memory:`. |
 | Memcached and DynamoDB | A cache lock serialises changes. Use a shared store and keep store operations within the lock lease. |
 | File | Workers must share the same lock filesystem. `api-keys:check` warns. |
 | Array | Per-process counters. `api-keys:check` fails when the Laravel environment is exactly `production`, is silent in `testing`, and warns in other environments. |

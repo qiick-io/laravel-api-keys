@@ -573,8 +573,8 @@ wildcards over the suffixes it names.
   (`getRawOriginal('restrictions')`) as the contract asks.
 - An `ip_allowlist` entry whose prefix has a leading zero (`203.0.113.0/024`,
   `10.0.0.1/00`) is now invalid, and a list holding one denies the key. Write
-  prefixes without leading zeros; `IpAllowlist::isValidEntry()` validates form
-  input by the same rules.
+  prefixes without leading zeros; `IpAllowlistService::isValidEntry()` validates
+  form input by the same rules.
 
 ## From 0.3.0-beta.1 to 0.3.0-beta.2
 

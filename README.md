@@ -329,7 +329,8 @@ secret stops working as soon as the rotation commits.
 `IpAllowlistService::allows($ip, $stored)`: null/empty → allow all; non-list or
 non-string entries → deny; zone-id client IPs (`fe80::1%eth0`) → deny.
 IPv4-mapped forms (`::ffff:a.b.c.d`) expand to dotted IPv4 before
-`IpUtils::checkIp` (mapped CIDR prefixes subtract 96); `::1` / `::` stay IPv6.
+`IpUtils::checkIp` (mapped CIDR prefixes longer than 96 subtract 96, and
+`/96` or shorter fails closed); `::1` / `::` stay IPv6.
 Prefix out of range (IPv4 0–32, IPv6 0–128) fails closed.
 `ClientIpService::from($request)` is `Request::ip()` only (configure TrustProxies).
 

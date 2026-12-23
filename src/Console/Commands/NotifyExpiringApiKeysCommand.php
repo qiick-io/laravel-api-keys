@@ -123,7 +123,17 @@ final class NotifyExpiringApiKeysCommand extends Command
             $this->info("Legacy-format warnings queued: {$legacyWarned['queued']}");
         }
 
-        return self::SUCCESS;
+        return $this->hasOnlyFailures($notified) || $this->hasOnlyFailures($legacyWarned) ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Whether notices were due and none went out: a broken channel, not one bad recipient.
+     *
+     * @param  array{sent: int, queued: int, failed: int}  $outcome
+     */
+    private function hasOnlyFailures(array $outcome): bool
+    {
+        return $outcome['failed'] > 0 && $outcome['sent'] + $outcome['queued'] === 0;
     }
 
     /**
@@ -195,7 +205,7 @@ final class NotifyExpiringApiKeysCommand extends Command
      * Handles at most one expiry notice per key expiring before `$until`.
      *
      * @param  list<ExpiryRecipientEnum>  $roles
-     * @return array{sent: int, queued: int}
+     * @return array{sent: int, queued: int, failed: int}
      */
     private function sendExpiryNotices(
         ApiKeyRepositoryContract $repository,
@@ -209,7 +219,7 @@ final class NotifyExpiringApiKeysCommand extends Command
         \DateTimeImmutable $until,
         int $leaseSeconds,
     ): array {
-        $notified = ['sent' => 0, 'queued' => 0];
+        $notified = ['sent' => 0, 'queued' => 0, 'failed' => 0];
         $claimsTried = 0;
         $claimsWon = 0;
 
@@ -257,6 +267,7 @@ final class NotifyExpiringApiKeysCommand extends Command
 
                 $claimsWon++;
             } catch (\Throwable $exception) {
+                $notified['failed']++;
                 $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
@@ -266,6 +277,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 Notification::send($recipients, new $notificationClass($record->publicId(), $expiresAt));
             } catch (\Throwable $exception) {
                 $repository->releaseExpiryNotice($record, $claimToken);
+                $notified['failed']++;
                 $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
@@ -294,7 +306,7 @@ final class NotifyExpiringApiKeysCommand extends Command
 
     /**
      * @param  list<ExpiryRecipientEnum>  $roles
-     * @return array{sent: int, queued: int}
+     * @return array{sent: int, queued: int, failed: int}
      */
     private function sendLegacyFormatWarnings(
         ApiKeyRepositoryContract $repository,
@@ -306,7 +318,7 @@ final class NotifyExpiringApiKeysCommand extends Command
         \DateTimeImmutable $now,
         int $leaseSeconds,
     ): array {
-        $warned = ['sent' => 0, 'queued' => 0];
+        $warned = ['sent' => 0, 'queued' => 0, 'failed' => 0];
 
         // Boot already refused an invalid value, so parse() cannot throw here.
         $acceptUntil = LegacyCutoffService::parse(config('api-keys.legacy.accept_until'));
@@ -351,6 +363,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                     continue;
                 }
             } catch (\Throwable $exception) {
+                $warned['failed']++;
                 $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;
@@ -376,6 +389,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                         $warned[$action]++;
                     }
                 } catch (\Throwable $exception) {
+                    $warned['failed']++;
                     $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
                 }
 
@@ -386,6 +400,7 @@ final class NotifyExpiringApiKeysCommand extends Command
                 Notification::send($recipients, new $notificationClass($record->publicId(), $deadline));
             } catch (\Throwable $exception) {
                 $legacyWarningGate->release($idempotencyKey, $leaseOwner);
+                $warned['failed']++;
                 $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
 
                 continue;

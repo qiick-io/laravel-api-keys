@@ -176,7 +176,8 @@ Boot does not resolve the store, so artisan keeps working. Run
 limiter and exits 1 on invalid settings or if its cache store cannot keep or
 lock attempt windows. It inspects the bound cache limiter's store, including
 memoized and failover backing stores. It rejects `array` when the Laravel
-environment is exactly `production` and warns about `file` or in-memory SQLite.
+environment is exactly `production` and warns about `file` and about SQLite
+that is in memory or lacks the settings above.
 If the store fails or does not count an attempt at request time, the
 authenticator answers `503 service_unavailable`.
 
@@ -198,6 +199,23 @@ successful send, and only while the row still holds that token and expiry (see
 release the next run's claim, and a key rotated in between is not stamped as
 notified for its new expiry. The lease cutoff is computed from the worker's
 `ClockContract` just before each claim.
+
+The default notices use the mail and database channels, and the package ships no
+`notifications` table. Create Laravel's before you schedule the command:
+
+```bash
+php artisan make:notifications-table
+php artisan migrate
+```
+
+If your notifiable models have UUID or ULID keys, change `morphs` to `uuidMorphs`
+or `ulidMorphs` in that migration first. To skip the table, set your own
+notification classes in `api-keys.expiry.notification` and
+`api-keys.legacy.warning_notification`.
+
+A failed send is printed and retried by the next run. The command exits 1 when
+expiry notices or legacy-format warnings were due and every one of them failed,
+so monitor its exit code.
 
 Two operational risks (accepted as documented nits after #18):
 
@@ -329,7 +347,8 @@ secret stops working as soon as the rotation commits.
 `IpAllowlistService::allows($ip, $stored)`: null/empty → allow all; non-list or
 non-string entries → deny; zone-id client IPs (`fe80::1%eth0`) → deny.
 IPv4-mapped forms (`::ffff:a.b.c.d`) expand to dotted IPv4 before
-`IpUtils::checkIp` (mapped CIDR prefixes subtract 96); `::1` / `::` stay IPv6.
+`IpUtils::checkIp` (mapped CIDR prefixes longer than 96 subtract 96, and
+`/96` or shorter fails closed); `::1` / `::` stay IPv6.
 Prefix out of range (IPv4 0–32, IPv6 0–128) fails closed.
 `ClientIpService::from($request)` is `Request::ip()` only (configure TrustProxies).
 

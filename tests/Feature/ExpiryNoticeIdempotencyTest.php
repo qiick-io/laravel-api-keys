@@ -239,7 +239,7 @@ it('B1: send failure does not stamp and the next successful run retries', functi
     [$repository, $notifiable] = bindExpiryNoticeCommand($record, $now);
     config(['api-keys.expiry.notification' => ThrowingExpiryNotification::class]);
 
-    $this->artisan(NotifyExpiringApiKeysCommand::class)->assertSuccessful();
+    $this->artisan(NotifyExpiringApiKeysCommand::class)->assertFailed();
 
     expect($repository->expiryNotifications)->toBe([])
         ->and($repository->findByPublicId($record->publicId())?->expiryNotifiedAt())->toBeNull()

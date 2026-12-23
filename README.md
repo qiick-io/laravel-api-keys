@@ -173,10 +173,10 @@ workers sharing its filesystem. SQLite requires `transaction_mode => 'IMMEDIATE'
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active
 limiter and exits 1 on invalid settings or if its cache store cannot keep or
-lock attempt windows. It warns on the file store and on the array store
-outside tests. If the store fails or does not count an attempt at request
-time, the authenticator answers `503 service_unavailable`: the limits are
-never skipped.
+lock attempt windows. It checks every backing store in a failover chain, rejects
+the array store in production, and warns about the file store. If the store
+fails or does not count an attempt at request time, the authenticator answers
+`503 service_unavailable`: the limits are never skipped.
 
 To count on another store or connection than `api-keys.cache_store`, bind your own:
 

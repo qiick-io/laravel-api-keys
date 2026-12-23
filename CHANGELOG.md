@@ -13,6 +13,12 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+### Fixed
+
+- `api-keys:check` rejects a production quota cache that uses the `array`
+  driver, including through nested failover stores. The check now also
+  rejects `null` backing stores and warns about `file` backing stores.
+
 ## [1.0.0-rc.5] - 2026-12-22
 
 Security: fixes GHSA-xv4f-7x24-x8gj

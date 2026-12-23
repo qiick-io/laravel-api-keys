@@ -13,6 +13,32 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.7] - 2026-12-23
+
+Security: fixes [GHSA-q7j7-787f-6jrg](https://github.com/qiick-io/laravel-api-keys/security/advisories/GHSA-q7j7-787f-6jrg)
+
+### Changed
+
+- **Contributing:** a pull request now records its changes in its own file in `changelog.d/` instead of `CHANGELOG.md`. The release pull request folds the files into the new version section. CI fails when a pull request adds lines under `[Unreleased]`.
+- `api-keys:notify-expiring` exits 1 when expiry notices or legacy-format warnings were due and every one of them failed. It exited 0 before.
+
+### Fixed
+
+- `api-keys:check` warns when the quota store is a file SQLite database without `IMMEDIATE` transactions and a busy timeout. Concurrent requests could be answered 503 there while the check reported a ready store.
+- The README names the `notifications` table that the default notices need.
+- UPGRADING.md names `IpAllowlistService::isValidEntry()`.
+
+### Security
+
+- **IP allowlist.** An IPv4-mapped entry with prefix `/96` (`::ffff:0:0/96`) no longer matches every IPv4 client. It is now an invalid entry, like shorter mapped prefixes.
+
+### Upgrade notes
+
+- An allowlist that holds an IPv4-mapped `/96` entry now refuses its key from every address. To allow all IPv4 addresses, write `0.0.0.0/0`. `IpAllowlistService::isValidEntry()` refuses the mapped form in new input. Review stored allowlists before you upgrade: see [UPGRADING](UPGRADING.md#100-rc7).
+- The scheduler now reports `api-keys:notify-expiring` as failed when no notice could be sent. If you use the default notifications, create Laravel's `notifications` table.
+- With a SQLite quota store, set `transaction_mode` to `IMMEDIATE` and a `busy_timeout` on its connection.
+- The bundled Public Suffix List snapshot is unchanged.
+
 ## [1.0.0-rc.6] - 2026-12-23
 
 ### Upgrade notes
@@ -753,7 +779,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.6...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.7...HEAD
+[1.0.0-rc.7]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.3...v1.0.0-rc.4

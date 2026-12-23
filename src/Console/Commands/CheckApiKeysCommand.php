@@ -11,7 +11,6 @@ use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\MemoizedStore;
 use Illuminate\Cache\NullStore;
-use Illuminate\Cache\RedisStore;
 use Illuminate\Cache\Repository as LaravelCacheRepository;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockProvider;
@@ -166,7 +165,7 @@ final class CheckApiKeysCommand extends Command
             throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
         }
 
-        if (! $store instanceof RedisStore && ! $store instanceof DatabaseStore && ! $store instanceof LockProvider) {
+        if (! $store instanceof LockProvider) {
             throw new \RuntimeException("The {$storeName} cache store cannot lock attempt windows. Set api-keys.cache_store to a store that supports locks, or bind your own AttemptLimiterContract.");
         }
 

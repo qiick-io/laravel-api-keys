@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Repository as CacheRepositoryContract;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
@@ -487,6 +488,17 @@ it('accepts a cache limiter bound to Redis when the default store is array', fun
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('Attempt limiter: Fixed windows on the redis cache store.')
+        ->doesntExpectOutputToContain('only coordinates workers sharing its filesystem')
+        ->assertSuccessful();
+});
+
+it('checks an application cache repository that has no Laravel store name', function (): void {
+    $repository = Mockery::mock(CacheRepositoryContract::class);
+    $repository->expects('getStore')->andReturn(Cache::store('redis')->getStore());
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService($repository));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the unnamed cache store.')
         ->assertSuccessful();
 });
 

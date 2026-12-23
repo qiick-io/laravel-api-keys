@@ -83,7 +83,7 @@ jobs:
             echo
             cat "$RUNNER_TEMP/changes.md"
             echo
-            echo "To refresh: \`php scripts/update-public-suffix-list.php && vendor/bin/pint resources\`, then open a pull request and name the refresh in the CHANGELOG."
+            echo "To refresh: \`php scripts/update-public-suffix-list.php && vendor/bin/pint resources\`, then open a pull request and name the refresh in a changelog.d/ fragment."
             echo
             echo "Before releasing: an added suffix makes stored origin wildcards over it parse as denied, so keys using them stop authenticating after the upgrade (see UPGRADING.md)."
           } > "$RUNNER_TEMP/issue.md"

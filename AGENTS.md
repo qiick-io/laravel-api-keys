@@ -68,4 +68,5 @@ If an Instituta MCP server is configured, start every task with `instituta_conte
 This package provides Laravel 12–13 API key mechanics on PHP 8.4 and later. Its development stack uses Testbench and Pest.
 
 - Run a focused Pest test with `composer test -- --filter=<name>`. Before pushing, run `composer test`, `composer lint` and `composer analyse`, plus the mutation checks in the linked topic when changing security-critical classes.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see [`changelog.d/README.md`](changelog.d/README.md)). Never add entries to `CHANGELOG.md`.
 - Read [docs/agents/laravel-api-keys.md](docs/agents/laravel-api-keys.md) before changing token issue or verification, scopes, quotas, expiry notices, audit integration or mutation checks.

@@ -115,7 +115,7 @@ In an application with Laravel Boost, run `php artisan boost:install` and select
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
 | Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditService::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
-| Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; negative or above-max grace → 0 (max default 168h); a `rotation_grace_hours` that is not digits fails at boot. Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
+| Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; negative or above-max grace → 0 (max default 168h); a `rotation_grace_hours` that is not digits or is above `rotation_max_grace_hours` fails at boot. A new expiry must be in the future. Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
 | Expiry claim lease | `api-keys:notify-expiring` claims with `expiry_notice_claimed_at` (app/worker clock, not DB `NOW()`), then stamps `expiry_notified_at` after send. Default lease is **900** s (`API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`). Keep worker clocks on shared NTP UTC — skew can reclaim a live claim early. Keep the lease above worst-case send latency — an in-flight send longer than the lease can be reclaimed and produce a **double notice**. |
 
 ## Token shape
@@ -257,7 +257,8 @@ it. Any other value must be a whole number in 1–36,500. Invalid values (`0`, `
 `Contracts\LifetimePolicyContract` to replace the default.
 
 Issuance is product-owned (`TokenCodecService::issue()` persists nothing), so check the
-policy before inserting a new key; the same refusal is used on rotation:
+policy before inserting a new key. `assertAllows()` also refuses an expiry that
+is not in the future. Rotation applies the same rules:
 
 ```php
 $expiresAt = $request->date('expires_at')?->utc()->toImmutable();

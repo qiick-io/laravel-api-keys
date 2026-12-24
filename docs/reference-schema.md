@@ -325,7 +325,7 @@ The adapter and orchestrator have these responsibilities.
 - Cover custom attempt limiter and warning gate bindings, product-defined
   buckets, stores or prefixes no longer configured, and legacy warning
   markers and leases from previous cutoff settings. The package clears its
-  default per-key minute, day and month counters and timers on
+  default per-key minute, day, month and first-use counters and timers on
   `api-keys.cache_store` (or the default store), and the current-cutoff
   legacy markers and leases on the default store. Shared pre-auth IP buckets
   expire after 60 seconds. They can include requests from several users at the

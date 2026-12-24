@@ -50,10 +50,10 @@ it('clears owned credential caches quietly at the outer commit and preserves thi
         'dry_run' => false,
         'stores' => [
             'api_keys' => ['deleted' => 1, 'anonymised' => 1, 'kept' => 0, 'reason' => null],
-            'cache:'.config('api-keys.cache_store') => ['deleted' => 6, 'anonymised' => 0, 'kept' => 0, 'reason' => null],
+            'cache:'.config('api-keys.cache_store') => ['deleted' => 8, 'anonymised' => 0, 'kept' => 0, 'reason' => null],
             'cache:array' => ['deleted' => 1, 'anonymised' => 0, 'kept' => 0, 'reason' => null],
         ],
-    ])->and($report->changed())->toBe(9);
+    ])->and($report->changed())->toBe(11);
     Event::assertNotDispatched(SubjectErasedEvent::class);
     expect(Cache::lock($leaseKey, 900)->get())->toBeFalse();
 
@@ -91,7 +91,7 @@ it('uses the default attempt store when none is configured and counts cache valu
 
     expect($report->stores)->toBe([
         'api_keys' => ['deleted' => 0, 'anonymised' => 1, 'kept' => 0, 'reason' => null],
-        'cache:erasure-shared' => ['deleted' => 7, 'anonymised' => 0, 'kept' => 0, 'reason' => null],
+        'cache:erasure-shared' => ['deleted' => 9, 'anonymised' => 0, 'kept' => 0, 'reason' => null],
     ])->and($store->all())->toBe([]);
 
     $tombstone = DB::table('api_keys')->sole();
@@ -213,7 +213,7 @@ it('uses only the selected boundary snapshot when retrying cache cleanup', funct
     $eraser = app(ApiKeysEraser::class);
 
     expect($eraser->erase(...$subject->arguments('delete', $otherOrganisationId))->changed())->toBe(0)
-        ->and($eraser->erase(...$subject->arguments('delete', $organisationId))->changed())->toBe(7);
+        ->and($eraser->erase(...$subject->arguments('delete', $organisationId))->changed())->toBe(9);
 });
 
 it('refuses malformed organisation IDs before touching stored data', function (string $organisationId): void {
@@ -261,7 +261,7 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $retryArguments['publicIds'] = [];
     $report = app(ApiKeysEraser::class)->erase(...$retryArguments);
 
-    expect($report->changed())->toBe(3)
+    expect($report->changed())->toBe(5)
         ->and($store->get($monthBucket))->toBeNull()
         ->and($store->get($monthBucket.':timer'))->toBeNull();
     Event::assertDispatchedOnce(SubjectErasedEvent::class);

@@ -361,6 +361,42 @@ it('authenticates a valid current secret and records usage', function (): void {
         ->and($sideEffect->wasFirstUse)->toBeTrue();
 });
 
+it('reports the first use of a key once when several requests read it as never used', function (): void {
+    $sideEffect = new class implements UsageSideEffectContract
+    {
+        /** @var list<bool> */
+        public array $firstUses = [];
+
+        public function afterRecorded(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, bool $wasFirstUse): void
+        {
+            $this->firstUses[] = $wasFirstUse;
+        }
+    };
+    $codec = makeCodec();
+    $issued = $codec->issue();
+    $record = new InMemoryApiKeyRecord(id: '42', keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']);
+    $limiter = new FakeAttemptLimiter;
+    // Each request reads the row before any of them stamped it, as racing workers do.
+    $authenticate = fn () => (new ApiKeyAuthenticationService(
+        codec: $codec,
+        repository: new FakeApiKeyRepository([$record]),
+        authorizer: new FakeKeyAuthorizer,
+        vocabulary: new ArrayScopeVocabulary(['items:read']),
+        ipAllowlist: new IpAllowlistService,
+        usageRecorder: new ApiKeyUsageService,
+        clock: new FixedClock(new DateTimeImmutable('2026-01-15 12:00:00')),
+        attemptLimiter: $limiter,
+        usageSideEffect: $sideEffect,
+    ))->authenticate($issued->plainText, keyContext());
+
+    $authenticate();
+    $authenticate();
+    $authenticate();
+
+    expect($sideEffect->firstUses)->toBe([true, false, false])
+        ->and($limiter->lastDecaySeconds['api-keys:v1:key:42:first-use'])->toBe(86_400);
+});
+
 it('authenticates a real Externa ek_+9+31 legacy token', function (): void {
     $matcher = RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00+00:00'));
     $codec = new TokenCodecService(

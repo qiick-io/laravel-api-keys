@@ -377,6 +377,20 @@ it('exits non-zero when no sent notice could be recorded', function (): void {
         ->assertFailed();
 });
 
+it('exits non-zero when no sent legacy warning could be recorded', function (): void {
+    Notification::fake();
+    $record = commandRecord('d1', tokenVersion: 0);
+    $gate = Mockery::mock(LegacyFormatWarningGateContract::class);
+    $gate->allows('claim')->andReturn('owner');
+    $gate->allows('markSent')->andThrow(new RuntimeException('database is locked'));
+    bindCommand(new ScriptedApiKeyRepository(activeLegacy: [$record]), new RecordingRecipientResolver([$record->publicId() => [commandNotifiable(1)]]), $gate);
+    enableLegacyWarning();
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain('Legacy-format warnings sent: 0')
+        ->assertFailed();
+});
+
 it('keeps warning the other legacy keys when the warning gate fails for one', function (string $notificationClass, string $expected): void {
     Notification::fake();
     Bus::fake();
@@ -396,14 +410,14 @@ it('keeps warning the other legacy keys when the warning gate fails for one', fu
     config(['api-keys.legacy.warning_notification' => $notificationClass, 'queue.default' => 'database']);
 
     $this->artisan(NotifyExpiringApiKeysCommand::class)
-        ->expectsOutputToContain($expected)
+        ->expectsOutput(sprintf($expected, $failing->publicId()))
         ->doesntExpectOutputToContain('database is locked')
         ->expectsOutputToContain($notificationClass === QueuedApiKeyNoticeNotification::class ? 'Legacy-format warnings queued: 1' : 'Legacy-format warnings sent: 1')
         ->assertSuccessful();
 })->with([
-    'mark after a send' => [ApiKeyLegacyFormatWarningNotification::class, 'was sent, but recording it failed and it may be sent again: recording_failed (RuntimeException)'],
-    'release after a failed send' => [FailingForKeyLegacyWarningNotification::class, 'could not be released and lapses with its lease: release_failed (RuntimeException)'],
-    'release before queueing' => [QueuedApiKeyNoticeNotification::class, 'notification_failed (RuntimeException)'],
+    'mark after a send' => [ApiKeyLegacyFormatWarningNotification::class, 'Legacy-format warning for %s was sent, but recording it failed and it may be sent again: recording_failed (RuntimeException)'],
+    'release after a failed send' => [FailingForKeyLegacyWarningNotification::class, 'The claim for %s could not be released and lapses with its lease: release_failed (RuntimeException)'],
+    'release before queueing' => [QueuedApiKeyNoticeNotification::class, 'Legacy-format warning failed for %s: notification_failed (RuntimeException)'],
 ]);
 
 it('warns from the first second of the window until just before the cut-off', function (string $now, int $expectedWarnings): void {

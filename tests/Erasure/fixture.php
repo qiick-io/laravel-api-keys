@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
@@ -13,9 +14,10 @@ use Qiick\Standards\Erasure\Support\ErasurePerson;
 
 /**
  * Seeds the configured attempt store's api-keys:v1:key:{id} minute, :day and :month
- * counters with their :timer entries through the package limiter. The default
- * array store holds the sent marker api-keys:v1:legacy-format-warning:{uuid}:{cutoff}
- * through the package warning gate. The IP-only 60-second failure brake has no
+ * counters with their :timer entries through the package limiter. The same
+ * store holds the sent marker api-keys:v1:legacy-format-warning:{uuid}:{cutoff}
+ * through the package warning gate, and the default array store holds the marker of a
+ * product that configured its dedicated store later. The IP-only 60-second failure brake has no
  * association to a user or credential.
  */
 return new class implements ErasureFixture
@@ -126,6 +128,8 @@ return new class implements ErasureFixture
         $marker = $this->warningKey($person);
         $lease = $gate->claim($marker, 900);
         $gate->markSent($marker, $lease ?? throw new LogicException('Expected a fresh warning lease.'));
+        // Written before the product configured a dedicated store.
+        Cache::forever($marker, 'sent');
     }
 
     public function supportsOrganisationScope(): bool
@@ -140,7 +144,7 @@ return new class implements ErasureFixture
 
     public function cacheKeys(ErasurePerson $person): array
     {
-        $keys = ['array' => [$this->warningKey($person)]];
+        $keys = ['array' => [$this->warningKey($person)], config('api-keys.cache_store') => [$this->warningKey($person)]];
 
         foreach ($this->attemptKeys($person) as $key) {
             $keys[config('api-keys.cache_store')][] = $key;

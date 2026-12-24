@@ -171,6 +171,38 @@ workers sharing its filesystem. SQLite requires `transaction_mode => 'IMMEDIATE'
 
 [The security guide](docs/security.md) describes the store requirements.
 
+### Give the quotas their own store
+
+`php artisan cache:clear` and `optimize:clear` empty the default cache store,
+and upgrade scripts often run them. On the default store, each run gives every
+key a fresh day and month quota, lifts failed-attempt lockouts and repeats the
+legacy-format warnings. Set `API_KEYS_CACHE_STORE=api_keys` and define that store in
+`config/cache.php` on its own database table:
+
+```php
+'api_keys' => [
+    'driver' => 'database',
+    'connection' => env('DB_CACHE_CONNECTION'),
+    'table' => 'api_key_cache',
+],
+```
+
+```php
+Schema::create('api_key_cache', function (Blueprint $table): void {
+    $table->string('key')->primary();
+    $table->mediumText('value');
+    $table->bigInteger('expiration')->index();
+});
+```
+
+The store takes its locks in Laravel's `cache_locks` table. With Redis, use a
+connection with its own `database` number in `config/database.php`, because
+clearing a Redis store empties its whole database. A different cache prefix
+does not protect the entries.
+
+`api-keys:check` exits 1 in production when a cache clear would reach this
+store, and warns in other environments except `testing`.
+
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active
 limiter and exits 1 on invalid settings or if its cache store cannot keep or
@@ -231,7 +263,8 @@ resolved first, so a key with no recipient yet stays claimable; a failed send
 releases the lease (only its owner can: the lease is a cache lock with an
 owner token) and the next run retries; a worker that dies mid-send
 leaves a lease that lapses after `claim_lease_seconds`; a sent warning is
-marked permanently and never repeats. The cache must be shared by all workers.
+marked permanently and never repeats. The gate uses `api-keys.cache_store`, which must
+be shared by all workers and [survive a cache clear](#give-the-quotas-their-own-store).
 
 For a custom notification that implements `ShouldQueue`, the worker resolves
 recipients again and takes the lease at delivery time. Each notice uses one

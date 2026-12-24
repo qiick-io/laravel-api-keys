@@ -63,6 +63,31 @@ it('fails boot, naming the key and its variable, when a number read from the env
     'notice window typo' => ['api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 'seven', 0],
 ]);
 
+it('accepts a setting at its maximum and fails boot above it, before any date arithmetic', function (string $key, string $envName, int $maximum): void {
+    config(['api-keys.rotation_max_grace_hours' => 8_760, $key => $maximum]);
+    bootApiKeysProvider();
+
+    foreach ([$maximum + 1, PHP_INT_MAX] as $tooLarge) {
+        config([$key => $tooLarge]);
+        expect(bootApiKeysProvider(...))
+            ->toThrow(InvalidArgumentException::class, "{$key} ({$envName}) must be at most {$maximum}.");
+    }
+})->with([
+    'notice window' => ['api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 36_500],
+    'claim lease' => ['api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 86_400],
+    'legacy warning window' => ['api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 36_500],
+    'grace' => ['api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 8_760],
+    'grace ceiling' => ['api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 8_760],
+]);
+
+it('fails boot when the rotation grace is above its ceiling, instead of rotating with no grace', function (): void {
+    config(['api-keys.rotation_grace_hours' => 168, 'api-keys.rotation_max_grace_hours' => 168]);
+    bootApiKeysProvider();
+
+    config(['api-keys.rotation_grace_hours' => '200']);
+    expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, 'api-keys.rotation_grace_hours (API_KEYS_ROTATION_GRACE_HOURS) must not exceed api-keys.rotation_max_grace_hours (API_KEYS_ROTATION_MAX_GRACE_HOURS), which is 168.');
+});
+
 it('fails boot when the usage switch is not true or false', function (mixed $configured): void {
     config(['api-keys.usage_bypass_throttle_on_ip_change' => $configured]);
 

@@ -16,11 +16,16 @@ use Qiick\ApiKeys\Contracts\LifetimePolicyContract;
 final class LifetimeAssertionService
 {
     /**
-     * @throws \InvalidArgumentException when the policy refuses `$expiresAt`
-     *                                   (including a missing expiry under a policy)
+     * @throws \InvalidArgumentException when `$expiresAt` is not in the future, or the
+     *                                   policy refuses it (including a missing
+     *                                   expiry under a policy)
      */
     public static function assertAllows(LifetimePolicyContract $policy, ?\DateTimeImmutable $expiresAt, \DateTimeImmutable $now): void
     {
+        if ($expiresAt !== null && $expiresAt <= $now) {
+            throw new \InvalidArgumentException('The API key expiry must be in the future.');
+        }
+
         if (! $policy->allowsExpiry($expiresAt, $now)) {
             throw new \InvalidArgumentException('The API key expiry exceeds the lifetime policy.');
         }

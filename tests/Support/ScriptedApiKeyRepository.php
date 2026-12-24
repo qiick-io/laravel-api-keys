@@ -43,12 +43,14 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
      * @param  list<ApiKeyRecordContract>  $activeLegacy
      * @param  list<string>  $lostClaimPublicIds  claims another worker already holds
      * @param  list<string>  $lostMarkPublicIds  claims another run took, or whose expiry changed, before the mark
+     * @param  list<string>  $failingWritePublicIds  rows whose mark and release fail like a locked database
      */
     public function __construct(
         private array $expiring = [],
         private array $activeLegacy = [],
         private array $lostClaimPublicIds = [],
         private array $lostMarkPublicIds = [],
+        private array $failingWritePublicIds = [],
     ) {}
 
     public function findCandidatesByPrefix(#[\SensitiveParameter] string $keyPrefix): iterable
@@ -72,6 +74,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
     public function markExpiryNotified(ApiKeyRecordContract $record, DateTimeImmutable $notifiedAt, string $claimToken): bool
     {
         $this->claimTokenCalls[] = 'mark:'.$record->publicId().':'.$claimToken;
+        $this->failWhenScripted($record);
 
         if (in_array($record->publicId(), $this->lostMarkPublicIds, true)) {
             return false;
@@ -99,6 +102,7 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
     public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void
     {
         $this->claimTokenCalls[] = 'release:'.$record->publicId().':'.$claimToken;
+        $this->failWhenScripted($record);
         $this->releasedPublicIds[] = $record->publicId();
     }
 
@@ -108,4 +112,11 @@ final class ScriptedApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     public function recordUsage(ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, DateTimeImmutable $usedAt): void {}
+
+    private function failWhenScripted(ApiKeyRecordContract $record): void
+    {
+        if (in_array($record->publicId(), $this->failingWritePublicIds, true)) {
+            throw new \RuntimeException('SQLSTATE[HY000]: General error: 5 database is locked');
+        }
+    }
 }

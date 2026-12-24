@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
@@ -339,6 +340,71 @@ it('warns every active legacy key inside the window, skipping the others without
         ->and($gate->leaseOwnersByKey)->toBe([]);
     Event::assertDispatchedTimes(ApiKeyLegacyFormatWarningSentEvent::class, 2);
 });
+
+it('keeps notifying the other keys when recording or releasing one notice fails', function (): void {
+    Event::fake([ApiKeyExpiryNoticeSentEvent::class]);
+    Notification::fake();
+    $unrecorded = commandRecord('a1');
+    $unreleased = commandRecord('f0');
+    $healthy = commandRecord('a2');
+    $records = [$unrecorded, $unreleased, $healthy];
+    $repository = new ScriptedApiKeyRepository($records, failingWritePublicIds: [$unrecorded->publicId(), $unreleased->publicId()]);
+    bindCommand($repository, new RecordingRecipientResolver(array_fill_keys(array_map(fn ($record) => $record->publicId(), $records), [commandNotifiable(1)])));
+    config(['api-keys.expiry.notification' => FailingForKeyExpiryNotification::class]);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutput('Expiry notice for '.$unrecorded->publicId().' was sent, but recording it failed and it may be sent again: recording_failed (RuntimeException)')
+        ->expectsOutput('Expiry notice failed for '.$unreleased->publicId().': notification_failed (RuntimeException)')
+        ->expectsOutput('The claim for '.$unreleased->publicId().' could not be released and lapses with its lease: release_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('database is locked')
+        ->expectsOutputToContain('Expiry notices sent: 1')
+        ->assertSuccessful();
+
+    expect($repository->markedPublicIds)->toBe([$healthy->publicId()]);
+    Event::assertDispatchedTimes(ApiKeyExpiryNoticeSentEvent::class, 1);
+});
+
+it('exits non-zero when no sent notice could be recorded', function (): void {
+    Notification::fake();
+    $record = commandRecord('a1');
+    bindCommand(
+        new ScriptedApiKeyRepository([$record], failingWritePublicIds: [$record->publicId()]),
+        new RecordingRecipientResolver([$record->publicId() => [commandNotifiable(1)]]),
+    );
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain('Expiry notices sent: 0')
+        ->assertFailed();
+});
+
+it('keeps warning the other legacy keys when the warning gate fails for one', function (string $notificationClass, string $expected): void {
+    Notification::fake();
+    Bus::fake();
+    $failing = commandRecord('f0', tokenVersion: 0);
+    $healthy = commandRecord('d2', tokenVersion: 0);
+    $gate = Mockery::mock(LegacyFormatWarningGateContract::class);
+    $gate->allows('claim')->andReturnUsing(fn (string $key): string => $key);
+    $failOnce = fn (string $key) => str_contains($key, $failing->publicId()) ? throw new RuntimeException('database is locked') : null;
+    $gate->allows('release')->andReturnUsing($failOnce);
+    $gate->allows('markSent')->andReturnUsing($failOnce);
+    bindCommand(
+        new ScriptedApiKeyRepository(activeLegacy: [$failing, $healthy]),
+        new RecordingRecipientResolver([$failing->publicId() => [commandNotifiable(1)], $healthy->publicId() => [commandNotifiable(2)]]),
+        $gate,
+    );
+    enableLegacyWarning();
+    config(['api-keys.legacy.warning_notification' => $notificationClass, 'queue.default' => 'database']);
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutputToContain($expected)
+        ->doesntExpectOutputToContain('database is locked')
+        ->expectsOutputToContain($notificationClass === QueuedApiKeyNoticeNotification::class ? 'Legacy-format warnings queued: 1' : 'Legacy-format warnings sent: 1')
+        ->assertSuccessful();
+})->with([
+    'mark after a send' => [ApiKeyLegacyFormatWarningNotification::class, 'was sent, but recording it failed and it may be sent again: recording_failed (RuntimeException)'],
+    'release after a failed send' => [FailingForKeyLegacyWarningNotification::class, 'could not be released and lapses with its lease: release_failed (RuntimeException)'],
+    'release before queueing' => [QueuedApiKeyNoticeNotification::class, 'notification_failed (RuntimeException)'],
+]);
 
 it('warns from the first second of the window until just before the cut-off', function (string $now, int $expectedWarnings): void {
     Notification::fake();

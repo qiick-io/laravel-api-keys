@@ -213,7 +213,10 @@ or `ulidMorphs` in that migration first. To skip the table, set your own
 notification classes in `api-keys.expiry.notification` and
 `api-keys.legacy.warning_notification`.
 
-A failed send is printed and retried by the next run. The command exits 1 when
+A failed send is printed and retried by the next run. A database error while
+recording or releasing one notice is printed, counted as a failure, and does not
+stop the run. A notice that was sent but not recorded can go out again
+after its lease. The command exits 1 when
 expiry notices or legacy-format warnings were due and every one of them failed,
 so monitor its exit code.
 

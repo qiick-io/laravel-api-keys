@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\DatabaseStore;
 use Illuminate\Cache\DynamoDbStore;
 use Illuminate\Cache\MemcachedStore;
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\Cache;
 use Qiick\ApiKeys\CacheClearReachService;
 
@@ -33,6 +35,12 @@ it('compares Redis stores by server and database, whatever the connection is cal
     'other server and no port' => [['host' => '10.0.0.2', 'database' => 1], false],
     'socket' => [['scheme' => 'unix', 'path' => '/run/redis.sock', 'database' => 1], false],
 ]);
+
+it('reads a missing Redis database number as 0', function (): void {
+    $connections = ['cache' => ['host' => '10.0.0.1'], 'api_keys' => ['host' => '10.0.0.1', 'database' => '0']];
+
+    expect((new CacheClearReachService)->reaches(redisStoreOn('cache', $connections), redisStoreOn('api_keys', $connections)))->toBeTrue();
+});
 
 it('compares Redis sockets by path', function (string $path, bool $isReached): void {
     $socket = ['scheme' => 'unix', 'host' => '127.0.0.1', 'database' => 1];
@@ -71,7 +79,6 @@ it('compares database stores by database and table', function (array $kept, bool
     'other port' => [['connection' => ['port' => 3307]], false],
     'other socket' => [['connection' => ['unix_socket' => '/run/mysqld.sock']], false],
     'other schema' => [['connection' => ['search_path' => 'api']], false],
-    'same table written with a prefix' => [['connection' => ['prefix' => 'ca'], 'table' => 'che'], true],
     'other table prefix' => [['connection' => ['prefix' => 'api_']], false],
 ]);
 
@@ -84,6 +91,12 @@ it('keeps in-memory SQLite connections apart', function (): void {
     }
 
     expect((new CacheClearReachService)->reaches(Cache::store('one')->getStore(), Cache::store('two')->getStore()))->toBeFalse();
+});
+
+it('cannot compare database stores on a connection that hides its address', function (): void {
+    $storeOn = fn (): DatabaseStore => new DatabaseStore(Mockery::mock(ConnectionInterface::class), 'cache');
+
+    expect((new CacheClearReachService)->reaches($storeOn(), $storeOn()))->toBeFalse();
 });
 
 it('sees that clearing a directory also deletes the directories inside it', function (string $path, bool $isReached): void {

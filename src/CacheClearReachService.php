@@ -11,7 +11,6 @@ use Illuminate\Cache\MemcachedStore;
 use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Arr;
 use Illuminate\Support\ConfigurationUrlParser;
 use ReflectionProperty;
 
@@ -43,28 +42,27 @@ final class CacheClearReachService
 
         if ($cleared instanceof FileStore && $kept instanceof FileStore) {
             // Clearing a directory deletes the directories inside it.
-            return str_starts_with(rtrim($kept->getDirectory(), '/').'/', rtrim($cleared->getDirectory(), '/').'/');
-        }
-
-        if ($cleared::class !== $kept::class) {
-            return false;
+            return str_starts_with($kept->getDirectory().'/', rtrim($cleared->getDirectory(), '/').'/');
         }
 
         $clearedStorages = $this->storages($cleared);
 
-        // Loose on purpose: a port or database number can be configured as a string.
-        return array_any($this->storages($kept), static fn (array $storage): bool => in_array($storage, $clearedStorages));
+        // The addresses of different drivers have different shapes. Loose on purpose: a port or database number can be configured as a string.
+        return array_any($this->storages($kept), static fn (mixed $storage): bool => in_array($storage, $clearedStorages));
     }
 
-    /** @return list<array<array-key, mixed>> one address per server, database or table behind the store */
+    /** @return array<array-key, mixed> one address per server, database or table behind the store */
     private function storages(Store $store): array
     {
-        return match (true) {
-            $store instanceof RedisStore => $this->redisDatabases($store),
-            $store instanceof DatabaseStore => $this->databaseTables($store),
-            $store instanceof MemcachedStore => array_values(array_map(static fn (mixed $server): array => Arr::only((array) $server, ['host', 'port']), $store->getMemcached()->getServerList())),
-            default => [],
-        };
+        if ($store instanceof RedisStore) {
+            return $this->redisDatabases($store);
+        }
+
+        if ($store instanceof DatabaseStore) {
+            return $this->databaseTables($store);
+        }
+
+        return $store instanceof MemcachedStore ? $store->getMemcached()->getServerList() : [];
     }
 
     /**
@@ -93,9 +91,8 @@ final class CacheClearReachService
     private function databaseTables(DatabaseStore $store): array
     {
         $connection = $store->getConnection();
-        $table = new ReflectionProperty(DatabaseStore::class, 'table')->getValue($store);
 
-        if (! $connection instanceof Connection || ! is_string($table)) {
+        if (! $connection instanceof Connection) {
             return [];
         }
 
@@ -109,7 +106,8 @@ final class CacheClearReachService
             $database,
             // Every in-memory SQLite connection is its own database.
             $database === ':memory:' ? $connection->getName() : null,
-            $connection->getTablePrefix().$table,
+            $connection->getTablePrefix(),
+            new ReflectionProperty(DatabaseStore::class, 'table')->getValue($store),
         ]];
     }
 }

@@ -377,6 +377,29 @@ it('exits non-zero when no sent notice could be recorded', function (): void {
         ->assertFailed();
 });
 
+it('counts a recorded notice as sent and continues when a listener for it throws', function (bool $isLegacyWarning, string $eventClass, string $summary): void {
+    Notification::fake();
+    $records = [commandRecord('d1', tokenVersion: $isLegacyWarning ? 0 : 2), commandRecord('d2', tokenVersion: $isLegacyWarning ? 0 : 2)];
+    $repository = $isLegacyWarning ? new ScriptedApiKeyRepository(activeLegacy: $records) : new ScriptedApiKeyRepository($records);
+    $gate = new FakeLegacyFormatWarningGate;
+    bindCommand($repository, new RecordingRecipientResolver(array_fill_keys(array_map(fn ($record) => $record->publicId(), $records), [commandNotifiable(1)])), $gate);
+    enableLegacyWarning();
+    Event::listen($eventClass, fn () => throw new RuntimeException('audit log is locked'));
+
+    $this->artisan(NotifyExpiringApiKeysCommand::class)
+        ->expectsOutput('A listener for the sent notice of '.$records[0]->publicId().' failed: listener_failed (RuntimeException)')
+        ->expectsOutput('A listener for the sent notice of '.$records[1]->publicId().' failed: listener_failed (RuntimeException)')
+        ->doesntExpectOutputToContain('recording_failed')
+        ->doesntExpectOutputToContain('audit log is locked')
+        ->expectsOutputToContain($summary)
+        ->assertSuccessful();
+
+    expect($isLegacyWarning ? $gate->sentKeys : $repository->markedPublicIds)->toHaveCount(2);
+})->with([
+    'expiry notice' => [false, ApiKeyExpiryNoticeSentEvent::class, 'Expiry notices sent: 2'],
+    'legacy warning' => [true, ApiKeyLegacyFormatWarningSentEvent::class, 'Legacy-format warnings sent: 2'],
+]);
+
 it('exits non-zero when no sent legacy warning could be recorded', function (): void {
     Notification::fake();
     $record = commandRecord('d1', tokenVersion: 0);

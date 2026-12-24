@@ -9,6 +9,10 @@ namespace Qiick\ApiKeys\Contracts;
  */
 interface UsageSideEffectContract
 {
+    /**
+     * `$wasFirstUse` is true for one request per key, also when several
+     * requests race on a key that was never used.
+     */
     public function afterRecorded(
         ApiKeyRecordContract $record,
         ?string $ip,

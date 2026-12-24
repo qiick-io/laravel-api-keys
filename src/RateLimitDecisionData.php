@@ -24,6 +24,9 @@ final readonly class RateLimitDecisionData
     /** @internal The rolling monthly window. */
     public const string MONTH_BUCKET_SUFFIX = ':month';
 
+    /** @internal Counts who recorded a key's first use, so one racing request reports it. */
+    public const string FIRST_USE_BUCKET_SUFFIX = ':first-use';
+
     // Pest gives constant declarations no line coverage; ApiKeyAuthenticatorTest pins the windows.
     /** The per-minute window, and the default window of every attempt counter. */
     public const int MINUTE_WINDOW_SECONDS = 60; // @pest-mutate-ignore: IncrementInteger,DecrementInteger

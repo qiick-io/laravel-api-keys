@@ -798,6 +798,7 @@ function checkWithStores(string $environment, string $defaultStore, ?string $quo
         'api-keys.cache_store' => $quotaStore,
         'cache.stores.file' => ['driver' => 'file', 'path' => sys_get_temp_dir().'/api-keys-cache-clear-reach'],
         'cache.stores.dedicated' => ['driver' => 'file', 'path' => sys_get_temp_dir().'/api-keys-cache-clear-reach-dedicated'],
+        'cache.stores.reversed-chain' => ['driver' => 'failover', 'stores' => ['file', 'dedicated']],
         'cache.stores.chain' => ['driver' => 'failover', 'stores' => ['dedicated', 'file']],
     ]);
     app()->forgetInstance(AttemptLimiterContract::class);
@@ -813,7 +814,20 @@ it('fails in production when cache:clear reaches the quota store, also behind a 
     'default store' => ['file', null, 'file'],
     'quota failover onto the default store' => ['file', 'chain', 'chain'],
     'default failover onto the quota store' => ['chain', 'dedicated', 'dedicated'],
+    'second default failover target' => ['reversed-chain', 'dedicated', 'dedicated'],
 ]);
+
+it('fails instead of looping when the default store definitions form a cycle', function (): void {
+    checkWithStores('production', 'first', 'dedicated');
+    config([
+        'cache.stores.first' => ['driver' => 'failover', 'stores' => ['second']],
+        'cache.stores.second' => ['driver' => 'failover', 'stores' => ['first']],
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The quota cache stores form a cycle at first.')
+        ->assertExitCode(1);
+});
 
 it('accepts a dedicated quota store in production', function (): void {
     checkWithStores('production', 'file', 'dedicated');

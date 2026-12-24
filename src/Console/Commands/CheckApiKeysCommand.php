@@ -158,7 +158,11 @@ final class CheckApiKeysCommand extends Command
         $repository = $limiter->cacheRepository();
         $storeName = ($repository instanceof LaravelCacheRepository ? $repository->getName() : null) ?? 'unnamed';
         $store = $repository->getStore();
-        $this->checkQuotaStore($store, $storeName);
+
+        foreach ($this->leafStores($store, $storeName) as [$leafStore, $leafStoreName]) {
+            $this->checkQuotaStore($leafStore, $leafStoreName);
+        }
+
         $this->checkSurvivesCacheClear($store, $storeName, 'the quotas and failed-attempt lockouts');
 
         return "Fixed windows on the {$storeName} cache store.";
@@ -186,13 +190,11 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
-     * Every failover target can receive quota operations when an earlier store fails.
-     *
-     * @param  list<Store>  $wrappingStores
+     * Called for every failover target: each can receive quota operations when an earlier store fails.
      *
      * @throws \RuntimeException when the store cannot keep or coordinate attempt windows
      */
-    private function checkQuotaStore(Store $store, string $storeName, array $wrappingStores = []): void
+    private function checkQuotaStore(Store $store, string $storeName): void
     {
         if ($store instanceof NullStore) {
             throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
@@ -221,10 +223,6 @@ final class CheckApiKeysCommand extends Command
 
             $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
         }
-
-        foreach ($this->backingStores($store, $storeName, $wrappingStores) as [$backingStore, $backingStoreName]) {
-            $this->checkQuotaStore($backingStore, $backingStoreName, [...$wrappingStores, $store]);
-        }
     }
 
     /**
@@ -242,8 +240,8 @@ final class CheckApiKeysCommand extends Command
         $defaultStoreName = config()->string('cache.default');
         $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
 
-        foreach ($this->leafStores($store, $storeName) as $keptStore) {
-            foreach ($clearedStores as $clearedStore) {
+        foreach ($this->leafStores($store, $storeName) as [$keptStore]) {
+            foreach ($clearedStores as [$clearedStore]) {
                 if (! $this->cacheClearReach->reaches($clearedStore, $keptStore)) {
                     continue;
                 }
@@ -265,7 +263,7 @@ final class CheckApiKeysCommand extends Command
      * The stores that hold the data, behind any failover or memoized store.
      *
      * @param  list<Store>  $wrappingStores
-     * @return list<Store>
+     * @return list<array{Store, string}>
      *
      * @throws \RuntimeException when the store definitions form a cycle or name no store
      */
@@ -274,7 +272,7 @@ final class CheckApiKeysCommand extends Command
         $backingStores = $this->backingStores($store, $storeName, $wrappingStores);
 
         if ($backingStores === []) {
-            return [$store];
+            return [[$store, $storeName]];
         }
 
         $leafStores = [];

@@ -30,8 +30,16 @@ it('compares Redis stores by server and database, whatever the connection is cal
     'no database, which is 0' => [['host' => '10.0.0.1', 'port' => 6379], false],
     'other port' => [['host' => '10.0.0.1', 'port' => 6380, 'database' => 1], false],
     'other server' => [['host' => '10.0.0.2', 'port' => 6379, 'database' => 1], false],
+    'other server and no port' => [['host' => '10.0.0.2', 'database' => 1], false],
     'socket' => [['scheme' => 'unix', 'path' => '/run/redis.sock', 'database' => 1], false],
 ]);
+
+it('compares Redis sockets by path', function (string $path, bool $isReached): void {
+    $socket = ['scheme' => 'unix', 'host' => '127.0.0.1', 'database' => 1];
+    $connections = ['cache' => [...$socket, 'path' => '/run/cache.sock'], 'api_keys' => [...$socket, 'path' => $path]];
+
+    expect((new CacheClearReachService)->reaches(redisStoreOn('cache', $connections), redisStoreOn('api_keys', $connections)))->toBe($isReached);
+})->with(['same' => ['/run/cache.sock', true], 'other' => ['/run/api-keys.sock', false]]);
 
 it('finds a Redis cluster node that both stores use', function (): void {
     $connections = ['clusters' => [
@@ -63,6 +71,7 @@ it('compares database stores by database and table', function (array $kept, bool
     'other port' => [['connection' => ['port' => 3307]], false],
     'other socket' => [['connection' => ['unix_socket' => '/run/mysqld.sock']], false],
     'other schema' => [['connection' => ['search_path' => 'api']], false],
+    'same table written with a prefix' => [['connection' => ['prefix' => 'ca'], 'table' => 'che'], true],
     'other table prefix' => [['connection' => ['prefix' => 'api_']], false],
 ]);
 
@@ -79,29 +88,30 @@ it('keeps in-memory SQLite connections apart', function (): void {
 
 it('sees that clearing a directory also deletes the directories inside it', function (string $path, bool $isReached): void {
     config([
-        'cache.stores.app' => ['driver' => 'file', 'path' => '/tmp/cache/data'],
+        'cache.stores.app' => ['driver' => 'file', 'path' => '/tmp/cache/data/'],
         'cache.stores.kept' => ['driver' => 'file', 'path' => $path],
     ]);
 
     expect((new CacheClearReachService)->reaches(Cache::store('app')->getStore(), Cache::store('kept')->getStore()))->toBe($isReached);
 })->with([
-    'same directory' => ['/tmp/cache/data/', true],
+    'same directory' => ['/tmp/cache/data', true],
+    'same directory with a slash' => ['/tmp/cache/data/', true],
     'nested directory' => ['/tmp/cache/data/api-keys', true],
     'sibling with the same start' => ['/tmp/cache/data-api-keys', false],
     'parent directory' => ['/tmp/cache', false],
 ]);
 
 it('compares Memcached stores by server', function (): void {
-    $storeOn = function (string $host): MemcachedStore {
+    $storeOn = function (string $host, int $port = 11211): MemcachedStore {
         $store = Mockery::mock(MemcachedStore::class);
-        $store->allows('getMemcached')->andReturn(new class($host)
+        $store->allows('getMemcached')->andReturn(new class($host, $port)
         {
-            public function __construct(private string $host) {}
+            public function __construct(private string $host, private int $port) {}
 
             /** @return list<array{host: string, port: int}> */
             public function getServerList(): array
             {
-                return [['host' => $this->host, 'port' => 11211]];
+                return [['host' => $this->host, 'port' => $this->port, 'type' => 'TCP']];
             }
         });
 
@@ -109,7 +119,8 @@ it('compares Memcached stores by server', function (): void {
     };
 
     expect((new CacheClearReachService)->reaches($storeOn('10.0.0.1'), $storeOn('10.0.0.1')))->toBeTrue()
-        ->and((new CacheClearReachService)->reaches($storeOn('10.0.0.1'), $storeOn('10.0.0.2')))->toBeFalse();
+        ->and((new CacheClearReachService)->reaches($storeOn('10.0.0.1'), $storeOn('10.0.0.2')))->toBeFalse()
+        ->and((new CacheClearReachService)->reaches($storeOn('10.0.0.1'), $storeOn('10.0.0.1', 11212)))->toBeFalse();
 });
 
 it('treats one store as reached unless its driver refuses to be cleared', function (): void {
@@ -119,5 +130,6 @@ it('treats one store as reached unless its driver refuses to be cleared', functi
 
     expect((new CacheClearReachService)->reaches($array, $array))->toBeTrue()
         ->and((new CacheClearReachService)->reaches($dynamoDb, $dynamoDb))->toBeFalse()
-        ->and((new CacheClearReachService)->reaches($array, Cache::store('file')->getStore()))->toBeFalse();
+        ->and((new CacheClearReachService)->reaches($array, Cache::store('file')->getStore()))->toBeFalse()
+        ->and((new CacheClearReachService)->reaches(Cache::store('file')->getStore(), $array))->toBeFalse();
 });

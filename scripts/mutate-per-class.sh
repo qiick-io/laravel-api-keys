@@ -116,11 +116,13 @@ FAILED=0
 OUTPUT="$(mktemp)"
 trap 'rm -f "${OUTPUT}"' EXIT
 
+bash scripts/pest-mutate.sh --baseline
+
 for position in "${POSITIONS[@]}"; do
   class="${CLASSES[$position]}"
   file="${FILES[$position]}"
   echo "::group::mutate ${class}"
-  if ! vendor/bin/pest --mutate --min=95 --path="${file}" 2>&1 | tee "${OUTPUT}"; then
+  if ! bash scripts/pest-mutate.sh --mutate --min=95 --path="${file}" 2>&1 | tee "${OUTPUT}"; then
     # A class with no mutable code (a value object of promoted properties) has
     # nothing to prove; Pest reports it as 0%, so it is passed explicitly.
     if grep -q 'No mutations created' "${OUTPUT}"; then

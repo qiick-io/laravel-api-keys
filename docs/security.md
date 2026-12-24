@@ -27,7 +27,7 @@ failure and the response remains HTTP 429.
 `cache:clear` and `optimize:clear` empty the default store. Give the limiter a
 store with its own database table or Redis database, so that an upgrade does not
 reset quotas and lockouts ([setup](../README.md#give-the-quotas-their-own-store)).
-`api-keys:check` fails in production when both share their storage.
+`api-keys:check` warns when both share their storage.
 
 Prefer Redis for keys with a high request rate. With minute, day and month
 quotas, the database store runs about 17 cache queries per authenticated request and

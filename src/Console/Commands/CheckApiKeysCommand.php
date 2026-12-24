@@ -42,8 +42,8 @@ use function Illuminate\Support\enum_value;
  * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on a store that cannot keep or lock
  * attempt windows, including every failover store. It rejects the array
- * store in production and warns on file stores (local filesystem locks). In
- * production it also fails when `cache:clear` would empty the quota store.
+ * store in production and warns on file stores (local filesystem locks). It
+ * also warns when `cache:clear` would empty the quota store.
  * Boot deliberately skips the store so artisan keeps working; run this
  * command in the deploy pipeline.
  */
@@ -229,7 +229,7 @@ final class CheckApiKeysCommand extends Command
      * `cache:clear` and `optimize:clear` empty the default store, and upgrade
      * scripts run them: state on the same storage would start again at each upgrade.
      *
-     * @throws \RuntimeException in production, when a cache clear would lose `$state`
+     * @throws \RuntimeException when the store definitions form a cycle or name no store
      */
     private function checkSurvivesCacheClear(Store $store, string $storeName, string $state): void
     {
@@ -246,13 +246,7 @@ final class CheckApiKeysCommand extends Command
                     continue;
                 }
 
-                $problem = "cache:clear and optimize:clear would reset {$state}: the {$storeName} cache store shares its storage with the default cache store. Set API_KEYS_CACHE_STORE to a store with its own database table or Redis database (README, Quotas).";
-
-                if ($this->laravel->environment('production')) {
-                    throw new \RuntimeException($problem);
-                }
-
-                $this->warn($problem);
+                $this->warn("cache:clear and optimize:clear would reset {$state}: the {$storeName} cache store shares its storage with the default cache store. Set API_KEYS_CACHE_STORE to a store with its own database table or Redis database (README, Quotas).");
 
                 return;
             }

@@ -89,7 +89,7 @@ return [
     /*
      * Cache store for fixed quota and failed-attempt windows and for the sent
      * legacy-format warnings. Null uses the default store, which cache:clear
-     * empties: api-keys:check then fails in production. Name a store with its
+     * empties: api-keys:check then warns. Name a store with its
      * own database table or Redis database (README, Quotas). Distributed workers need Redis, MySQL/PostgreSQL, or a
      * store with shared locks, such as Memcached or DynamoDB.
      */

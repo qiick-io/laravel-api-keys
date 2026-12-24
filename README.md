@@ -201,8 +201,8 @@ connection with its own `database` number in `config/database.php`, because
 clearing a Redis store empties its whole database. A different cache prefix
 does not protect the entries.
 
-`api-keys:check` exits 1 in production when a cache clear would reach this
-store, and warns in other environments except `testing`.
+`api-keys:check` warns when a cache clear would reach this store, except in the
+`testing` environment. The warning does not change the exit code.
 
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active

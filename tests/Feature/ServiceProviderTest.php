@@ -804,12 +804,13 @@ function checkWithStores(string $environment, string $defaultStore, ?string $quo
     app()->forgetInstance(AttemptLimiterContract::class);
 }
 
-it('fails in production when cache:clear reaches the quota store, also behind a failover store', function (string $defaultStore, ?string $quotaStore, string $storeName): void {
+it('warns in production when cache:clear reaches the quota store, also behind a failover store', function (string $defaultStore, ?string $quotaStore, string $storeName): void {
     checkWithStores('production', $defaultStore, $quotaStore);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain("cache:clear and optimize:clear would reset the quotas and failed-attempt lockouts: the {$storeName} cache store shares its storage with the default cache store.")
-        ->assertExitCode(1);
+        ->expectsOutputToContain('API keys configuration is ready')
+        ->assertSuccessful();
 })->with([
     'default store' => ['file', null, 'file'],
     'quota failover onto the default store' => ['file', 'chain', 'chain'],
@@ -835,7 +836,7 @@ it('accepts a dedicated quota store in production', function (): void {
     $this->artisan('api-keys:check')->doesntExpectOutputToContain('would reset')->assertSuccessful();
 });
 
-it('warns once per state outside production and stays silent in tests', function (): void {
+it('warns outside production too and stays silent in tests', function (): void {
     checkWithStores('staging', 'chain', 'chain');
     $this->artisan('api-keys:check')->expectsOutputToContain('would reset the quotas')->assertSuccessful();
 
@@ -850,5 +851,5 @@ it('names the sent warnings when only they share the default store', function ()
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('would reset the sent legacy-format warnings: the file cache store shares')
-        ->assertExitCode(1);
+        ->assertSuccessful();
 });

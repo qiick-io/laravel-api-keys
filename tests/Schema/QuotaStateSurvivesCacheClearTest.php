@@ -61,7 +61,7 @@ it('keeps the day and month quotas and the sent legacy warnings when the applica
         ->and($gate->claim('warning', 900))->toBeNull();
 });
 
-it('fails api-keys:check in production until the quotas leave the default cache table', function (): void {
+it('warns from api-keys:check in production until the quotas leave the default cache table', function (): void {
     app()->detectEnvironment(fn (): string => 'production');
     config(['api-keys.product_prefix' => 'tst']);
 
@@ -73,6 +73,5 @@ it('fails api-keys:check in production until the quotas leave the default cache 
     app()->forgetInstance(AttemptLimiterContract::class);
 
     $this->artisan('api-keys:check')
-        ->expectsOutputToContain('cache:clear and optimize:clear would reset the quotas and failed-attempt lockouts: the database cache store shares its storage with the default cache store.')
-        ->assertExitCode(1);
+        ->expectsOutputToContain('cache:clear and optimize:clear would reset the quotas and failed-attempt lockouts: the database cache store shares its storage with the default cache store.');
 });

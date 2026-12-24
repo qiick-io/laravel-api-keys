@@ -1,6 +1,6 @@
 ### Changed
 
-- **Deploy check.** `api-keys:check` exits 1 in production when `cache:clear` or `optimize:clear` would empty the store that holds the quotas or the sent legacy-format warnings. It warns in other environments except `testing`.
+- **Deploy check.** `api-keys:check` warns when `cache:clear` or `optimize:clear` would empty the store that holds the quotas or the sent legacy-format warnings. The exit code does not change.
 
 ### Fixed
 
@@ -8,4 +8,4 @@
 
 ### Upgrade notes
 
-- Set `API_KEYS_CACHE_STORE` to a store with its own database table or Redis database before you deploy, as described in the README under "Give the quotas their own store". Without it, each cache clear resets the day and month quotas and `api-keys:check` fails in production. A database store needs Laravel's `cache_locks` table on its connection. Changing the store restarts the current quota windows once, and a legacy-format warning that was already sent can be sent once more.
+- Set `API_KEYS_CACHE_STORE` to a store with its own database table or Redis database as described in `UPGRADING.md`. Without it, each cache clear resets the day and month quotas and `api-keys:check` prints a warning. A database store needs Laravel's `cache_locks` table on its connection. Changing the store restarts the current quota windows once, and a legacy-format warning that was already sent can be sent once more.

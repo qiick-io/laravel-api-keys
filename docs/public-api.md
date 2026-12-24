@@ -243,7 +243,9 @@ the first use from a changed, known client IP is recorded immediately. Set
 `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE=false` to keep these writes on the
 `usage_throttle_seconds` interval and accept a lag in the usage metadata.
 First use is recorded with either value. The optional `UsageSideEffectContract`
-runs after a successful usage write. Authentication, IP restrictions,
+runs after a successful usage write. Its `$wasFirstUse` is true for one
+request, also when several requests race on a new key: the bound
+`AttemptLimiterContract` counts them. Authentication, IP restrictions,
 authorization and rate limits are evaluated independently of this setting.
 
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the

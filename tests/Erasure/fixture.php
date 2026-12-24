@@ -12,7 +12,7 @@ use Qiick\Standards\Erasure\Support\ErasureFixture;
 use Qiick\Standards\Erasure\Support\ErasurePerson;
 
 /**
- * Seeds the configured attempt store's api-keys:v1:key:{id} minute, :day and :month
+ * Seeds the configured attempt store's api-keys:v1:key:{id} minute, :day, :month and :first-use
  * counters with their :timer entries through the package limiter. The default
  * array store holds the sent marker api-keys:v1:legacy-format-warning:{uuid}:{cutoff}
  * through the package warning gate. The IP-only 60-second failure brake has no
@@ -160,7 +160,7 @@ return new class implements ErasureFixture
     {
         $base = 'api-keys:v1:key:'.$this->keyId($person);
 
-        return [$base, $base.':day', $base.':month'];
+        return [$base, $base.':day', $base.':month', $base.':first-use'];
     }
 
     private function keyId(ErasurePerson $person): int

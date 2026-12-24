@@ -18,7 +18,6 @@ were added; see UPGRADING.md.
 ### Changed
 
 - **Deploy check.** `api-keys:check` warns when `cache:clear` or `optimize:clear` would empty the store that holds the quotas or the sent legacy-format warnings. The exit code does not change.
-- The bundled Public Suffix List snapshot is unchanged.
 
 ### Fixed
 
@@ -34,6 +33,7 @@ were added; see UPGRADING.md.
 
 - Set `API_KEYS_CACHE_STORE` to a store with its own database table or Redis database as described in [UPGRADING](UPGRADING.md#100-rc8). Without it, each cache clear resets the day and month quotas and `api-keys:check` prints a warning. A database store needs Laravel's `cache_locks` table on its connection. Changing the store restarts the current quota windows once, and a legacy-format warning that was already sent can be sent once more.
 - Check these variables before you deploy: `API_KEYS_ROTATION_GRACE_HOURS` (24 by default) must not exceed `API_KEYS_ROTATION_MAX_GRACE_HOURS`. If you set the maximum to 0 to disable the grace, set `API_KEYS_ROTATION_GRACE_HOURS=0` too.
+- The bundled Public Suffix List snapshot is unchanged.
 
 ## [1.0.0-rc.7] - 2026-12-23
 

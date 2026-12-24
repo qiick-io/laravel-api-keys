@@ -255,7 +255,9 @@ authorization and rate limits are evaluated independently of this setting.
 
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
-`AttemptLimiterContract` (see [the store requirements](security.md)).
+`AttemptLimiterContract` and the legacy-format warning gate (see
+[the store requirements](security.md)). `api-keys:check` warns when
+`cache:clear` would empty that store.
 
 ## Environment variables
 

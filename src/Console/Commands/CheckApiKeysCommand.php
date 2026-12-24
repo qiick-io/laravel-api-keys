@@ -21,6 +21,7 @@ use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
+use Qiick\ApiKeys\CacheClearReachService;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\LegacyFormatWarningGateContract;
@@ -41,18 +42,23 @@ use function Illuminate\Support\enum_value;
  * {@see TokenCodecService} (product prefix, token version, environment), and resolves the bound {@see AttemptLimiterContract}
  * and prints which one is active. It fails on a store that cannot keep or lock
  * attempt windows, including every failover store. It rejects the array
- * store in production and warns on file stores (local filesystem locks).
+ * store in production and warns on file stores (local filesystem locks). It
+ * also warns when `cache:clear` would empty the quota store.
  * Boot deliberately skips the store so artisan keeps working; run this
  * command in the deploy pipeline.
  */
 final class CheckApiKeysCommand extends Command
 {
+    private CacheClearReachService $cacheClearReach;
+
     protected $signature = 'api-keys:check {--database= : The connection that owns the api_keys table}';
 
     protected $description = 'Check that the API keys package can run with this configuration';
 
-    public function handle(ApiKeySchemaService $schema): int
+    public function handle(ApiKeySchemaService $schema, CacheClearReachService $cacheClearReach): int
     {
+        $this->cacheClearReach = $cacheClearReach;
+
         try {
             // This provider registers the command, so it is always loaded here.
             /** @var ApiKeysServiceProvider $provider */
@@ -101,13 +107,13 @@ final class CheckApiKeysCommand extends Command
 
     /**
      * The package's legacy-warning gate claims each warning with a cache lock
-     * and marks it sent on the default store. Checked whenever
+     * and marks it sent on `api-keys.cache_store`. Checked whenever
      * `api-keys:notify-expiring` would send warnings: a cut-off is set and the
      * warning window is not empty. The null store would never record a
      * warning as sent, a store without locks throws on the first claim, and
      * the array store forgets between runs.
      *
-     * @throws \RuntimeException when the default store cannot hold the claims
+     * @throws \RuntimeException when the store cannot hold the claims
      */
     private function checkLegacyWarningGate(LegacyFormatWarningGateContract $gate): void
     {
@@ -121,7 +127,8 @@ final class CheckApiKeysCommand extends Command
             return;
         }
 
-        $storeName = config()->string('cache.default');
+        $configuredStore = config('api-keys.cache_store');
+        $storeName = is_string($configuredStore) ? $configuredStore : config()->string('cache.default');
         $store = Cache::store($storeName)->getStore();
 
         if ($store instanceof NullStore || ! $store instanceof LockProvider) {
@@ -132,6 +139,7 @@ final class CheckApiKeysCommand extends Command
             $this->warn('The array cache store forgets the sent legacy-format warnings between runs: each run of api-keys:notify-expiring sends them again.');
         }
 
+        $this->checkSurvivesCacheClear($store, $storeName, 'the sent legacy-format warnings');
         $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
     }
 
@@ -149,7 +157,13 @@ final class CheckApiKeysCommand extends Command
 
         $repository = $limiter->cacheRepository();
         $storeName = ($repository instanceof LaravelCacheRepository ? $repository->getName() : null) ?? 'unnamed';
-        $this->checkQuotaStore($repository->getStore(), $storeName);
+        $store = $repository->getStore();
+
+        foreach ($this->leafStores($store, $storeName) as [$leafStore, $leafStoreName]) {
+            $this->checkQuotaStore($leafStore, $leafStoreName);
+        }
+
+        $this->checkSurvivesCacheClear($store, $storeName, 'the quotas and failed-attempt lockouts');
 
         return "Fixed windows on the {$storeName} cache store.";
     }
@@ -176,13 +190,11 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
-     * Every failover target can receive quota operations when an earlier store fails.
-     *
-     * @param  list<Store>  $wrappingStores
+     * Called for every failover target: each can receive quota operations when an earlier store fails.
      *
      * @throws \RuntimeException when the store cannot keep or coordinate attempt windows
      */
-    private function checkQuotaStore(Store $store, string $storeName, array $wrappingStores = []): void
+    private function checkQuotaStore(Store $store, string $storeName): void
     {
         if ($store instanceof NullStore) {
             throw new \RuntimeException('The null cache store keeps no attempt counters: the rate limits and the failed-attempt limiter would be off. Set api-keys.cache_store to a real store.');
@@ -211,24 +223,85 @@ final class CheckApiKeysCommand extends Command
 
             $this->warn('The array cache store keeps attempt counters per process: the limits do not hold across requests outside tests.');
         }
+    }
 
-        if (! $store instanceof FailoverStore && ! $store instanceof MemoizedStore) {
+    /**
+     * `cache:clear` and `optimize:clear` empty the default store, and upgrade
+     * scripts run them: state on the same storage would start again at each upgrade.
+     *
+     * @throws \RuntimeException when the store definitions form a cycle or name no store
+     */
+    private function checkSurvivesCacheClear(Store $store, string $storeName, string $state): void
+    {
+        if ($this->laravel->environment('testing')) {
             return;
+        }
+
+        $defaultStoreName = config()->string('cache.default');
+        $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
+
+        foreach ($this->leafStores($store, $storeName) as [$keptStore]) {
+            foreach ($clearedStores as [$clearedStore]) {
+                if (! $this->cacheClearReach->reaches($clearedStore, $keptStore)) {
+                    continue;
+                }
+
+                $this->warn("cache:clear and optimize:clear would reset {$state}: the {$storeName} cache store shares its storage with the default cache store. Set API_KEYS_CACHE_STORE to a store with its own database table or Redis database (README, Quotas).");
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * The stores that hold the data, behind any failover or memoized store.
+     *
+     * @param  list<Store>  $wrappingStores
+     * @return list<array{Store, string}>
+     *
+     * @throws \RuntimeException when the store definitions form a cycle or name no store
+     */
+    private function leafStores(Store $store, string $storeName, array $wrappingStores = []): array
+    {
+        $backingStores = $this->backingStores($store, $storeName, $wrappingStores);
+
+        if ($backingStores === []) {
+            return [[$store, $storeName]];
+        }
+
+        $leafStores = [];
+
+        foreach ($backingStores as [$backingStore, $backingStoreName]) {
+            array_push($leafStores, ...$this->leafStores($backingStore, $backingStoreName, [...$wrappingStores, $store]));
+        }
+
+        return $leafStores;
+    }
+
+    /**
+     * The stores directly behind a failover or memoized store; none for any other store.
+     *
+     * @param  list<Store>  $wrappingStores
+     * @return list<array{Store, string}>
+     *
+     * @throws \RuntimeException when the store definitions form a cycle or name no store
+     */
+    private function backingStores(Store $store, string $storeName, array $wrappingStores): array
+    {
+        if (! $store instanceof FailoverStore && ! $store instanceof MemoizedStore) {
+            return [];
         }
 
         if (in_array($store, $wrappingStores, true)) {
             throw new \RuntimeException("The quota cache stores form a cycle at {$storeName}. Remove the cycle from the cache store definitions.");
         }
 
-        $wrappingStores[] = $store;
-
         // Laravel 12 and 13 have no accessors for the resolved backing stores.
         if ($store instanceof MemoizedStore) {
             /** @var LaravelCacheRepository $backingRepository */
             $backingRepository = new ReflectionProperty(MemoizedStore::class, 'repository')->getValue($store);
-            $this->checkQuotaStore($backingRepository->getStore(), $backingRepository->getName() ?? $storeName, $wrappingStores);
 
-            return;
+            return [[$backingRepository->getStore(), $backingRepository->getName() ?? $storeName]];
         }
 
         /** @var CacheManager $manager */
@@ -240,6 +313,8 @@ final class CheckApiKeysCommand extends Command
             throw new \RuntimeException("The {$storeName} cache store has no backing stores. Configure its stores in cache.stores.");
         }
 
+        $backingStores = [];
+
         foreach ($backingStoreNames as $backingStoreName) {
             $name = enum_value($backingStoreName);
 
@@ -248,7 +323,9 @@ final class CheckApiKeysCommand extends Command
             }
 
             $name = (string) $name;
-            $this->checkQuotaStore($manager->store($name)->getStore(), $name, $wrappingStores);
+            $backingStores[] = [$manager->store($name)->getStore(), $name];
         }
+
+        return $backingStores;
     }
 }

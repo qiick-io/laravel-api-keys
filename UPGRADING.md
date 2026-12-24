@@ -1,5 +1,47 @@
 # Upgrading
 
+## Unreleased
+
+**Give the quotas their own cache store.** `php artisan cache:clear` and
+`optimize:clear` empty the default cache store. If the quotas live there, each run
+gives every key a fresh day and month quota, lifts failed-attempt lockouts and
+repeats the legacy-format warnings. `api-keys:check` now warns about this. It
+still exits 0, so the deploy continues.
+
+To add a dedicated store on the database:
+
+1. Create its table in a product migration:
+
+   ```php
+   Schema::create('api_key_cache', function (Blueprint $table): void {
+       $table->string('key')->primary();
+       $table->mediumText('value');
+       $table->bigInteger('expiration')->index();
+   });
+   ```
+
+2. Add the store to `stores` in `config/cache.php`:
+
+   ```php
+   'api_keys' => [
+       'driver' => 'database',
+       'connection' => env('DB_CACHE_CONNECTION'),
+       'table' => 'api_key_cache',
+   ],
+   ```
+
+   The connection also needs Laravel's `cache_locks` table.
+3. Set `API_KEYS_CACHE_STORE=api_keys`, deploy to all workers together and run
+   `php artisan api-keys:check`. The warning is gone.
+
+With Redis, add a connection with its own `database` number in
+`config/database.php` and a cache store that uses it. A different prefix is not
+enough, because clearing a Redis store empties its whole database.
+
+Changing the store restarts the current quota windows once. A legacy-format
+warning that was already sent can be sent once more, because its record moves
+from the default store to `API_KEYS_CACHE_STORE`.
+
 ## 1.0.0-rc.7
 
 From `1.0.0-rc.6`, run `composer update qiick/laravel-api-keys`. There are no

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys\Erasure;
 
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -145,8 +146,8 @@ final class ApiKeysEraser
 
                     // A lease uses Laravel's lock backend. The count covers
                     // cache values, since a lock cannot be inspected portably.
-                    if (str_starts_with($key, LegacyCutoffService::WARNING_KEY_PREFIX)) {
-                        Cache::lock($key.LegacyCutoffService::WARNING_LEASE_SUFFIX)->forceRelease();
+                    if ($cache instanceof LockProvider && str_starts_with($key, LegacyCutoffService::WARNING_KEY_PREFIX)) {
+                        $cache->lock($key.LegacyCutoffService::WARNING_LEASE_SUFFIX)->forceRelease();
                     }
                 }
             }

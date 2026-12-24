@@ -147,6 +147,34 @@ final class NotifyExpiringApiKeysCommand extends Command
     }
 
     /**
+     * Drops the claim of a send that failed. A store error here must not stop
+     * the run: the lease lapses on its own.
+     *
+     * @param  \Closure(): void  $release
+     */
+    private function releaseClaim(\Closure $release, string $publicId): void
+    {
+        try {
+            $release();
+        } catch (\Throwable $exception) {
+            $this->error('The claim for '.$publicId.' could not be released and lapses with its lease: release_failed ('.$exception::class.')');
+        }
+    }
+
+    /**
+     * The notice is sent and recorded by now: a listener that throws must not
+     * stop the run or make the notice count as failed.
+     */
+    private function announceSent(Dispatcher $events, ApiKeyExpiryNoticeSentEvent|ApiKeyLegacyFormatWarningSentEvent $event): void
+    {
+        try {
+            $events->dispatch($event);
+        } catch (\Throwable $exception) {
+            $this->error('A listener for the sent notice of '.$event->apiKeyId.' failed: listener_failed ('.$exception::class.')');
+        }
+    }
+
+    /**
      * The queue worker owns the delivery claim and records successful sends.
      *
      * @param  list<ExpiryRecipientEnum>  $roles
@@ -276,24 +304,31 @@ final class NotifyExpiringApiKeysCommand extends Command
             try {
                 Notification::send($recipients, new $notificationClass($record->publicId(), $expiresAt));
             } catch (\Throwable $exception) {
-                $repository->releaseExpiryNotice($record, $claimToken);
                 $notified['failed']++;
                 $this->error('Expiry notice failed for '.$record->publicId().': '.$this->failureCode($exception));
+                $this->releaseClaim(fn () => $repository->releaseExpiryNotice($record, $claimToken), $record->publicId());
 
                 continue;
             }
 
-            if (! $repository->markExpiryNotified($record, $claimedAt, $claimToken)) {
-                $this->warn('Expiry notice for '.$record->publicId().' was sent, but its claim was taken by another run or the key\'s expiry changed: not marked as notified.');
+            try {
+                if (! $repository->markExpiryNotified($record, $claimedAt, $claimToken)) {
+                    $this->warn('Expiry notice for '.$record->publicId().' was sent, but its claim was taken by another run or the key\'s expiry changed: not marked as notified.');
+                }
+            } catch (\Throwable $exception) {
+                $notified['failed']++;
+                $this->error('Expiry notice for '.$record->publicId().' was sent, but recording it failed and it may be sent again: recording_failed ('.$exception::class.')');
+
+                continue;
             }
 
-            $events->dispatch(new ApiKeyExpiryNoticeSentEvent(
+            $notified['sent']++;
+            $this->announceSent($events, new ApiKeyExpiryNoticeSentEvent(
                 apiKeyId: $record->publicId(),
                 expiresAt: $expiresAt,
                 notifiedAt: $claimedAt,
                 organisationId: $record->organisationId(),
             ));
-            $notified['sent']++;
         }
 
         // A widespread binding mismatch and a race can both leave no claims.
@@ -372,10 +407,9 @@ final class NotifyExpiringApiKeysCommand extends Command
             $deadline = $acceptUntil->setTimezone($now->getTimezone());
 
             if (is_a($notificationClass, ShouldQueue::class, true)) {
-                // Skip sent warnings without holding a lease during the queue wait.
-                $legacyWarningGate->release($idempotencyKey, $leaseOwner);
-
                 try {
+                    // Skip sent warnings without holding a lease during the queue wait.
+                    $legacyWarningGate->release($idempotencyKey, $leaseOwner);
                     $action = $this->queueNotice(
                         new $notificationClass($record->publicId(), $deadline),
                         $record->publicId(),
@@ -399,21 +433,29 @@ final class NotifyExpiringApiKeysCommand extends Command
             try {
                 Notification::send($recipients, new $notificationClass($record->publicId(), $deadline));
             } catch (\Throwable $exception) {
-                $legacyWarningGate->release($idempotencyKey, $leaseOwner);
                 $warned['failed']++;
                 $this->error('Legacy-format warning failed for '.$record->publicId().': '.$this->failureCode($exception));
+                $this->releaseClaim(fn () => $legacyWarningGate->release($idempotencyKey, $leaseOwner), $record->publicId());
 
                 continue;
             }
 
-            $legacyWarningGate->markSent($idempotencyKey, $leaseOwner);
-            $events->dispatch(new ApiKeyLegacyFormatWarningSentEvent(
+            try {
+                $legacyWarningGate->markSent($idempotencyKey, $leaseOwner);
+            } catch (\Throwable $exception) {
+                $warned['failed']++;
+                $this->error('Legacy-format warning for '.$record->publicId().' was sent, but recording it failed and it may be sent again: recording_failed ('.$exception::class.')');
+
+                continue;
+            }
+
+            $warned['sent']++;
+            $this->announceSent($events, new ApiKeyLegacyFormatWarningSentEvent(
                 apiKeyId: $record->publicId(),
                 acceptUntil: $deadline,
                 warnedAt: $claimedAt,
                 organisationId: $record->organisationId(),
             ));
-            $warned['sent']++;
         }
 
         return $warned;

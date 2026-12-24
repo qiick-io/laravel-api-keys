@@ -51,7 +51,15 @@ final class ApiKeysServiceProvider extends ServiceProvider
 {
     private const int MAX_DEFAULT_RATE_LIMIT_PER_MINUTE = 6_000;
 
+    /** Caps every setting counted in days, so date arithmetic stays inside four-digit years. */
     private const int MAX_LIFETIME_DAYS = 36_500;
+
+    // Pest cannot instrument constant declarations. StrictConfigTest pins both maximums below.
+    /** One year. */
+    private const int MAX_ROTATION_GRACE_HOURS = 8_760; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
+    /** One day: `api-keys:notify-expiring` runs daily, so a longer lease would outlive the next run. */
+    private const int MAX_CLAIM_LEASE_SECONDS = 86_400; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /**
      * @internal Defaults of the keys nested one level down, by path under `api-keys.`.
@@ -283,15 +291,16 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->validatedHashAlgorithm();
         $this->validatedMaxLifetimeDays();
         $this->config($this->app)->set('api-keys.failed_attempts_per_minute', $this->failedAttemptsPerMinute());
-        $this->assertWholeNumberAtLeast('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1);
-        $this->assertWholeNumberAtLeast('api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 0);
+        $this->assertWholeNumberInRange('api-keys.expiry.claim_lease_seconds', 'API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 1, self::MAX_CLAIM_LEASE_SECONDS);
+        $this->assertWholeNumberInRange('api-keys.legacy.warn_days_before', 'API_KEYS_LEGACY_WARN_DAYS_BEFORE', 0, self::MAX_LIFETIME_DAYS);
         $this->storeWholeNumber('api-keys.token_version', 'API_KEYS_TOKEN_VERSION', 1);
         $this->assertIssuableTokenVersion();
-        $this->storeWholeNumber('api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 0);
-        $this->storeWholeNumber('api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 0);
+        $this->storeWholeNumber('api-keys.rotation_grace_hours', 'API_KEYS_ROTATION_GRACE_HOURS', 0, self::MAX_ROTATION_GRACE_HOURS);
+        $this->storeWholeNumber('api-keys.rotation_max_grace_hours', 'API_KEYS_ROTATION_MAX_GRACE_HOURS', 0, self::MAX_ROTATION_GRACE_HOURS);
+        $this->assertGraceWithinCeiling();
         $this->storeWholeNumber('api-keys.usage_throttle_seconds', 'API_KEYS_USAGE_THROTTLE_SECONDS', 0);
         $this->config($this->app)->set('api-keys.default_rate_limit_per_minute', $this->defaultRateLimitPerMinute());
-        $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0);
+        $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0, self::MAX_LIFETIME_DAYS);
         $this->storeBoolean('api-keys.usage_bypass_throttle_on_ip_change', 'API_KEYS_USAGE_BYPASS_ON_IP_CHANGE');
         $this->attemptCacheStoreName();
         // Boot fails on a URL the refusals could not put in a header.
@@ -501,18 +510,37 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
-     * A setting read raw from the environment must be a whole number of at
-     * least `$minimum`; a typo such as `twenty` would otherwise be cast to 0
+     * A setting read raw from the environment must be a whole number from
+     * `$minimum` to `$maximum`; a typo such as `twenty` would otherwise be cast to 0
      * and silently switch the setting off.
      *
      * @throws \InvalidArgumentException
      */
-    private function assertWholeNumberAtLeast(string $key, string $envName, int $minimum): void
+    private function assertWholeNumberInRange(string $key, string $envName, int $minimum, int $maximum = PHP_INT_MAX): void
     {
         try {
-            $this->wholeNumberSetting($key, $minimum);
+            $value = $this->wholeNumberSetting($key, $minimum);
         } catch (\InvalidArgumentException) {
             throw new \InvalidArgumentException("{$key} ({$envName}) must be a whole number >= {$minimum}.");
+        }
+
+        if ($value > $maximum) {
+            throw new \InvalidArgumentException("{$key} ({$envName}) must be at most {$maximum}.");
+        }
+    }
+
+    /**
+     * {@see RotationService::normalizeGraceHours()} turns a grace above the
+     * ceiling into 0, so the old secret would stop working at once.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertGraceWithinCeiling(): void
+    {
+        $maximum = $this->wholeNumberSetting('api-keys.rotation_max_grace_hours', 0);
+
+        if ($this->wholeNumberSetting('api-keys.rotation_grace_hours', 0) > $maximum) {
+            throw new \InvalidArgumentException("api-keys.rotation_grace_hours (API_KEYS_ROTATION_GRACE_HOURS) must not exceed api-keys.rotation_max_grace_hours (API_KEYS_ROTATION_MAX_GRACE_HOURS), which is {$maximum}.");
         }
     }
 
@@ -524,10 +552,10 @@ final class ApiKeysServiceProvider extends ServiceProvider
      *
      * @throws \InvalidArgumentException
      */
-    private function storeWholeNumber(string $key, string $envName, int $minimum): void
+    private function storeWholeNumber(string $key, string $envName, int $minimum, int $maximum = PHP_INT_MAX): void
     {
         $this->assertRawVariable($envName, fn (string $raw): bool => $this->wholeNumber($raw) !== null, "{$key} ({$envName}) must be a whole number >= {$minimum}.");
-        $this->assertWholeNumberAtLeast($key, $envName, $minimum);
+        $this->assertWholeNumberInRange($key, $envName, $minimum, $maximum);
         $this->config($this->app)->set($key, $this->wholeNumberSetting($key, $minimum));
     }
 

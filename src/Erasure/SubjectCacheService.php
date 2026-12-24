@@ -34,7 +34,7 @@ final class SubjectCacheService
         $keysByStore = [$attemptStore => [], $defaultStore => []];
 
         foreach ($keyIdsByPublicId as $keyId) {
-            foreach (['', RateLimitDecisionData::DAY_BUCKET_SUFFIX, RateLimitDecisionData::MONTH_BUCKET_SUFFIX] as $suffix) {
+            foreach (['', RateLimitDecisionData::DAY_BUCKET_SUFFIX, RateLimitDecisionData::MONTH_BUCKET_SUFFIX, RateLimitDecisionData::FIRST_USE_BUCKET_SUFFIX] as $suffix) {
                 $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
                 $keysByStore[$attemptStore][] = $bucket;
                 $keysByStore[$attemptStore][] = $bucket.':timer';

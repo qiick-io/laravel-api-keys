@@ -43,14 +43,14 @@ return [
     'hash_algorithm' => env('API_KEYS_HASH_ALGORITHM', TokenCodecService::DEFAULT_HASH_ALGORITHM),
 
     /*
-     * Hours the previous secret stays valid after rotation. Above
-     * rotation_max_grace_hours → 0 (no grace).
+     * Hours the previous secret stays valid after rotation. The app fails at
+     * boot when this is above rotation_max_grace_hours.
      */
     'rotation_grace_hours' => env('API_KEYS_ROTATION_GRACE_HOURS', 24),
 
     /*
-     * Ceiling for rotation_grace_hours (default one week). Larger grace values
-     * become 0 in RotationService::normalizeGraceHours.
+     * Ceiling for rotation_grace_hours (default one week), at most 8,760. A
+     * larger grace passed to RotationService::rotate() becomes 0.
      */
     'rotation_max_grace_hours' => env('API_KEYS_ROTATION_MAX_GRACE_HOURS', 168),
 
@@ -107,6 +107,7 @@ return [
     'expiry' => [
         /*
          * Notify when expires_at is within this many days and expiry_notified_at is null.
+         * Accepts 0 to 36,500.
          */
         'notice_days' => env('API_KEYS_EXPIRY_NOTICE_DAYS', 7),
 
@@ -117,8 +118,8 @@ return [
          * (expiry_notice_claimed_at). Keep this above worst-case send latency:
          * an in-flight send longer than the lease can be reclaimed by another
          * worker and produce a second notice. Workers must share NTP-synced
-         * UTC; skew can reclaim a live claim early. Digits only, >= 1, or the
-         * app fails at boot.
+         * UTC; skew can reclaim a live claim early. Accepts 1 to 86,400, or
+         * the app fails at boot.
          */
         'claim_lease_seconds' => env('API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS', 900),
 
@@ -152,7 +153,8 @@ return [
         'accept_until' => env('API_KEYS_LEGACY_ACCEPT_UNTIL'),
 
         /*
-         * Warn this many days before accept_until (legacy format EOL). 0 disables.
+         * Warn this many days before accept_until (legacy format EOL). 0 disables;
+         * at most 36,500.
          */
         'warn_days_before' => env('API_KEYS_LEGACY_WARN_DAYS_BEFORE', 90),
 

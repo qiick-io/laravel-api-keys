@@ -1,6 +1,25 @@
 # Upgrading
 
-## Unreleased
+## 1.0.0-rc.8
+
+From `1.0.0-rc.7`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
+
+**Check the rotation grace before you deploy.** The app now fails at boot when
+`API_KEYS_ROTATION_GRACE_HOURS` (24 by default) is above
+`API_KEYS_ROTATION_MAX_GRACE_HOURS`. If you set the maximum to 0 to disable the
+grace, set `API_KEYS_ROTATION_GRACE_HOURS=0` too. These settings also have an
+upper limit now, and a larger value fails at boot:
+
+| Setting | Maximum |
+| --- | --- |
+| `expiry.notice_days`, `legacy.warn_days_before` | 36,500 |
+| `rotation_grace_hours`, `rotation_max_grace_hours` | 8,760 |
+| `expiry.claim_lease_seconds` | 86,400 |
+
+**Expiries must be in the future.** `RotationService::rotate()` and
+`LifetimeAssertionService::assertAllows()` throw an `InvalidArgumentException`
+for an expiry that has already passed.
 
 **Give the quotas their own cache store.** `php artisan cache:clear` and
 `optimize:clear` empty the default cache store. If the quotas live there, each run
@@ -41,6 +60,12 @@ enough, because clearing a Redis store empties its whole database.
 Changing the store restarts the current quota windows once. A legacy-format
 warning that was already sent can be sent once more, because its record moves
 from the default store to `API_KEYS_CACHE_STORE`.
+
+- `UsageSideEffectContract::afterRecorded()` receives `wasFirstUse = true` once
+  per key, also when several first requests arrive together.
+- `api-keys:notify-expiring` continues with the other keys when a database error
+  stops one notice. It prints `recording_failed`, `release_failed` or
+  `listener_failed` for that key.
 
 ## 1.0.0-rc.7
 

@@ -54,11 +54,12 @@ final class ApiKeysServiceProvider extends ServiceProvider
     /** Caps every setting counted in days, so date arithmetic stays inside four-digit years. */
     private const int MAX_LIFETIME_DAYS = 36_500;
 
+    // Pest cannot instrument constant declarations. StrictConfigTest pins both maximums below.
     /** One year. */
-    private const int MAX_ROTATION_GRACE_HOURS = 8_760;
+    private const int MAX_ROTATION_GRACE_HOURS = 8_760; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /** One day: `api-keys:notify-expiring` runs daily, so a longer lease would outlive the next run. */
-    private const int MAX_CLAIM_LEASE_SECONDS = 86_400;
+    private const int MAX_CLAIM_LEASE_SECONDS = 86_400; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
     /**
      * @internal Defaults of the keys nested one level down, by path under `api-keys.`.

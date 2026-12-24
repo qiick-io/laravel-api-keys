@@ -237,18 +237,27 @@ values and their environment variables at boot and in `api-keys:check`.
 Direct construction of `FailedAttemptLimiterService` also requires a per-IP
 limit in 1–600 and throws `InvalidArgumentException` outside that range.
 
+`expiry.notice_days` and `legacy.warn_days_before` accept 0–36,500 days,
+`expiry.claim_lease_seconds` accepts 1–86,400 seconds, and
+`rotation_max_grace_hours` accepts 0–8,760 hours. `rotation_grace_hours` must
+not exceed `rotation_max_grace_hours`. The app fails at boot outside these ranges.
+
 `usage_bypass_throttle_on_ip_change` is infrastructure tuning for writes of
 `last_used_*` after successful authentication. It defaults to `true` so
 the first use from a changed, known client IP is recorded immediately. Set
 `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE=false` to keep these writes on the
 `usage_throttle_seconds` interval and accept a lag in the usage metadata.
 First use is recorded with either value. The optional `UsageSideEffectContract`
-runs after a successful usage write. Authentication, IP restrictions,
+runs after a successful usage write. Its `$wasFirstUse` is true for one
+request, also when several requests race on a new key: the bound
+`AttemptLimiterContract` counts them. Authentication, IP restrictions,
 authorization and rate limits are evaluated independently of this setting.
 
 The package also reads `app.timezone` (`api-keys:check` requires UTC) and the
 default cache store (`cache.default`) when `cache_store` is null, for the bound
-`AttemptLimiterContract` (see [the store requirements](security.md)).
+`AttemptLimiterContract` and the legacy-format warning gate (see
+[the store requirements](security.md)). `api-keys:check` warns when
+`cache:clear` would empty that store.
 
 ## Environment variables
 

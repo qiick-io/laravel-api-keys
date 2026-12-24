@@ -24,6 +24,15 @@ failure and the response remains HTTP 429.
 | Array | Per-process counters. `api-keys:check` fails when the Laravel environment is exactly `production`, is silent in `testing`, and warns in other environments. |
 | Null | Keeps no counters. `api-keys:check` fails. |
 
+`cache:clear` and `optimize:clear` empty the default store. Give the limiter a
+store with its own database table or Redis database, so that an upgrade does not
+reset quotas and lockouts ([setup](../README.md#give-the-quotas-their-own-store)).
+`api-keys:check` warns when both share their storage.
+
+Prefer Redis for keys with a high request rate. With minute, day and month
+quotas, the database store runs about 17 cache queries per authenticated request and
+locks one row per window. Redis runs one script per window.
+
 A custom store can supply a shared Laravel cache lock or bind its own
 `AttemptLimiterContract`. The concurrency tests exercise the normal authenticator
 with repeated request batches against Redis, MySQL and PostgreSQL.
@@ -35,7 +44,7 @@ with repeated request batches against Redis, MySQL and PostgreSQL.
   the application belongs to the client.
 - Bind the product's authorization policy to the verified organisation UUID
   and apply the live credential perimeter to the protected queries.
-- Configure a shared atomic cache store, set the application timezone to UTC,
+- Configure a shared atomic cache store that a cache clear does not empty, set the application timezone to UTC,
   and run `php artisan api-keys:check` against the writer database.
 - Review credential expiry and per-key quotas, and schedule
   `api-keys:notify-expiring` if the product sends notices. Keep the claim
@@ -58,7 +67,7 @@ algorithms, or key derivation.
 | Digest verification | PHP `hash_equals()`, with a dummy comparison on a miss | Verification only. A grace digest is usable until its deadline. Rotation keeps a grace digest only when the current one verifies under the row's token version and algorithm. |
 | Token checksum | CRC32 encoded as 6 base62 characters | Present in version 2 tokens for typo detection and scanning. It adds no authentication strength. |
 | Expiry claim owner | 16 random bytes encoded as 32 hex characters | A fresh `expiry_notice_claim_token` per claim. Cleared on success or release. |
-| Legacy warning lease owner | Laravel cache lock owner | Fresh per lease in the default cache store. |
+| Legacy warning lease owner | Laravel cache lock owner | Fresh per lease in `api-keys.cache_store`. |
 | Legacy bearer formats | Product-defined token, imported bare SHA-256 supported | Reissue into a canonical token at rotation. The configured cut-off ends legacy acceptance. |
 | Key public ID | Product-issued UUIDv7 | Permanent credential identifier. UUIDv7 includes issuance time. |
 

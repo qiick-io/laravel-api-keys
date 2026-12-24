@@ -17,9 +17,10 @@ use Qiick\ApiKeys\RateLimitDecisionData;
 final class SubjectCacheService
 {
     /**
-     * The attempt store is `api-keys.cache_store` (or the default store); the
-     * legacy-format warning markers live on the default store. Both stores are
-     * always listed, so an empty result still names them.
+     * The counters and the legacy-format warning markers live on
+     * `api-keys.cache_store` (or the default store). The default store can still
+     * hold markers written before a dedicated store was configured. Both stores
+     * are always listed, so an empty result still names them.
      *
      * @param  array<string, int|string>  $keyIdsByPublicId  Credential UUID => internal key ID.
      * @param  list<string>  $publicIds  Trusted principal and key UUIDs.
@@ -33,7 +34,7 @@ final class SubjectCacheService
         $keysByStore = [$attemptStore => [], $defaultStore => []];
 
         foreach ($keyIdsByPublicId as $keyId) {
-            foreach (['', RateLimitDecisionData::DAY_BUCKET_SUFFIX, RateLimitDecisionData::MONTH_BUCKET_SUFFIX] as $suffix) {
+            foreach (['', RateLimitDecisionData::DAY_BUCKET_SUFFIX, RateLimitDecisionData::MONTH_BUCKET_SUFFIX, RateLimitDecisionData::FIRST_USE_BUCKET_SUFFIX] as $suffix) {
                 $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$keyId.$suffix;
                 $keysByStore[$attemptStore][] = $bucket;
                 $keysByStore[$attemptStore][] = $bucket.':timer';
@@ -45,8 +46,11 @@ final class SubjectCacheService
         if ($legacyCutoff !== null) {
             foreach (array_unique([...array_keys($keyIdsByPublicId), ...$publicIds]) as $publicId) {
                 $marker = LegacyCutoffService::warningKey($publicId, $legacyCutoff);
-                $keysByStore[$defaultStore][] = $marker;
-                $keysByStore[$defaultStore][] = LegacyCutoffService::BETA_WARNING_KEY_PREFIX.substr($marker, strlen(LegacyCutoffService::WARNING_KEY_PREFIX));
+
+                foreach (array_keys($keysByStore) as $store) {
+                    $keysByStore[$store][] = $marker;
+                    $keysByStore[$store][] = LegacyCutoffService::BETA_WARNING_KEY_PREFIX.substr($marker, strlen(LegacyCutoffService::WARNING_KEY_PREFIX));
+                }
             }
         }
 

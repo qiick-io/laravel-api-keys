@@ -115,7 +115,7 @@ In an application with Laravel Boost, run `php artisan boost:install` and select
 | Redaction | Presented tokens / Bearer values MUST NEVER appear in exception messages, JSON bodies, logs, telemetry, activity properties, or `__debugInfo`. |
 | Scopes | Fail-closed: whitespace, wrong case, duplicates, or non-vocabulary values → empty set → `403 insufficient_scope` (never 401). |
 | Audit | Activity under a key carries `api_key_id` = the key’s **public UUID** via `ApiKeyAuditService::withApiKeyId` (never the internal bigint; lowercase UUID; rejects non-UUID, nil UUID, and a conflicting existing `api_key_id`). |
-| Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; negative or above-max grace → 0 (max default 168h); a `rotation_grace_hours` that is not digits fails at boot. Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
+| Rotation | `RotationService::rotate` refuses revoked/expired keys, `oauth_grant` rows, and unknown prefixes; negative or above-max grace → 0 (max default 168h); a `rotation_grace_hours` that is not digits or is above `rotation_max_grace_hours` fails at boot. A new expiry must be in the future. Legacy prefixes migrate to a **fresh canonical** token; with grace > 0, `previous_key_prefix` keeps the old token findable through the normal window. Products **must** `lockForUpdate` and write every returned field unconditionally (including `previous_key_prefix`, `last_rotated_at`, `token_version`). |
 | Expiry claim lease | `api-keys:notify-expiring` claims with `expiry_notice_claimed_at` (app/worker clock, not DB `NOW()`), then stamps `expiry_notified_at` after send. Default lease is **900** s (`API_KEYS_EXPIRY_CLAIM_LEASE_SECONDS`). Keep worker clocks on shared NTP UTC — skew can reclaim a live claim early. Keep the lease above worst-case send latency — an in-flight send longer than the lease can be reclaimed and produce a **double notice**. |
 
 ## Token shape
@@ -171,6 +171,39 @@ workers sharing its filesystem. SQLite requires `transaction_mode => 'IMMEDIATE'
 
 [The security guide](docs/security.md) describes the store requirements.
 
+### Give the quotas their own store
+
+`php artisan cache:clear` and `optimize:clear` empty the default cache store,
+and upgrade scripts often run them. On the default store, each run gives every
+key a fresh day and month quota, lifts failed-attempt lockouts and repeats the
+legacy-format warnings. Set `API_KEYS_CACHE_STORE=api_keys` and define that store in
+`config/cache.php` on its own database table:
+
+```php
+'api_keys' => [
+    'driver' => 'database',
+    'connection' => env('DB_CACHE_CONNECTION'),
+    'table' => 'api_key_cache',
+],
+```
+
+```php
+Schema::create('api_key_cache', function (Blueprint $table): void {
+    $table->string('key')->primary();
+    $table->mediumText('value');
+    $table->bigInteger('expiration')->index();
+});
+```
+
+The store takes its locks in Laravel's `cache_locks` table on the same connection.
+Create that table too if you use a separate connection. With Redis, use a
+connection with its own `database` number in `config/database.php`, because
+clearing a Redis store empties its whole database. A different cache prefix
+does not protect the entries.
+
+`api-keys:check` warns when a cache clear would reach this store, except in the
+`testing` environment. The warning does not change the exit code.
+
 Boot does not resolve the store, so artisan keeps working. Run
 `php artisan api-keys:check` in the deploy pipeline. It prints the active
 limiter and exits 1 on invalid settings or if its cache store cannot keep or
@@ -213,7 +246,10 @@ or `ulidMorphs` in that migration first. To skip the table, set your own
 notification classes in `api-keys.expiry.notification` and
 `api-keys.legacy.warning_notification`.
 
-A failed send is printed and retried by the next run. The command exits 1 when
+A failed send is printed and retried by the next run. A database error while
+recording or releasing one notice is printed, counted as a failure, and does not
+stop the run. A notice that was sent but not recorded can go out again
+after its lease. The command exits 1 when
 expiry notices or legacy-format warnings were due and every one of them failed,
 so monitor its exit code.
 
@@ -231,7 +267,8 @@ resolved first, so a key with no recipient yet stays claimable; a failed send
 releases the lease (only its owner can: the lease is a cache lock with an
 owner token) and the next run retries; a worker that dies mid-send
 leaves a lease that lapses after `claim_lease_seconds`; a sent warning is
-marked permanently and never repeats. The cache must be shared by all workers.
+marked permanently and never repeats. The gate uses `api-keys.cache_store`, which must
+be shared by all workers and [survive a cache clear](#give-the-quotas-their-own-store).
 
 For a custom notification that implements `ShouldQueue`, the worker resolves
 recipients again and takes the lease at delivery time. Each notice uses one
@@ -257,7 +294,8 @@ it. Any other value must be a whole number in 1–36,500. Invalid values (`0`, `
 `Contracts\LifetimePolicyContract` to replace the default.
 
 Issuance is product-owned (`TokenCodecService::issue()` persists nothing), so check the
-policy before inserting a new key; the same refusal is used on rotation:
+policy before inserting a new key. `assertAllows()` also refuses an expiry that
+is not in the future. Rotation applies the same rules:
 
 ```php
 $expiresAt = $request->date('expires_at')?->utc()->toImmutable();

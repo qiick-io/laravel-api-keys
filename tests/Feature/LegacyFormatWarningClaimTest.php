@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -195,4 +196,12 @@ it('holds the lease as a cache lock named after the warning, freed once sent or 
     // A claim on a sent warning takes the lease, sees the marker, and gives the lease back.
     expect($gate->claim($key, 900))->toBeNull()
         ->and($lease()->get())->toBeTrue();
+});
+
+it('names the setting to change when the configured store has no locks', function (): void {
+    Cache::extend('unlocked', fn () => Cache::repository(Mockery::mock(Store::class)));
+    config(['cache.stores.unlocked' => ['driver' => 'unlocked'], 'api-keys.cache_store' => 'unlocked']);
+
+    expect(fn () => app(LegacyFormatWarningGateContract::class)->claim(legacyWarningIdempotencyKey(), 900))
+        ->toThrow(RuntimeException::class, 'The legacy-format warning gate needs a cache store with locks. Set api-keys.cache_store.');
 });

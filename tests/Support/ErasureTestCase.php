@@ -108,6 +108,12 @@ abstract class ErasureTestCase extends PackageTestCase
             $table->mediumText('value');
             $table->integer('expiration')->index();
         });
+
+        Schema::connection('api_keys_erasure_cache')->create('cache_locks', function (Blueprint $table): void {
+            $table->string('key')->primary();
+            $table->string('owner');
+            $table->integer('expiration')->index();
+        });
     }
 
     /** Each check gets the same empty fixture schema on persistent engines. */

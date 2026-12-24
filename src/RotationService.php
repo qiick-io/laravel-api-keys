@@ -19,7 +19,8 @@ use Qiick\ApiKeys\Enums\CredentialKindEnum;
  * second rotation replaces the previous grace secret — only the secret displaced
  * by the latest rotate stays valid until `previousKeyValidUntil`.
  *
- * Refuses revoked or expired keys and `oauth_grant` rows. Validates `key_prefix`
+ * Refuses revoked or expired keys, a new expiry that has already passed, and
+ * `oauth_grant` rows. Validates `key_prefix`
  * against the codec’s canonical shape (or an accepting legacy matcher at `$now`).
  * A legacy prefix is migrated to a **fresh canonical** token (`issue()`). With
  * `$graceHours` > 0 the old prefix is kept as `previous_key_prefix` so the legacy
@@ -64,6 +65,11 @@ final class RotationService
         }
 
         $expiresAt = $newExpiresAt ?? $record->expiresAt();
+
+        if ($expiresAt !== null && $expiresAt <= $now) {
+            throw new \InvalidArgumentException('The new API key expiry must be in the future.');
+        }
+
         $shouldResetExpiryNotice = $expiresAt != $record->expiresAt();
 
         if ($this->lifetimePolicy !== null) {

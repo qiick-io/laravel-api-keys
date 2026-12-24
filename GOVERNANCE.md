@@ -20,17 +20,17 @@ the first stable release; after `1.0.0` they follow Semantic Versioning.
 ## Security
 
 Security vulnerabilities are reported through a private GitHub security
-advisory and handled per [SECURITY.md](../SECURITY.md). Do not disclose
+advisory and handled per [SECURITY.md](SECURITY.md). Do not disclose
 suspected vulnerabilities in public issues.
 
 ## Releases
 
 The package is pre-1.0 (`0.x`). The public API may change in any minor until
 the first stable release, after which it follows SemVer. Each release's
-upgrade path is in [UPGRADING.md](../UPGRADING.md).
+upgrade path is in [UPGRADING.md](UPGRADING.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for how to report issues and submit
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues and submit
 pull requests. All contributors abide by the [Code of
-Conduct](../CODE_OF_CONDUCT.md).
+Conduct](CODE_OF_CONDUCT.md).

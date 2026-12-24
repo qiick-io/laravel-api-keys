@@ -195,7 +195,8 @@ Schema::create('api_key_cache', function (Blueprint $table): void {
 });
 ```
 
-The store takes its locks in Laravel's `cache_locks` table. With Redis, use a
+The store takes its locks in Laravel's `cache_locks` table on the same connection.
+Create that table too if you use a separate connection. With Redis, use a
 connection with its own `database` number in `config/database.php`, because
 clearing a Redis store empties its whole database. A different cache prefix
 does not protect the entries.

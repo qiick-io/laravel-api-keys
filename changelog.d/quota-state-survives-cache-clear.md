@@ -8,4 +8,4 @@
 
 ### Upgrade notes
 
-- Set `API_KEYS_CACHE_STORE` to a store with its own database table or Redis database before you deploy, as described in the README under "Give the quotas their own store". Without it, each cache clear resets the day and month quotas and `api-keys:check` fails in production. Changing the store restarts the current quota windows once, and a legacy-format warning that was already sent can be sent once more.
+- Set `API_KEYS_CACHE_STORE` to a store with its own database table or Redis database before you deploy, as described in the README under "Give the quotas their own store". Without it, each cache clear resets the day and month quotas and `api-keys:check` fails in production. A database store needs Laravel's `cache_locks` table on its connection. Changing the store restarts the current quota windows once, and a legacy-format warning that was already sent can be sent once more.

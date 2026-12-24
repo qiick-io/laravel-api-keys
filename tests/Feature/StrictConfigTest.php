@@ -7,6 +7,7 @@ use Qiick\ApiKeys\AuthorizationDecisionData;
 use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\KeyAuthorizerContract;
+use Qiick\ApiKeys\Contracts\LegacyTokenMatcherContract;
 use Qiick\ApiKeys\Contracts\ScopeVocabularyContract;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiterService;
@@ -311,4 +312,79 @@ it('clears a configured resource metadata URL and a bound translator when set to
 
     expect($response->headers->get('WWW-Authenticate'))->toBe('Bearer error="invalid_token"')
         ->and($response->getData(true)['message'])->toBe('The API key is not valid.');
+});
+
+it('lists every nested key that older published configs can miss', function (): void {
+    expect(array_keys(ApiKeysServiceProvider::nestedDefaults()))->toBe([
+        'expiry.notice_days',
+        'expiry.claim_lease_seconds',
+        'expiry.recipients',
+        'expiry.notification',
+        'legacy.accept_until',
+        'legacy.warn_days_before',
+        'legacy.warning_notification',
+    ]);
+});
+
+it('reads a switch as a boolean or as the digit an environment variable gives', function (mixed $configured, bool $expected): void {
+    config(['api-keys.usage_bypass_throttle_on_ip_change' => $configured]);
+
+    expect(app()->getProvider(ApiKeysServiceProvider::class)->booleanSetting('api-keys.usage_bypass_throttle_on_ip_change'))->toBe($expected);
+})->with([[true, true], [1, true], ['1', true], [false, false], [0, false], ['0', false]]);
+
+it('refuses a number that is not written as a whole number', function (mixed $configured): void {
+    config(['api-keys.usage_throttle_seconds' => $configured]);
+
+    expect(fn () => app()->getProvider(ApiKeysServiceProvider::class)->wholeNumberSetting('api-keys.usage_throttle_seconds', -10))
+        ->toThrow(InvalidArgumentException::class, 'api-keys.usage_throttle_seconds must be a whole number >= -10.');
+})->with(['null' => [null], 'float' => [1.5], 'boolean' => [true], 'signed string' => ['-5'], 'leading zero' => ['007']]);
+
+it('accepts every documented spelling of a switch in the raw environment', function (string $raw): void {
+    $_ENV['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'] = $_SERVER['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'] = $raw;
+
+    try {
+        expect(bootApiKeysProvider(...))->not->toThrow(InvalidArgumentException::class);
+    } finally {
+        unset($_ENV['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE'], $_SERVER['API_KEYS_USAGE_BYPASS_ON_IP_CHANGE']);
+    }
+})->with(['true', 'false', '(true)', '(false)', '1', '0', 'FALSE']);
+
+it('gives the authenticator the configured usage throttle, zero included', function (int $seconds): void {
+    config(['api-keys.usage_throttle_seconds' => $seconds]);
+    app()->instance(ApiKeyRepositoryContract::class, new FakeApiKeyRepository);
+    app()->instance(ScopeVocabularyContract::class, new ArrayScopeVocabulary(['projects:read']));
+    app()->instance(KeyAuthorizerContract::class, new FakeKeyAuthorizer);
+
+    $authenticator = app(ApiKeyAuthenticationService::class);
+
+    expect((new ReflectionProperty($authenticator, 'usageThrottleSeconds'))->getValue($authenticator))->toBe($seconds);
+})->with([0, 17]);
+
+it('accepts a rotation without any grace', function (): void {
+    config(['api-keys.rotation_grace_hours' => 0, 'api-keys.rotation_max_grace_hours' => 0]);
+
+    expect(bootApiKeysProvider(...))->not->toThrow(InvalidArgumentException::class);
+});
+
+it('checks every legacy matcher, also one behind a valid instance', function (): void {
+    config([
+        'api-keys.legacy.accept_until' => '2027-01-15T00:00:00Z',
+        'api-keys.legacy_matchers' => [Mockery::mock(LegacyTokenMatcherContract::class), stdClass::class],
+    ]);
+
+    expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, 'api-keys.legacy_matchers entries must resolve');
+});
+
+it('accepts a matcher bound under a container name and refuses one that resolves to something else', function (): void {
+    config(['api-keys.legacy.accept_until' => '2027-01-15T00:00:00Z', 'api-keys.legacy_matchers' => ['app.legacy-matcher']]);
+    app()->bind('app.legacy-matcher', fn () => Mockery::mock(LegacyTokenMatcherContract::class));
+    bootApiKeysProvider();
+    app()->forgetInstance(TokenCodecService::class);
+
+    expect(app(TokenCodecService::class))->toBeInstanceOf(TokenCodecService::class);
+
+    app()->bind('app.legacy-matcher', fn () => new stdClass);
+    app()->forgetInstance(TokenCodecService::class);
+
+    expect(fn () => app(TokenCodecService::class))->toThrow(InvalidArgumentException::class, 'api-keys.legacy_matchers entries must resolve');
 });

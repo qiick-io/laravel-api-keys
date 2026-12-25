@@ -143,6 +143,12 @@ final class CheckApiKeysCommand extends Command
         $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
     }
 
+    /** Laravel reads a null `cache.default` (`CACHE_STORE=null`) as its null store. */
+    private function defaultStoreName(): string
+    {
+        return config('cache.default') === null ? 'null' : config()->string('cache.default');
+    }
+
     /**
      * Names the active limiter and checks whether its bound store can
      * coordinate updates or is suitable only on one server or in tests.
@@ -262,12 +268,6 @@ final class CheckApiKeysCommand extends Command
                 return;
             }
         }
-    }
-
-    /** Laravel reads a null `cache.default` (`CACHE_STORE=null`) as its null store. */
-    private function defaultStoreName(): string
-    {
-        return config('cache.default') === null ? 'null' : config()->string('cache.default');
     }
 
     /**

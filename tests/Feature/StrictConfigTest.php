@@ -89,6 +89,45 @@ it('fails boot when the rotation grace is above its ceiling, instead of rotating
     expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, 'api-keys.rotation_grace_hours (API_KEYS_ROTATION_GRACE_HOURS) must not exceed api-keys.rotation_max_grace_hours (API_KEYS_ROTATION_MAX_GRACE_HOURS), which is 168.');
 });
 
+it('boots with refused values only to replace the config cache that holds them', function (?string $command, bool $isCached, bool $isBooted): void {
+    config(['api-keys.rotation_grace_hours' => 200, 'api-keys.rotation_max_grace_hours' => 168]);
+    app()->instance('config_loaded_from_cache', $isCached);
+    $arguments = $_SERVER['argv'];
+    $_SERVER['argv'] = array_values(array_filter(['artisan', '--no-interaction', $command]));
+
+    try {
+        $isBooted
+            ? expect(bootApiKeysProvider(...))->not->toThrow(InvalidArgumentException::class)
+            : expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, 'must not exceed');
+    } finally {
+        $_SERVER['argv'] = $arguments;
+    }
+})->with([
+    'config:clear' => ['config:clear', true, true],
+    'config:cache' => ['config:cache', true, true],
+    'optimize:clear' => ['optimize:clear', true, true],
+    'optimize' => ['optimize', true, true],
+    'the values config:cache would store' => ['config:cache', false, false],
+    'any other command' => ['migrate', true, false],
+    'no command' => [null, true, false],
+]);
+
+it('validates a cached config in a web request, whatever its arguments say', function (): void {
+    config(['api-keys.rotation_grace_hours' => 200, 'api-keys.rotation_max_grace_hours' => 168]);
+    app()->instance('config_loaded_from_cache', true);
+    $arguments = $_SERVER['argv'];
+    $_SERVER['argv'] = ['index.php', 'config:clear'];
+    $isRunningInConsole = new ReflectionProperty(app(), 'isRunningInConsole');
+    $isRunningInConsole->setValue(app(), false);
+
+    try {
+        expect(bootApiKeysProvider(...))->toThrow(InvalidArgumentException::class, 'must not exceed');
+    } finally {
+        $_SERVER['argv'] = $arguments;
+        $isRunningInConsole->setValue(app(), true);
+    }
+});
+
 it('fails boot when the usage switch is not true or false', function (mixed $configured): void {
     config(['api-keys.usage_bypass_throttle_on_ip_change' => $configured]);
 

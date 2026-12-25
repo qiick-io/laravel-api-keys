@@ -53,6 +53,7 @@ Internal on purpose: `RequestRestrictionsService`, `AppEnvironmentService`,
 
 - `CheckApiKeysCommand` (class)
 - `NotifyExpiringApiKeysCommand` (class)
+- `PruneExpiredQuotasCommand` (class)
 
 ### `Qiick\ApiKeys\Contracts`
 
@@ -220,6 +221,7 @@ documents each one.
 - `failed_attempts_per_minute`
 - `resource_metadata_url`
 - `cache_store`
+- `quotas.schedule`
 - `max_lifetime_days`
 - `expiry.notice_days`
 - `expiry.claim_lease_seconds`
@@ -284,6 +286,7 @@ default cache store (`cache.default`) when `cache_store` is null, for the bound
 
 - `api-keys:notify-expiring`
 - `api-keys:check`
+- `api-keys:prune-quotas` (`--dry-run`), scheduled hourly by the package unless `quotas.schedule` is false
 
 ## Publish tags
 

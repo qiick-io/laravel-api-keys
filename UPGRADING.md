@@ -57,6 +57,10 @@ With Redis, add a connection with its own `database` number in
 `config/database.php` and a cache store that uses it. A different prefix is not
 enough, because clearing a Redis store empties its whole database.
 
+Later releases delete the expired rows of this table with
+`api-keys:prune-quotas`, which the package schedules hourly. Laravel's scheduler
+must run. On this release, delete rows whose `expiration` has passed yourself.
+
 Changing the store restarts the current quota windows once. A legacy-format
 warning that was already sent can be sent once more, because its record moves
 from the default store to `API_KEYS_CACHE_STORE`.

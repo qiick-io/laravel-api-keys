@@ -201,6 +201,15 @@ connection with its own `database` number in `config/database.php`, because
 clearing a Redis store empties its whole database. A different cache prefix
 does not protect the entries.
 
+A database store keeps an expired row until the same key is read again, so the
+package schedules `api-keys:prune-quotas` every hour, on one server. It deletes the
+expired rows of the quota table in chunks of 1,000 and does nothing on other stores.
+Run Laravel's scheduler, or call the command yourself. With `--dry-run` it only
+counts. If the quotas share the default cache table, it also deletes the expired
+rows of the application, which the cache can no longer read. To use your own schedule, set
+`quotas.schedule` to `false` in `config/api-keys.php`. Redis, Memcached and
+DynamoDB expire entries themselves.
+
 `api-keys:check` warns when a cache clear would reach this store, except in the
 `testing` environment. The warning does not change the exit code.
 

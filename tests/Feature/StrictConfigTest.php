@@ -320,6 +320,7 @@ it('lists every nested key that older published configs can miss', function (): 
         'expiry.claim_lease_seconds',
         'expiry.recipients',
         'expiry.notification',
+        'quotas.schedule',
         'legacy.accept_until',
         'legacy.warn_days_before',
         'legacy.warning_notification',

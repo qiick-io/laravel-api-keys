@@ -1,5 +1,21 @@
 # Upgrading
 
+## Unreleased
+
+**Quota windows start again once.** The counters of each key are now named after
+its public ID instead of its internal ID, so a key never inherits the quota of an
+earlier key after a database restore or `migrate:fresh`. The first requests after
+the upgrade open new minute, day and month windows. While old and new workers run
+together, each version counts on its own, so deploy to all workers together.
+
+The old counters expire on their own, at most 30 days after the upgrade.
+`ApiKeysEraser` still deletes them. It also deletes counters left in the default
+cache store from before you set `API_KEYS_CACHE_STORE`, so an erasure report can
+count more `cache:<store>` entries than before.
+
+If your `KeyAuthorizerContract::rateLimit()` returns its own bucket keys, name
+them after `publicId()` too.
+
 ## 1.0.0-rc.8
 
 From `1.0.0-rc.7`, run `composer update qiick/laravel-api-keys`. There are no

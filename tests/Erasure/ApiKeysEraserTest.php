@@ -233,6 +233,21 @@ it('reports both stores when there is no data and legacy warnings are disabled',
         ->and($report->changed())->toBe(0);
 });
 
+it('erases counters named after the internal ID, and those left in the default store by an earlier configuration', function (string $store, string $bucketId): void {
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, null);
+    $keyId = DB::table('api_keys')->where('public_id', $subject->publicIds[1])->value('id');
+    $cache = Cache::store($store === 'default' ? Cache::getDefaultDriver() : config('api-keys.cache_store'));
+    $counter = 'api-keys:v1:key:'.($bucketId === 'internal' ? $keyId : $subject->publicIds[1]).':month';
+    $cache->putMany([$counter => 7, $counter.':timer' => now()->addDay()->getTimestamp()], 86_400);
+
+    app(ApiKeysEraser::class)->erase(...$subject->arguments('delete'));
+
+    expect($cache->get($counter))->toBeNull()
+        ->and($cache->get($counter.':timer'))->toBeNull();
+})->with(['default', 'dedicated'])->with(['internal', 'public']);
+
 it('retries an incomplete cache cleanup using the original identities from the product snapshot', function (string $mode): void {
     $store = Mockery::mock(ArrayStore::class)->makePartial();
     Cache::extend('erasure-retry', fn () => Cache::repository($store));
@@ -244,7 +259,7 @@ it('retries an incomplete cache cleanup using the original identities from the p
     $keyPublicId = $subject->publicIds[1];
     $key = DB::table('api_keys')->where('public_id', $keyPublicId);
     $keyId = $key->value('id');
-    $monthBucket = 'api-keys:v1:key:'.$keyId.':month';
+    $monthBucket = 'api-keys:v1:key:'.$keyPublicId.':month';
     $store->shouldReceive('forget')->with($monthBucket)->once()->andReturnFalse();
     $store->shouldReceive('forget')->with($monthBucket)->passthru();
     Event::fake([SubjectErasedEvent::class]);

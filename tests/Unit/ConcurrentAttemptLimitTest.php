@@ -80,7 +80,7 @@ it('admits only maxAttempts requests when two requests race on one key bucket', 
     $firstOutcome = concurrentOutcome($authenticate);
 
     expect([$firstOutcome, $secondOutcome])->toEqualCanonicalizing(['authenticated', 'too_many_requests'])
-        ->and($limiter->inner->hitsFor('api-keys:v1:key:42'))->toBe(1);
+        ->and($limiter->inner->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(1);
 });
 
 it('evaluates only maxPerMinute guesses when two invalid guesses race from one IP', function (): void {
@@ -238,5 +238,5 @@ it('takes back the windows already counted when the store fails on a later one',
 
     expect(concurrentOutcome(fn () => $authenticator->authenticate($issued->plainText, new KeyContextData('203.0.113.10', isPerimeterRequired: false))))
         ->toBe('service_unavailable')
-        ->and($counter->hitsFor(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'42'))->toBe(0);
+        ->and($counter->hitsFor(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'00000000-0000-7000-8000-000000000001'))->toBe(0);
 });

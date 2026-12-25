@@ -65,7 +65,7 @@ interface KeyAuthorizerContract
      * A decision with null `maxAttempts` leaves its bucket unlimited.
      * A zero or negative `maxAttempts` is invalid configuration.
      *
-     * Each `bucketKey` MUST be derived from record id (and optionally IP) —
+     * Each `bucketKey` MUST be derived from the public id (and optionally IP) —
      * never from request body / user input.
      *
      * @return list<RateLimitDecisionData>

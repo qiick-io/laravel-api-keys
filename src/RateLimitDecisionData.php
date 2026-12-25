@@ -6,8 +6,9 @@ namespace Qiick\ApiKeys;
 
 /**
  * @api Per-key rate limit bucket. A null `maxAttempts` leaves the bucket
- * unlimited. `bucketKey` MUST be derived from the record id (and optionally
- * IP) — never from request body / user input.
+ * unlimited. `bucketKey` MUST be derived from the record's public id (and
+ * optionally IP) — never from request body / user input. An internal id can
+ * return after a database restore, and the new key would inherit the counters.
  */
 final readonly class RateLimitDecisionData
 {

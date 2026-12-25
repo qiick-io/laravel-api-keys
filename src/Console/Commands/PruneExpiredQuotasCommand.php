@@ -74,8 +74,9 @@ final class PruneExpiredQuotasCommand extends Command
         do {
             $keys = $expiredRows()->limit(self::ROWS_PER_CHUNK)->pluck('key');
             // The expiry is checked again: a request can have opened a new window on the same row.
+            /** @var int $deletedInChunk Laravel 12's connection contract returns mixed. */
             $deletedInChunk = $connection->transaction(static fn (): int => $expiredRows()->whereIn('key', $keys)->delete(), self::DELETE_ATTEMPTS);
-            $deleted += is_int($deletedInChunk) ? $deletedInChunk : 0;
+            $deleted += $deletedInChunk;
         } while ($keys->count() === self::ROWS_PER_CHUNK);
 
         return $deleted;

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -132,6 +134,22 @@ it('accepts a cache repository without a store name', function (): void {
     app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService(Cache::repository(Cache::store('api_keys')->getStore())));
 
     $this->artisan('api-keys:prune-quotas')->expectsOutput('Expired quota rows deleted: 2')->assertSuccessful();
+});
+
+it('accepts a cache repository that is not Laravel\'s own', function (): void {
+    seedExpiredWindows(1);
+    $repository = Mockery::mock(Repository::class);
+    $repository->allows('getStore')->andReturn(Cache::store('api_keys')->getStore());
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService($repository));
+
+    $this->artisan('api-keys:prune-quotas')->expectsOutput('Expired quota rows deleted: 2')->assertSuccessful();
+});
+
+it('names the quota store when its definition is unusable', function (): void {
+    config(['cache.stores.hollow' => ['driver' => 'failover', 'stores' => []], 'api-keys.cache_store' => 'hollow']);
+
+    expect(fn () => Artisan::call('api-keys:prune-quotas'))
+        ->toThrow(RuntimeException::class, 'The hollow cache store has no backing stores.');
 });
 
 it('schedules the pruning hourly on one server unless the product turns it off', function (bool $isScheduled): void {

@@ -38,6 +38,7 @@ use Qiick\ApiKeys\RandomBytesService;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\SystemClockService;
 use Qiick\ApiKeys\TokenCodecService;
+use Symfony\Component\Console\Input\ArgvInput;
 
 /**
  * @api Registers the package in a Laravel app. Auto-discovered through
@@ -259,7 +260,10 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        $this->validateConfiguration();
+        if (! $this->isReplacingCachedConfiguration()) {
+            $this->validateConfiguration();
+        }
+
         $this->loadViewsFrom(__DIR__.'/../../resources/views', 'api-keys');
 
         if ($this->app->runningInConsole()) {
@@ -275,8 +279,21 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
+     * An upgrade can refuse values that are already in the config cache. The commands that
+     * remove or rebuild that cache must still boot, or the operator has to delete the file by hand.
+     * `config:cache` reads the new values in a fresh, uncached application, which validates them.
+     */
+    private function isReplacingCachedConfiguration(): bool
+    {
+        return $this->app->runningInConsole()
+            && $this->app instanceof CachesConfiguration
+            && $this->app->configurationIsCached()
+            && in_array((new ArgvInput)->getFirstArgument(), ['config:clear', 'config:cache', 'optimize:clear', 'optimize'], true);
+    }
+
+    /**
      * Fails fast on settings that would otherwise be read wrong at runtime.
-     * Runs at boot and from `api-keys:check`. The cache store behind the
+     * Runs at boot, except in {@see isReplacingCachedConfiguration()}, and from `api-keys:check`. The cache store behind the
      * attempt limiter is deliberately not resolved here: a store that cannot
      * connect must not break every artisan command (package:discover,
      * migrations, product tests); `api-keys:check` resolves it and judges it

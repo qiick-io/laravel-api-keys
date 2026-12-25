@@ -33,6 +33,11 @@ upper limit now, and a larger value fails at boot:
 | `rotation_grace_hours`, `rotation_max_grace_hours` | 8,760 |
 | `expiry.claim_lease_seconds` | 86,400 |
 
+If a config cache built before the upgrade holds a refused value, 1.0.0-rc.8 also
+refuses `config:clear` and `optimize:clear`. Delete `bootstrap/cache/config.php`,
+correct the value and run `php artisan config:cache`. Later releases let
+`config:clear`, `config:cache`, `optimize:clear` and `optimize` run in that state.
+
 **Expiries must be in the future.** `RotationService::rotate()` and
 `LifetimeAssertionService::assertAllows()` throw an `InvalidArgumentException`
 for an expiry that has already passed.

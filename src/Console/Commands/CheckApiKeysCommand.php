@@ -126,7 +126,7 @@ final class CheckApiKeysCommand extends Command
         }
 
         $configuredStore = config('api-keys.cache_store');
-        $storeName = is_string($configuredStore) ? $configuredStore : config()->string('cache.default');
+        $storeName = is_string($configuredStore) ? $configuredStore : $this->defaultStoreName();
         $store = Cache::store($storeName)->getStore();
 
         if ($store instanceof NullStore || ! $store instanceof LockProvider) {
@@ -139,6 +139,12 @@ final class CheckApiKeysCommand extends Command
 
         $this->checkSurvivesCacheClear($store, $storeName, 'the sent legacy-format warnings');
         $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
+    }
+
+    /** Laravel reads a null `cache.default` (`CACHE_STORE=null`) as its null store. */
+    private function defaultStoreName(): string
+    {
+        return config('cache.default') === null ? 'null' : config()->string('cache.default');
     }
 
     /**
@@ -226,6 +232,7 @@ final class CheckApiKeysCommand extends Command
     /**
      * `cache:clear` and `optimize:clear` empty the default store, and upgrade
      * scripts run them: state on the same storage would start again at each upgrade.
+     * The package may not use the default store at all, so one that cannot be built only warns.
      *
      * @throws \RuntimeException when the store definitions form a cycle or name no store
      */
@@ -235,8 +242,18 @@ final class CheckApiKeysCommand extends Command
             return;
         }
 
-        $defaultStoreName = config()->string('cache.default');
-        $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
+        $defaultStoreName = $this->defaultStoreName();
+
+        try {
+            $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
+        } catch (\RuntimeException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            // A missing driver library is an Error, an undefined store an InvalidArgumentException.
+            $this->warn(OutputFormatter::escape("The default cache store {$defaultStoreName} cannot be built, so this check cannot tell whether cache:clear would reset {$state}: {$exception->getMessage()}"));
+
+            return;
+        }
 
         foreach ($this->leafStores($store, $storeName) as [$keptStore]) {
             foreach ($clearedStores as [$clearedStore]) {

@@ -29,6 +29,10 @@ store with its own database table or Redis database, so that an upgrade does not
 reset quotas and lockouts ([setup](../README.md#give-the-quotas-their-own-store)).
 `api-keys:check` warns when both share their storage.
 
+Laravel's database cache deletes an expired row only when the same key is read
+again. The package schedules `api-keys:prune-quotas` hourly to delete the others, so
+Laravel's scheduler must run ([details](../README.md#give-the-quotas-their-own-store)).
+
 Prefer Redis for keys with a high request rate. With minute, day and month
 quotas, the database store runs about 17 cache queries per authenticated request and
 locks one row per window. Redis runs one script per window.

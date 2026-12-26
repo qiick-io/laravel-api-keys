@@ -6,6 +6,7 @@ namespace Qiick\ApiKeys\Laravel;
 
 use Illuminate\Cache\CacheManager;
 use Illuminate\Config\Repository as ConfigRepository;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Foundation\Application;
@@ -19,6 +20,7 @@ use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
 use Qiick\ApiKeys\Console\Commands\CheckApiKeysCommand;
 use Qiick\ApiKeys\Console\Commands\NotifyExpiringApiKeysCommand;
+use Qiick\ApiKeys\Console\Commands\PruneExpiredQuotasCommand;
 use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
 use Qiick\ApiKeys\Contracts\ClockContract;
 use Qiick\ApiKeys\Contracts\EnvironmentResolverContract;
@@ -38,6 +40,7 @@ use Qiick\ApiKeys\RandomBytesService;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\SystemClockService;
 use Qiick\ApiKeys\TokenCodecService;
+use Symfony\Component\Console\Input\ArgvInput;
 
 /**
  * @api Registers the package in a Laravel app. Auto-discovered through
@@ -79,6 +82,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
             'expiry.claim_lease_seconds' => 900,
             'expiry.recipients' => ['owner', 'issuer'],
             'expiry.notification' => ApiKeyExpiringNotification::class,
+            'quotas.schedule' => true,
             'legacy.accept_until' => null,
             'legacy.warn_days_before' => 90,
             'legacy.warning_notification' => ApiKeyLegacyFormatWarningNotification::class,
@@ -259,7 +263,10 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        $this->validateConfiguration();
+        if (! $this->isReplacingCachedConfiguration()) {
+            $this->validateConfiguration();
+        }
+
         $this->loadViewsFrom(__DIR__.'/../../resources/views', 'api-keys');
 
         if ($this->app->runningInConsole()) {
@@ -270,13 +277,33 @@ final class ApiKeysServiceProvider extends ServiceProvider
             $this->commands([
                 NotifyExpiringApiKeysCommand::class,
                 CheckApiKeysCommand::class,
+                PruneExpiredQuotasCommand::class,
             ]);
         }
+
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            if ($this->booleanSetting('api-keys.quotas.schedule')) {
+                $schedule->command('api-keys:prune-quotas')->hourly()->onOneServer()->withoutOverlapping();
+            }
+        });
+    }
+
+    /**
+     * An upgrade can refuse values that are already in the config cache. The commands that
+     * remove or rebuild that cache must still boot, or the operator has to delete the file by hand.
+     * `config:cache` reads the new values in a fresh, uncached application, which validates them.
+     */
+    private function isReplacingCachedConfiguration(): bool
+    {
+        return $this->app->runningInConsole()
+            && $this->app instanceof CachesConfiguration
+            && $this->app->configurationIsCached()
+            && in_array((new ArgvInput)->getFirstArgument(), ['config:clear', 'config:cache', 'optimize:clear', 'optimize'], true);
     }
 
     /**
      * Fails fast on settings that would otherwise be read wrong at runtime.
-     * Runs at boot and from `api-keys:check`. The cache store behind the
+     * Runs at boot, except in {@see isReplacingCachedConfiguration()}, and from `api-keys:check`. The cache store behind the
      * attempt limiter is deliberately not resolved here: a store that cannot
      * connect must not break every artisan command (package:discover,
      * migrations, product tests); `api-keys:check` resolves it and judges it
@@ -303,6 +330,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->storeWholeNumber('api-keys.expiry.notice_days', 'API_KEYS_EXPIRY_NOTICE_DAYS', 0, self::MAX_LIFETIME_DAYS);
         $this->storeBoolean('api-keys.usage_bypass_throttle_on_ip_change', 'API_KEYS_USAGE_BYPASS_ON_IP_CHANGE');
         $this->attemptCacheStoreName();
+        $this->booleanSetting('api-keys.quotas.schedule');
         // Boot fails on a URL the refusals could not put in a header.
         ApiKeyRejectionException::checkedResourceMetadataUrl($this->resourceMetadataUrl());
     }

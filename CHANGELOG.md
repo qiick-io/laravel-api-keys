@@ -13,6 +13,41 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.9] - 2026-12-26
+
+### Added
+
+- **`api-keys:prune-quotas`.** Deletes the expired quota and failed-attempt rows of a database cache store in chunks. The
+  package schedules it hourly on one server. `--dry-run` only counts the rows.
+
+### Changed
+
+- **Security guide.** The deployment checklist in `docs/security.md` says that the product must throttle its API routes itself: a request with a valid key that is refused for its scope, restrictions, perimeter, resources or binding is charged to neither the key's quota nor the failed-attempt limit.
+- **Support policy.** `SECURITY.md` says how long a major version is supported. The current major version gets every fix. The previous one gets security fixes for 6 months after the next one ships, and never past the end of security support of the newest Laravel version it supports. New Laravel versions are added in minor releases.
+
+### Fixed
+
+- **`api-keys:check` and the default cache store.** When the quotas have their own store, the check no longer fails
+  because `CACHE_STORE` is `null`, and it prints a warning when the default store cannot be built, for example
+  `dynamodb` without the AWS SDK.
+- **Recovery from a refused config cache.** `config:clear`, `config:cache`, `optimize:clear` and `optimize` run when the
+  cached config holds a value that the installed version refuses. Every other command and request still fails at boot,
+  and `config:cache` still refuses to store such a value.
+- **Quotas after a database restore.** The per-key counters and the first-use counter are named after the key's public ID.
+  A new key no longer inherits the quota of an earlier key that had the same internal ID, for example after
+  a restore from backup or `migrate:fresh`.
+- **Erasure after a store change.** `ApiKeysEraser` also deletes the counters a key left in the default cache store
+  before the quotas moved to `API_KEYS_CACHE_STORE`, and the counters earlier releases named after the internal ID.
+
+### Upgrade notes
+
+- Run Laravel's scheduler if the quotas are in a database store. The first run deletes all rows that have expired so far.
+  Set `quotas.schedule` to `false` in `config/api-keys.php` to schedule the command yourself. A config published
+  earlier uses the default, `true`.
+- The minute, day and month windows of every key start again once, because the counters have new names. See
+  [UPGRADING](UPGRADING.md#100-rc9).
+- The bundled Public Suffix List snapshot is unchanged.
+
 ## [1.0.0-rc.8] - 2026-12-24
 
 ### Changed
@@ -801,7 +836,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.8...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...HEAD
+[1.0.0-rc.9]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.5...v1.0.0-rc.6

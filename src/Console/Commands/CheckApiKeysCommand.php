@@ -5,11 +5,8 @@ declare(strict_types=1);
 namespace Qiick\ApiKeys\Console\Commands;
 
 use Illuminate\Cache\ArrayStore;
-use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\DatabaseStore;
-use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
-use Illuminate\Cache\MemoizedStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\Repository as LaravelCacheRepository;
 use Illuminate\Console\Command;
@@ -20,6 +17,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use Qiick\ApiKeys\BackingCacheStoresService;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\CacheClearReachService;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
@@ -29,10 +27,7 @@ use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\Services\ApiKeySchemaService;
 use Qiick\ApiKeys\TokenCodecService;
-use ReflectionProperty;
 use Symfony\Component\Console\Formatter\OutputFormatter;
-
-use function Illuminate\Support\enum_value;
 
 /**
  * @api Deploy-time check: `php artisan api-keys:check` fails (exit 1) when the
@@ -51,13 +46,16 @@ final class CheckApiKeysCommand extends Command
 {
     private CacheClearReachService $cacheClearReach;
 
+    private BackingCacheStoresService $backingCacheStores;
+
     protected $signature = 'api-keys:check {--database= : The connection that owns the api_keys table}';
 
     protected $description = 'Check that the API keys package can run with this configuration';
 
-    public function handle(ApiKeySchemaService $schema, CacheClearReachService $cacheClearReach): int
+    public function handle(ApiKeySchemaService $schema, CacheClearReachService $cacheClearReach, BackingCacheStoresService $backingCacheStores): int
     {
         $this->cacheClearReach = $cacheClearReach;
+        $this->backingCacheStores = $backingCacheStores;
 
         try {
             // This provider registers the command, so it is always loaded here.
@@ -128,7 +126,7 @@ final class CheckApiKeysCommand extends Command
         }
 
         $configuredStore = config('api-keys.cache_store');
-        $storeName = is_string($configuredStore) ? $configuredStore : config()->string('cache.default');
+        $storeName = is_string($configuredStore) ? $configuredStore : $this->defaultStoreName();
         $store = Cache::store($storeName)->getStore();
 
         if ($store instanceof NullStore || ! $store instanceof LockProvider) {
@@ -141,6 +139,12 @@ final class CheckApiKeysCommand extends Command
 
         $this->checkSurvivesCacheClear($store, $storeName, 'the sent legacy-format warnings');
         $this->line("Legacy-format warning gate: claims on the {$storeName} cache store.");
+    }
+
+    /** Laravel reads a null `cache.default` (`CACHE_STORE=null`) as its null store. */
+    private function defaultStoreName(): string
+    {
+        return config('cache.default') === null ? 'null' : config()->string('cache.default');
     }
 
     /**
@@ -228,6 +232,7 @@ final class CheckApiKeysCommand extends Command
     /**
      * `cache:clear` and `optimize:clear` empty the default store, and upgrade
      * scripts run them: state on the same storage would start again at each upgrade.
+     * The package may not use the default store at all, so one that cannot be built only warns.
      *
      * @throws \RuntimeException when the store definitions form a cycle or name no store
      */
@@ -237,8 +242,18 @@ final class CheckApiKeysCommand extends Command
             return;
         }
 
-        $defaultStoreName = config()->string('cache.default');
-        $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
+        $defaultStoreName = $this->defaultStoreName();
+
+        try {
+            $clearedStores = $this->leafStores(Cache::store($defaultStoreName)->getStore(), $defaultStoreName);
+        } catch (\RuntimeException $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            // A missing driver library is an Error, an undefined store an InvalidArgumentException.
+            $this->warn(OutputFormatter::escape("The default cache store {$defaultStoreName} cannot be built, so this check cannot tell whether cache:clear would reset {$state}: {$exception->getMessage()}"));
+
+            return;
+        }
 
         foreach ($this->leafStores($store, $storeName) as [$keptStore]) {
             foreach ($clearedStores as [$clearedStore]) {
@@ -254,78 +269,12 @@ final class CheckApiKeysCommand extends Command
     }
 
     /**
-     * The stores that hold the data, behind any failover or memoized store.
-     *
-     * @param  list<Store>  $wrappingStores
      * @return list<array{Store, string}>
      *
      * @throws \RuntimeException when the store definitions form a cycle or name no store
      */
-    private function leafStores(Store $store, string $storeName, array $wrappingStores = []): array
+    private function leafStores(Store $store, string $storeName): array
     {
-        $backingStores = $this->backingStores($store, $storeName, $wrappingStores);
-
-        if ($backingStores === []) {
-            return [[$store, $storeName]];
-        }
-
-        $leafStores = [];
-
-        foreach ($backingStores as [$backingStore, $backingStoreName]) {
-            array_push($leafStores, ...$this->leafStores($backingStore, $backingStoreName, [...$wrappingStores, $store]));
-        }
-
-        return $leafStores;
-    }
-
-    /**
-     * The stores directly behind a failover or memoized store; none for any other store.
-     *
-     * @param  list<Store>  $wrappingStores
-     * @return list<array{Store, string}>
-     *
-     * @throws \RuntimeException when the store definitions form a cycle or name no store
-     */
-    private function backingStores(Store $store, string $storeName, array $wrappingStores): array
-    {
-        if (! $store instanceof FailoverStore && ! $store instanceof MemoizedStore) {
-            return [];
-        }
-
-        if (in_array($store, $wrappingStores, true)) {
-            throw new \RuntimeException("The quota cache stores form a cycle at {$storeName}. Remove the cycle from the cache store definitions.");
-        }
-
-        // Laravel 12 and 13 have no accessors for the resolved backing stores.
-        if ($store instanceof MemoizedStore) {
-            /** @var LaravelCacheRepository $backingRepository */
-            $backingRepository = new ReflectionProperty(MemoizedStore::class, 'repository')->getValue($store);
-
-            return [[$backingRepository->getStore(), $backingRepository->getName() ?? $storeName]];
-        }
-
-        /** @var CacheManager $manager */
-        $manager = new ReflectionProperty(FailoverStore::class, 'cache')->getValue($store);
-        /** @var array<array-key, mixed> $backingStoreNames */
-        $backingStoreNames = new ReflectionProperty(FailoverStore::class, 'stores')->getValue($store);
-
-        if ($backingStoreNames === []) {
-            throw new \RuntimeException("The {$storeName} cache store has no backing stores. Configure its stores in cache.stores.");
-        }
-
-        $backingStores = [];
-
-        foreach ($backingStoreNames as $backingStoreName) {
-            $name = enum_value($backingStoreName);
-
-            if (! is_string($name) && ! is_int($name)) {
-                throw new \RuntimeException("The {$storeName} cache store must list named backing stores in cache.stores.");
-            }
-
-            $name = (string) $name;
-            $backingStores[] = [$manager->store($name)->getStore(), $name];
-        }
-
-        return $backingStores;
+        return $this->backingCacheStores->leaves($store, $storeName);
     }
 }

@@ -1,5 +1,45 @@
 # Upgrading
 
+## 1.0.0-rc.9
+
+From `1.0.0-rc.8`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The bundled Public Suffix List snapshot is
+unchanged.
+
+**Quota windows start again once.** The counters of each key are now named after
+its public ID instead of its internal ID, so a key never inherits the quota of an
+earlier key after a database restore or `migrate:fresh`. The first requests after
+the upgrade open new minute, day and month windows. While old and new workers run
+together, each version counts on its own, so deploy to all workers together.
+
+The old counters expire on their own, at most 30 days after the upgrade.
+`ApiKeysEraser` still deletes them. It also deletes counters left in the default
+cache store from before you set `API_KEYS_CACHE_STORE`, so an erasure report can
+count more `cache:<store>` entries than before.
+
+If your `KeyAuthorizerContract::rateLimit()` returns its own bucket keys, name
+them after `publicId()` too.
+
+**Run Laravel's scheduler if the quotas are in a database store.** The package now
+schedules `api-keys:prune-quotas` hourly on one server. It deletes the expired
+quota and failed-attempt rows, which otherwise stay in the table. The first run
+deletes every row that has expired so far;
+`php artisan api-keys:prune-quotas --dry-run` counts them first. If the quotas
+share the application's cache table, its expired rows go too. To schedule the
+command yourself, set `quotas.schedule` to `false` in `config/api-keys.php`. A
+config published earlier needs no change: it uses the default, `true`. Other
+stores need nothing, because the command does nothing there.
+
+- `config:clear`, `config:cache`, `optimize:clear` and `optimize` run when the
+  cached config holds a value that this release refuses, so you no longer delete
+  `bootstrap/cache/config.php` by hand. `config:cache` still refuses to store
+  such a value.
+- `api-keys:check` no longer fails because `CACHE_STORE` is `null` when the quotas
+  have their own store. It prints a warning when the default store cannot be built.
+- Throttle your API routes in the product as well. A request with a valid key that
+  the package refuses counts towards neither the key's quota nor the
+  failed-attempt limit ([deployment checklist](docs/security.md#deployment-checklist)).
+
 ## 1.0.0-rc.8
 
 From `1.0.0-rc.7`, run `composer update qiick/laravel-api-keys`. There are no
@@ -16,6 +56,11 @@ upper limit now, and a larger value fails at boot:
 | `expiry.notice_days`, `legacy.warn_days_before` | 36,500 |
 | `rotation_grace_hours`, `rotation_max_grace_hours` | 8,760 |
 | `expiry.claim_lease_seconds` | 86,400 |
+
+If a config cache built before the upgrade holds a refused value, 1.0.0-rc.8 also
+refuses `config:clear` and `optimize:clear`. Delete `bootstrap/cache/config.php`,
+correct the value and run `php artisan config:cache`. Later releases let
+`config:clear`, `config:cache`, `optimize:clear` and `optimize` run in that state.
 
 **Expiries must be in the future.** `RotationService::rotate()` and
 `LifetimeAssertionService::assertAllows()` throw an `InvalidArgumentException`
@@ -56,6 +101,10 @@ To add a dedicated store on the database:
 With Redis, add a connection with its own `database` number in
 `config/database.php` and a cache store that uses it. A different prefix is not
 enough, because clearing a Redis store empties its whole database.
+
+Later releases delete the expired rows of this table with
+`api-keys:prune-quotas`, which the package schedules hourly. Laravel's scheduler
+must run. On this release, delete rows whose `expiration` has passed yourself.
 
 Changing the store restarts the current quota windows once. A legacy-format
 warning that was already sent can be sent once more, because its record moves

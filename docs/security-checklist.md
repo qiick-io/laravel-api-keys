@@ -29,6 +29,7 @@ that each item has a named test. The paths are relative to `tests/`.
 | Ceiling principal deletion is restricted, and scoped export and erasure isolate rows and cache identities by organisation | `Schema/ReferenceSchemaTest.php`, `Export/ApiKeysExporterTest.php`, `Erasure/ApiKeysEraserTest.php` |
 | Each stored digest is verified by its own algorithm and format tag, legacy bare SHA-256 beside the current tag, and an unknown tag or version fails closed | `Unit/TokenCodecTest.php`, `Unit/RotationServiceTest.php`, `Schema/ReferenceSchemaTest.php` |
 | Case-exact columns use NO PAD binary collations and no date column is a MySQL `TIMESTAMP`, on four SQL engines | `Schema/ReferenceSchemaTest.php` |
+| Expired quota and failed-attempt rows leave a database store, and live windows stay | `Schema/PruneExpiredQuotasTest.php` |
 | Composer and runtime configuration validation | `Feature/ServiceProviderTest.php` and the CI Composer audit |
 
 See [attempt limits](security.md) for the measured window-start race and

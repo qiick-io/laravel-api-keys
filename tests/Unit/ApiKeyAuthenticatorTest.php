@@ -69,6 +69,7 @@ function makeCodec(?DummyMatchProbe $probe = null): TokenCodecService
  *     record?: InMemoryApiKeyRecord,
  *     token?: string,
  *     exceptionReporter?: callable(Throwable): void,
+ *     usageSideEffect?: UsageSideEffectContract,
  *     probe?: DummyMatchProbe,
  * }  $overrides
  * @return array{
@@ -118,6 +119,7 @@ function authenticator(array $overrides = []): array
         'attemptLimiter' => $limiter,
         'failedAttemptLimiter' => $overrides['failedLimiter'] ?? null,
         'exceptionReporter' => $overrides['exceptionReporter'] ?? null,
+        'usageSideEffect' => $overrides['usageSideEffect'] ?? null,
     ];
 
     if (array_key_exists('throttle', $overrides)) {
@@ -192,7 +194,7 @@ it('authorizes the request before applying quota and skips usage on quota refusa
     $authorizer->shouldReceive('authorizeScopes')->once()->ordered()->andReturn(AuthorizationDecisionData::allow());
     $authorizer->shouldReceive('rateLimit')->once()->ordered()->andReturn([]);
     $limiter = new FakeAttemptLimiter;
-    $limiter->hit(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'42');
+    $limiter->hit(RateLimitDecisionData::API_KEY_BUCKET_PREFIX.'00000000-0000-7000-8000-000000000001');
     ['auth' => $auth, 'token' => $token, 'repository' => $repository] = authenticator([
         'authorizer' => $authorizer,
         'limiter' => $limiter,
@@ -357,7 +359,7 @@ it('authenticates a valid current secret and records usage', function (): void {
         ->and($result->legacyMatcherClass)->toBeNull()
         ->and($result->grantedScopes->allows(ScopeData::tryFromString('items:read')))->toBeTrue()
         ->and($repository->recordedUsages)->toHaveCount(1)
-        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1)
+        ->and($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(1)
         ->and($sideEffect->wasFirstUse)->toBeTrue();
 });
 
@@ -394,7 +396,27 @@ it('reports the first use of a key once when several requests read it as never u
     $authenticate();
 
     expect($sideEffect->firstUses)->toBe([true, false, false])
-        ->and($limiter->lastDecaySeconds['api-keys:v1:key:42:first-use'])->toBe(86_400);
+        ->and($limiter->lastDecaySeconds['api-keys:v1:key:00000000-0000-7000-8000-000000000001:first-use'])->toBe(86_400);
+});
+
+it('gives a key its own quota and first use when it gets the internal ID of an earlier key', function (): void {
+    // A dedicated store outlives a restored or recreated database, where internal IDs start again.
+    $limiter = new FakeAttemptLimiter;
+
+    foreach (['018f0000-0000-7000-8000-000000000001', '018f0000-0000-7000-8000-000000000002'] as $publicId) {
+        $issued = makeCodec()->issue();
+        $sideEffect = Mockery::mock(UsageSideEffectContract::class);
+        $sideEffect->expects('afterRecorded')->withArgs(static fn (ApiKeyRecordContract $record, ?string $ip, ?string $userAgent, bool $wasFirstUse): bool => $wasFirstUse);
+        $fixture = authenticator([
+            'record' => new InMemoryApiKeyRecord(id: 1, publicId: $publicId, keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read'], rateLimitPerMonth: 1),
+            'token' => $issued->plainText,
+            'limiter' => $limiter,
+            'usageSideEffect' => $sideEffect,
+        ]);
+
+        expect($fixture['auth']->authenticate($issued->plainText, keyContext())->record->publicId())->toBe($publicId)
+            ->and($limiter->hitsFor("api-keys:v1:key:{$publicId}:month"))->toBe(1);
+    }
 });
 
 it('authenticates a real Externa ek_+9+31 legacy token', function (): void {
@@ -730,7 +752,7 @@ it('enforces required scope and authorizer ceiling (A6)', function (): void {
     }
 });
 
-it('rate-limits with default api-keys:v1:key:{id} bucket and rejects over limit (A17)', function (): void {
+it('rate-limits with default api-keys:v1:key:{publicId} bucket and rejects over limit (A17)', function (): void {
     $limiter = new FakeAttemptLimiter;
     $fixture = authenticator([
         'limiter' => $limiter,
@@ -740,7 +762,7 @@ it('rate-limits with default api-keys:v1:key:{id} bucket and rejects over limit 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(2);
+    expect($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(2);
 
     try {
         $fixture['auth']->authenticate($fixture['token'], keyContext());
@@ -764,7 +786,7 @@ it('uses the authorizer rate-limit decision when provided', function (): void {
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
     expect($limiter->hitsFor('custom-bucket'))->toBe(1)
-        ->and($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
+        ->and($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(0);
 });
 
 it('skips rate limiting when default is 0 and authorizer returns null', function (): void {
@@ -776,7 +798,7 @@ it('skips rate limiting when default is 0 and authorizer returns null', function
 
     $fixture['auth']->authenticate($fixture['token'], keyContext());
 
-    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(0);
+    expect($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(0);
 });
 
 it('throttles usage writes and bypasses on IP change (A12)', function (): void {
@@ -943,7 +965,7 @@ it('prefers the record rate_limit_per_minute over the package default', function
     ]);
 
     $auth['auth']->authenticate($fixture['token'], keyContext());
-    expect($limiter->hitsFor('api-keys:v1:key:99'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(1);
 
     try {
         $auth['auth']->authenticate($fixture['token'], keyContext());
@@ -1410,7 +1432,7 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     // Default throttle 60: 59s elapsed, same IP → no usage write (kills Decrement 60→59).
     $auth->authenticate($issued->plainText, keyContext('203.0.113.10'));
     expect($repository->recordedUsages)->toHaveCount(0)
-        ->and($limiter->lastDecaySeconds['api-keys:v1:key:42'])->toBe(60);
+        ->and($limiter->lastDecaySeconds['api-keys:v1:key:00000000-0000-7000-8000-000000000001'])->toBe(60);
 
     // Exactly 60s elapsed must record under default 60 (kills Increment 60→61).
     $boundaryRecord = (new InMemoryApiKeyRecord(
@@ -1453,7 +1475,7 @@ it('pins constructor defaults for throttle, IP bypass, and rate limit', function
     for ($i = 0; $i < 60; $i++) {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
     }
-    expect($rateLimiter->hitsFor('api-keys:v1:key:42'))->toBe(60);
+    expect($rateLimiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(60);
 
     try {
         $rateAuth->authenticate($issued->plainText, keyContext('198.51.100.1'));
@@ -1723,7 +1745,7 @@ it('does not count a request refused by the per-key limit against that limit', f
             ->toThrow(ApiKeyRejectionException::class);
     }
 
-    expect($limiter->hitsFor('api-keys:v1:key:42'))->toBe(1);
+    expect($limiter->hitsFor('api-keys:v1:key:00000000-0000-7000-8000-000000000001'))->toBe(1);
 });
 
 it('accepts exactly the token versions it can verify', function (int $tokenVersion, bool $isAccepted): void {

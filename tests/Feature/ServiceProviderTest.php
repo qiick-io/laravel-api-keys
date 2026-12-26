@@ -90,18 +90,20 @@ it('binds RotationService with config rotation_max_grace_hours', function (): vo
 });
 
 it('lets an app publish the config file', function (): void {
-    $published = config_path('api-keys.php');
+    // A directory of its own: a file left in the shared Testbench app would break every later test process.
+    $configPath = sys_get_temp_dir().'/api-keys-config-'.bin2hex(random_bytes(4));
+    $published = $configPath.'/api-keys.php';
+    app()->useConfigPath($configPath);
+    app()->register(ApiKeysServiceProvider::class, force: true);
 
     try {
         $this->artisan('vendor:publish', ['--tag' => 'api-keys-config', '--force' => true])
-            ->assertSuccessful();
+            ->assertSuccessful()->run();
 
         expect($published)->toBeFile()
             ->and(file_get_contents($published))->toBe(file_get_contents(dirname(__DIR__, 2).'/config/api-keys.php'));
     } finally {
-        // A mutated provider can publish a directory here; leaving it behind would
-        // break every later run that loads Testbench's config directory.
-        is_dir($published) ? File::deleteDirectory($published) : @unlink($published);
+        File::deleteDirectory($configPath);
     }
 });
 
@@ -829,6 +831,42 @@ it('fails instead of looping when the default store definitions form a cycle', f
         ->expectsOutputToContain('The quota cache stores form a cycle at first.')
         ->assertExitCode(1);
 });
+
+it('passes api-keys:check on a null default store when the quotas have their own', function (): void {
+    checkWithStores('production', 'file', 'dedicated');
+    config(['cache.default' => null]);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('default cache store')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the dedicated cache store.')
+        ->assertSuccessful();
+});
+
+it('names the null store when the quotas or the sent warnings would live on a null default store', function (): void {
+    // The test fakes refuse to be built in production.
+    $limiter = new FakeAttemptLimiter;
+    checkWithStores('production', 'file', null);
+    config(['cache.default' => null, 'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z']);
+
+    $this->artisan('api-keys:check')->expectsOutputToContain('The null cache store keeps no attempt counters')->assertFailed();
+
+    app()->instance(AttemptLimiterContract::class, $limiter);
+    $this->artisan('api-keys:check')->expectsOutputToContain('The null cache store cannot hold the legacy-format warning claims')->assertFailed();
+});
+
+it('warns instead of failing when the default store cannot be built and the quotas have their own', function (Closure $build, string $reason): void {
+    checkWithStores('production', 'broken', 'dedicated');
+    config(['cache.stores.broken' => ['driver' => 'broken']]);
+    Cache::extend('broken', $build);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain("The default cache store broken cannot be built, so this check cannot tell whether cache:clear would reset the quotas and failed-attempt lockouts: {$reason}")
+        ->expectsOutputToContain('API keys configuration is ready')
+        ->assertSuccessful();
+})->with([
+    'missing library' => [fn () => throw new Error('Class "Missing\\Client" not found'), 'Class "Missing\\Client" not found'],
+    'invalid settings' => [fn () => throw new InvalidArgumentException('Cache store [x] is not defined.'), 'Cache store [x] is not defined.'],
+]);
 
 it('accepts a dedicated quota store in production', function (): void {
     checkWithStores('production', 'file', 'dedicated');

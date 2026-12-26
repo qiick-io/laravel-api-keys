@@ -29,6 +29,10 @@ store with its own database table or Redis database, so that an upgrade does not
 reset quotas and lockouts ([setup](../README.md#give-the-quotas-their-own-store)).
 `api-keys:check` warns when both share their storage.
 
+Laravel's database cache deletes an expired row only when the same key is read
+again. The package schedules `api-keys:prune-quotas` hourly to delete the others, so
+Laravel's scheduler must run ([details](../README.md#give-the-quotas-their-own-store)).
+
 Prefer Redis for keys with a high request rate. With minute, day and month
 quotas, the database store runs about 17 cache queries per authenticated request and
 locks one row per window. Redis runs one script per window.
@@ -42,6 +46,10 @@ with repeated request batches against Redis, MySQL and PostgreSQL.
 - Require HTTPS and configure Laravel's trusted proxies before deriving
   the client address from the request. Confirm that the address seen by
   the application belongs to the client.
+- Throttle the API routes in the product as well. A request with a valid key
+  that the package refuses with 403 (scope, restrictions, perimeter or
+  resources) or 401 (wrong binding) is charged to neither the key's quota nor
+  the failed-attempt limit, and each one costs a lookup and the authorizer calls.
 - Bind the product's authorization policy to the verified organisation UUID
   and apply the live credential perimeter to the protected queries.
 - Configure a shared atomic cache store that a cache clear does not empty, set the application timezone to UTC,

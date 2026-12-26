@@ -95,6 +95,15 @@ return [
      */
     'cache_store' => env('API_KEYS_CACHE_STORE'),
 
+    'quotas' => [
+        /*
+         * Run api-keys:prune-quotas hourly on Laravel's scheduler. It deletes the
+         * expired rows of a database cache_store and does nothing on other
+         * stores. Set to false to schedule the command yourself.
+         */
+        'schedule' => true,
+    ],
+
     /*
      * Optional organisation max lifetime in days, enforced on rotation by the
      * default ConfigLifetimePolicy (a product binding of LifetimePolicyContract

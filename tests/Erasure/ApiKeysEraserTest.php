@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Erasure\ApiKeysEraser;
+use Qiick\ApiKeys\Erasure\SubjectCacheService;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
 use Qiick\ApiKeys\Tests\Support\ErasureTestCase;
 use Qiick\ApiKeys\Tests\Support\ReferenceErasureRepository;
@@ -177,6 +178,14 @@ it('passes an empty identifier list to a legacy adapter', function (): void {
         ['person@example.test', '192.0.2.1', 'Display Name', 'username'],
         dryRun: true,
     );
+});
+
+it('lists each cache entry once when the row, its internal ID and the snapshot name the same key', function (): void {
+    $keyPublicId = (string) Str::uuid();
+
+    foreach (SubjectCacheService::byStore([$keyPublicId => $keyPublicId], [$keyPublicId]) as $keys) {
+        expect($keys)->toHaveCount(10)->toBe(array_values(array_unique($keys)));
+    }
 });
 
 it('selects a credential by its trusted key UUID independently of the current owner', function (): void {

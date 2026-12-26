@@ -435,10 +435,24 @@ final class ApiKeyAuthenticationService
 
         try {
             $this->repository->recordUsage($record, $ip, $userAgent, $usedAt);
-            $this->usageSideEffect?->afterRecorded($record, $ip, $userAgent, $wasFirstUse);
+
+            if ($this->usageSideEffect !== null) {
+                $this->usageSideEffect->afterRecorded($record, $ip, $userAgent, $wasFirstUse && $this->winsFirstUse($record));
+            }
         } catch (\Throwable $exception) {
             $this->reportException($exception);
         }
+    }
+
+    /**
+     * Requests that race on a new key all read it as never used. The atomic
+     * counter lets one of them report the first use.
+     */
+    private function winsFirstUse(ApiKeyRecordContract $record): bool
+    {
+        $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$record->publicId().RateLimitDecisionData::FIRST_USE_BUCKET_SUFFIX;
+
+        return $this->attemptLimiter->hit($bucket, RateLimitDecisionData::DAY_WINDOW_SECONDS) === 1;
     }
 
     /**
@@ -544,7 +558,7 @@ final class ApiKeyAuthenticationService
         $decisions = $this->authorizer->rateLimit($record, $context);
 
         if ($decisions === []) {
-            $decisions = $this->defaultRateLimits($record->id(), $minute, $day, $month);
+            $decisions = $this->defaultRateLimits($record->publicId(), $minute, $day, $month);
         }
 
         $chargedWindows = [];
@@ -615,9 +629,9 @@ final class ApiKeyAuthenticationService
      *
      * @return list<RateLimitDecisionData>
      */
-    private function defaultRateLimits(string|int $recordId, ?int $minute, ?int $day, ?int $month): array
+    private function defaultRateLimits(string $publicId, ?int $minute, ?int $day, ?int $month): array
     {
-        $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$recordId;
+        $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$publicId;
         $decisions = [new RateLimitDecisionData(
             bucketKey: $bucket,
             maxAttempts: $minute ?? ($this->defaultRateLimitPerMinute === 0 ? null : $this->defaultRateLimitPerMinute),

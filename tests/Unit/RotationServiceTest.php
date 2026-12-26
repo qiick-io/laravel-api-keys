@@ -58,6 +58,20 @@ it('returns the expiry and instructs the product to reset notices only on renewa
         ->and($unchanged->shouldResetExpiryNotice)->toBeFalse();
 })->with([0, 24]);
 
+it('refuses to rotate a key onto an expiry that is not in the future', function (): void {
+    $codec = rotationCodec();
+    $now = new DateTimeImmutable('2026-01-15 12:00:00 UTC');
+    $record = rotationRecord($codec);
+
+    foreach ([$now, $now->modify('-1 day')] as $newExpiresAt) {
+        expect(fn () => (new RotationService)->rotate($record, $codec, new FixedClock($now), 24, $newExpiresAt))
+            ->toThrow(InvalidArgumentException::class, 'The new API key expiry must be in the future.');
+    }
+
+    expect((new RotationService)->rotate($record, $codec, new FixedClock($now), 24, $now->modify('+1 second'))->expiresAt)
+        ->toEqual($now->modify('+1 second'));
+});
+
 it('normalizes invalid, negative, and above-max grace hours to zero (A4)', function (): void {
     expect(RotationService::normalizeGraceHours(24))->toBe(24)
         ->and(RotationService::normalizeGraceHours(0))->toBe(0)

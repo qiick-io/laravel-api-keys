@@ -14,7 +14,8 @@ use Symfony\Component\HttpFoundation\IpUtils;
  * - zone-id in the client IP (fe80::1%eth0) → not allowed
  * - IPv4-mapped addresses (::ffff:a.b.c.d / ::ffff:0:0/96) expand to dotted IPv4
  * - IPv4-compatible (::a.b.c.d) are NOT unwrapped (deprecated; ::1 and :: stay IPv6)
- * - Mapped CIDR: prefix ≥ 96 → IPv4 with prefix−96; prefix < 96 → malformed deny
+ * - Mapped CIDR: prefix > 96 → IPv4 with prefix−96; prefix ≤ 96 → malformed deny, because
+ *   /96 would become the match-all 0.0.0.0/0, which must be written as such
  * - Prefix out of range for the family (IPv4 0–32, IPv6 0–128), or written with
  *   a leading zero (`/00`, `/024`) → deny
  */
@@ -68,7 +69,7 @@ final class IpAllowlistService
     /**
      * Whether one allowlist entry is valid, by the same rules {@see allows()}
      * applies: an IPv4 or IPv6 address or CIDR, no zone id, a prefix in range
-     * for the family, and IPv4-mapped CIDR only from /96. Forms validate input
+     * for the family, and IPv4-mapped CIDR only longer than /96. Forms validate input
      * with it instead of probing allows().
      */
     public function isValidEntry(mixed $entry): bool
@@ -152,7 +153,7 @@ final class IpAllowlistService
 
         if ($wasMapped) {
             // Mapped CIDR uses an IPv6-length prefix; only the bits past the mapped prefix fall on IPv4.
-            if ($prefixLength < self::IPV4_MAPPED_PREFIX_BITS) {
+            if ($prefixLength <= self::IPV4_MAPPED_PREFIX_BITS) {
                 return null;
             }
             $prefixLength -= self::IPV4_MAPPED_PREFIX_BITS;

@@ -1,5 +1,133 @@
 # Upgrading
 
+## Unreleased
+
+**Quota windows start again once.** The counters of each key are now named after
+its public ID instead of its internal ID, so a key never inherits the quota of an
+earlier key after a database restore or `migrate:fresh`. The first requests after
+the upgrade open new minute, day and month windows. While old and new workers run
+together, each version counts on its own, so deploy to all workers together.
+
+The old counters expire on their own, at most 30 days after the upgrade.
+`ApiKeysEraser` still deletes them. It also deletes counters left in the default
+cache store from before you set `API_KEYS_CACHE_STORE`, so an erasure report can
+count more `cache:<store>` entries than before.
+
+If your `KeyAuthorizerContract::rateLimit()` returns its own bucket keys, name
+them after `publicId()` too.
+
+## 1.0.0-rc.8
+
+From `1.0.0-rc.7`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
+
+**Check the rotation grace before you deploy.** The app now fails at boot when
+`API_KEYS_ROTATION_GRACE_HOURS` (24 by default) is above
+`API_KEYS_ROTATION_MAX_GRACE_HOURS`. If you set the maximum to 0 to disable the
+grace, set `API_KEYS_ROTATION_GRACE_HOURS=0` too. These settings also have an
+upper limit now, and a larger value fails at boot:
+
+| Setting | Maximum |
+| --- | --- |
+| `expiry.notice_days`, `legacy.warn_days_before` | 36,500 |
+| `rotation_grace_hours`, `rotation_max_grace_hours` | 8,760 |
+| `expiry.claim_lease_seconds` | 86,400 |
+
+If a config cache built before the upgrade holds a refused value, 1.0.0-rc.8 also
+refuses `config:clear` and `optimize:clear`. Delete `bootstrap/cache/config.php`,
+correct the value and run `php artisan config:cache`. Later releases let
+`config:clear`, `config:cache`, `optimize:clear` and `optimize` run in that state.
+
+**Expiries must be in the future.** `RotationService::rotate()` and
+`LifetimeAssertionService::assertAllows()` throw an `InvalidArgumentException`
+for an expiry that has already passed.
+
+**Give the quotas their own cache store.** `php artisan cache:clear` and
+`optimize:clear` empty the default cache store. If the quotas live there, each run
+gives every key a fresh day and month quota, lifts failed-attempt lockouts and
+repeats the legacy-format warnings. `api-keys:check` now warns about this. It
+still exits 0, so the deploy continues.
+
+To add a dedicated store on the database:
+
+1. Create its table in a product migration:
+
+   ```php
+   Schema::create('api_key_cache', function (Blueprint $table): void {
+       $table->string('key')->primary();
+       $table->mediumText('value');
+       $table->bigInteger('expiration')->index();
+   });
+   ```
+
+2. Add the store to `stores` in `config/cache.php`:
+
+   ```php
+   'api_keys' => [
+       'driver' => 'database',
+       'connection' => env('DB_CACHE_CONNECTION'),
+       'table' => 'api_key_cache',
+   ],
+   ```
+
+   The connection also needs Laravel's `cache_locks` table.
+3. Set `API_KEYS_CACHE_STORE=api_keys`, deploy to all workers together and run
+   `php artisan api-keys:check`. The warning is gone.
+
+With Redis, add a connection with its own `database` number in
+`config/database.php` and a cache store that uses it. A different prefix is not
+enough, because clearing a Redis store empties its whole database.
+
+Later releases delete the expired rows of this table with
+`api-keys:prune-quotas`, which the package schedules hourly. Laravel's scheduler
+must run. On this release, delete rows whose `expiration` has passed yourself.
+
+Changing the store restarts the current quota windows once. A legacy-format
+warning that was already sent can be sent once more, because its record moves
+from the default store to `API_KEYS_CACHE_STORE`.
+
+- `UsageSideEffectContract::afterRecorded()` receives `wasFirstUse = true` once
+  per key, also when several first requests arrive together.
+- `api-keys:notify-expiring` continues with the other keys when a database error
+  stops one notice. It prints `recording_failed`, `release_failed` or
+  `listener_failed` for that key.
+
+## 1.0.0-rc.7
+
+From `1.0.0-rc.6`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The Public Suffix List snapshot is unchanged.
+
+This release fixes [GHSA-q7j7-787f-6jrg](https://github.com/qiick-io/laravel-api-keys/security/advisories/GHSA-q7j7-787f-6jrg).
+
+**Review stored IP allowlists before you upgrade.** An IPv4-mapped entry with
+prefix `/96`, such as `::ffff:0:0/96`, used to match every IPv4 client. It is
+now invalid, and an allowlist that holds one denies its key from every address.
+List the keys to correct with the installed version, for example in
+`php artisan tinker`:
+
+```php
+$ips = new Qiick\ApiKeys\IpAllowlistService;
+
+App\Models\ApiKey::query()->whereNotNull('ip_allowlist')->get()
+    ->filter(fn ($key) => collect($key->ip_allowlist)->contains(
+        fn ($entry) => is_string($entry) && str_ends_with($entry, '/96') && str_contains($entry, ':')
+            && strlen((string) $ips->packed(substr($entry, 0, -3))) === 4,
+    ))
+    ->pluck('ip_allowlist', 'key_prefix');
+```
+
+Replace each entry with the IPv4 addresses or ranges the key needs. Write
+`0.0.0.0/0` only if every IPv4 address must be allowed. Mapped prefixes longer
+than `/96` still work.
+
+- `api-keys:notify-expiring` exits 1 when expiry notices or legacy-format
+  warnings were due and every one of them failed. If you use the default
+  notifications, create Laravel's `notifications` table
+  (`php artisan make:notifications-table`, then `php artisan migrate`).
+- `api-keys:check` warns when quotas are counted on a file SQLite database
+  without locking settings. Set `transaction_mode` to `IMMEDIATE` and a
+  `busy_timeout` on that connection.
+
 ## 1.0.0-rc.6
 
 From `1.0.0-rc.5`, run `composer update qiick/laravel-api-keys`. There are no
@@ -573,8 +701,8 @@ wildcards over the suffixes it names.
   (`getRawOriginal('restrictions')`) as the contract asks.
 - An `ip_allowlist` entry whose prefix has a leading zero (`203.0.113.0/024`,
   `10.0.0.1/00`) is now invalid, and a list holding one denies the key. Write
-  prefixes without leading zeros; `IpAllowlist::isValidEntry()` validates form
-  input by the same rules.
+  prefixes without leading zeros; `IpAllowlistService::isValidEntry()` validates
+  form input by the same rules.
 
 ## From 0.3.0-beta.1 to 0.3.0-beta.2
 

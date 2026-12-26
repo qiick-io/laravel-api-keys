@@ -1,5 +1,6 @@
 # Dist archive: Packagist installs get runtime sources, Boost resources, LICENSE,
-# README and CHANGELOG. Contributor tooling, tests and standards stay in the git checkout.
+# README, CHANGELOG, UPGRADING, SECURITY and the docs they link to, so an install
+# documents its own version. Contributor tooling, tests and standards stay in the git checkout.
 
 * text=auto eol=lf
 
@@ -15,10 +16,9 @@
 /AGENTS.md              export-ignore
 /CLAUDE.md              export-ignore
 /CONTRIBUTING.md        export-ignore
-/SECURITY.md            export-ignore
-/UPGRADING.md           export-ignore
+/GOVERNANCE.md          export-ignore
 /composer.lock          export-ignore
-/docs                   export-ignore
+/docs/agents            export-ignore
 /phpstan-bootstrap.php  export-ignore
 /phpstan.neon           export-ignore
 /phpunit.xml            export-ignore

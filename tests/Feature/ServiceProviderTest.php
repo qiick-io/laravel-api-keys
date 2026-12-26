@@ -90,18 +90,20 @@ it('binds RotationService with config rotation_max_grace_hours', function (): vo
 });
 
 it('lets an app publish the config file', function (): void {
-    $published = config_path('api-keys.php');
+    // A directory of its own: a file left in the shared Testbench app would break every later test process.
+    $configPath = sys_get_temp_dir().'/api-keys-config-'.bin2hex(random_bytes(4));
+    $published = $configPath.'/api-keys.php';
+    app()->useConfigPath($configPath);
+    app()->register(ApiKeysServiceProvider::class, force: true);
 
     try {
         $this->artisan('vendor:publish', ['--tag' => 'api-keys-config', '--force' => true])
-            ->assertSuccessful();
+            ->assertSuccessful()->run();
 
         expect($published)->toBeFile()
             ->and(file_get_contents($published))->toBe(file_get_contents(dirname(__DIR__, 2).'/config/api-keys.php'));
     } finally {
-        // A mutated provider can publish a directory here; leaving it behind would
-        // break every later run that loads Testbench's config directory.
-        is_dir($published) ? File::deleteDirectory($published) : @unlink($published);
+        File::deleteDirectory($configPath);
     }
 });
 
@@ -387,8 +389,8 @@ it('fails api-keys:check when the attempt store has no locks', function (): void
 
 it('warns from api-keys:check on the file cache store, which is not atomic across workers', function (): void {
     app()->detectEnvironment(fn (): string => 'production');
-    config(['cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test']);
-    useDefaultCacheStore('file');
+    useDefaultCacheStore('array');
+    config(['cache.stores.file.path' => sys_get_temp_dir().'/api-keys-cache-store-test', 'api-keys.cache_store' => 'file']);
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The file cache store only coordinates workers sharing its filesystem.')
@@ -449,8 +451,9 @@ it('warns from api-keys:check about a file store in a nested quota failover', fu
         'cache.stores.1' => $fileStore,
         'cache.stores.quota-failover' => ['driver' => 'failover', 'stores' => ['database', 'nested-failover']],
         'cache.stores.nested-failover' => ['driver' => 'failover', 'stores' => [$backingStore]],
+        'api-keys.cache_store' => 'quota-failover',
     ]);
-    useDefaultCacheStore('quota-failover');
+    useDefaultCacheStore('array');
 
     $this->artisan('api-keys:check')
         ->expectsOutputToContain('The file cache store only coordinates workers sharing its filesystem.')
@@ -629,14 +632,13 @@ it('fails at boot on a resource metadata URL that is not absolute https', functi
         ->toThrow(InvalidArgumentException::class, 'The resource metadata URL must be an absolute https URL.');
 });
 
-it('fails api-keys:check when legacy warnings are on and the default store cannot hold their claims', function (): void {
-    useDefaultCacheStore('array');
+it('fails api-keys:check when legacy warnings are on and their store cannot hold the claims', function (): void {
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
     config([
-        'api-keys.cache_store' => 'array',
+        'api-keys.cache_store' => 'none',
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
         'cache.stores.none' => ['driver' => 'null'],
-        'cache.default' => 'none',
     ]);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
     app()->forgetInstance(TokenCodecService::class);
@@ -647,12 +649,11 @@ it('fails api-keys:check when legacy warnings are on and the default store canno
 });
 
 it('does not judge the warning store while no legacy matcher is configured', function (): void {
-    useDefaultCacheStore('array');
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
     config([
-        'api-keys.cache_store' => 'array',
+        'api-keys.cache_store' => 'none',
         'api-keys.legacy_matchers' => [],
         'cache.stores.none' => ['driver' => 'null'],
-        'cache.default' => 'none',
     ]);
 
     $this->artisan('api-keys:check')
@@ -661,16 +662,16 @@ it('does not judge the warning store while no legacy matcher is configured', fun
 });
 
 /**
- * Turns legacy warnings on with the package's warning gate on `$store`, and keeps the attempt counters on array.
+ * Turns legacy warnings on with the package's warning gate on `$store`, apart from the default store and the attempt counters.
  */
 function legacyWarningsOnStore(string $store): void
 {
-    useDefaultCacheStore('array');
+    useDefaultCacheStore('redis');
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
     config([
-        'api-keys.cache_store' => 'array',
+        'api-keys.cache_store' => $store,
         'api-keys.legacy_matchers' => [RegexLegacyTokenMatcher::class],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
-        'cache.default' => $store,
     ]);
     app()->bind(RegexLegacyTokenMatcher::class, fn () => RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2027-01-01T00:00:00Z')));
     app()->forgetInstance(TokenCodecService::class);
@@ -678,7 +679,6 @@ function legacyWarningsOnStore(string $store): void
 
 it('names the warning store, and warns about the array store outside tests', function (string $environment, bool $isWarned): void {
     legacyWarningsOnStore('array');
-    config(['api-keys.cache_store' => 'redis']);
     app()->detectEnvironment(fn () => $environment);
 
     $command = $this->artisan('api-keys:check')
@@ -767,14 +767,13 @@ it('leaves a warning gate the product bound to the product', function (): void {
 });
 
 it('judges the warning store whenever the command would send warnings, matchers or not', function (mixed $warnDaysBefore, bool $isJudged): void {
-    useDefaultCacheStore('array');
+    app()->instance(AttemptLimiterContract::class, new FakeAttemptLimiter);
     config([
-        'api-keys.cache_store' => 'array',
+        'api-keys.cache_store' => 'none',
         'api-keys.legacy_matchers' => [],
         'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z',
         'api-keys.legacy.warn_days_before' => $warnDaysBefore,
         'cache.stores.none' => ['driver' => 'null'],
-        'cache.default' => 'none',
     ]);
 
     $command = $this->artisan('api-keys:check');
@@ -783,12 +782,112 @@ it('judges the warning store whenever the command would send warnings, matchers 
 
 it('warns about the array store only for the array store', function (): void {
     legacyWarningsOnStore('file');
-    config(['api-keys.cache_store' => 'file']);
     app()->forgetInstance(AttemptLimiterContract::class);
     app()->detectEnvironment(fn () => 'production');
 
     $this->artisan('api-keys:check')
         ->doesntExpectOutputToContain('The array cache store')
         ->expectsOutputToContain('Legacy-format warning gate: claims on the file cache store.')
+        ->assertSuccessful();
+});
+
+/** Points quotas at `$quotaStore` and the application cache at `$defaultStore`. */
+function checkWithStores(string $environment, string $defaultStore, ?string $quotaStore): void
+{
+    app()->detectEnvironment(fn (): string => $environment);
+    config([
+        'cache.default' => $defaultStore,
+        'api-keys.cache_store' => $quotaStore,
+        'cache.stores.file' => ['driver' => 'file', 'path' => sys_get_temp_dir().'/api-keys-cache-clear-reach'],
+        'cache.stores.dedicated' => ['driver' => 'file', 'path' => sys_get_temp_dir().'/api-keys-cache-clear-reach-dedicated'],
+        'cache.stores.reversed-chain' => ['driver' => 'failover', 'stores' => ['file', 'dedicated']],
+        'cache.stores.chain' => ['driver' => 'failover', 'stores' => ['dedicated', 'file']],
+    ]);
+    app()->forgetInstance(AttemptLimiterContract::class);
+}
+
+it('warns in production when cache:clear reaches the quota store, also behind a failover store', function (string $defaultStore, ?string $quotaStore, string $storeName): void {
+    checkWithStores('production', $defaultStore, $quotaStore);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain("cache:clear and optimize:clear would reset the quotas and failed-attempt lockouts: the {$storeName} cache store shares its storage with the default cache store.")
+        ->expectsOutputToContain('API keys configuration is ready')
+        ->assertSuccessful();
+})->with([
+    'default store' => ['file', null, 'file'],
+    'quota failover onto the default store' => ['file', 'chain', 'chain'],
+    'default failover onto the quota store' => ['chain', 'dedicated', 'dedicated'],
+    'second default failover target' => ['reversed-chain', 'dedicated', 'dedicated'],
+]);
+
+it('fails instead of looping when the default store definitions form a cycle', function (): void {
+    checkWithStores('production', 'first', 'dedicated');
+    config([
+        'cache.stores.first' => ['driver' => 'failover', 'stores' => ['second']],
+        'cache.stores.second' => ['driver' => 'failover', 'stores' => ['first']],
+    ]);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('The quota cache stores form a cycle at first.')
+        ->assertExitCode(1);
+});
+
+it('passes api-keys:check on a null default store when the quotas have their own', function (): void {
+    checkWithStores('production', 'file', 'dedicated');
+    config(['cache.default' => null]);
+
+    $this->artisan('api-keys:check')
+        ->doesntExpectOutputToContain('default cache store')
+        ->expectsOutputToContain('Attempt limiter: Fixed windows on the dedicated cache store.')
+        ->assertSuccessful();
+});
+
+it('names the null store when the quotas or the sent warnings would live on a null default store', function (): void {
+    // The test fakes refuse to be built in production.
+    $limiter = new FakeAttemptLimiter;
+    checkWithStores('production', 'file', null);
+    config(['cache.default' => null, 'api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z']);
+
+    $this->artisan('api-keys:check')->expectsOutputToContain('The null cache store keeps no attempt counters')->assertFailed();
+
+    app()->instance(AttemptLimiterContract::class, $limiter);
+    $this->artisan('api-keys:check')->expectsOutputToContain('The null cache store cannot hold the legacy-format warning claims')->assertFailed();
+});
+
+it('warns instead of failing when the default store cannot be built and the quotas have their own', function (Closure $build, string $reason): void {
+    checkWithStores('production', 'broken', 'dedicated');
+    config(['cache.stores.broken' => ['driver' => 'broken']]);
+    Cache::extend('broken', $build);
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain("The default cache store broken cannot be built, so this check cannot tell whether cache:clear would reset the quotas and failed-attempt lockouts: {$reason}")
+        ->expectsOutputToContain('API keys configuration is ready')
+        ->assertSuccessful();
+})->with([
+    'missing library' => [fn () => throw new Error('Class "Missing\\Client" not found'), 'Class "Missing\\Client" not found'],
+    'invalid settings' => [fn () => throw new InvalidArgumentException('Cache store [x] is not defined.'), 'Cache store [x] is not defined.'],
+]);
+
+it('accepts a dedicated quota store in production', function (): void {
+    checkWithStores('production', 'file', 'dedicated');
+
+    $this->artisan('api-keys:check')->doesntExpectOutputToContain('would reset')->assertSuccessful();
+});
+
+it('warns outside production too and stays silent in tests', function (): void {
+    checkWithStores('staging', 'chain', 'chain');
+    $this->artisan('api-keys:check')->expectsOutputToContain('would reset the quotas')->assertSuccessful();
+
+    checkWithStores('testing', 'file', null);
+    $this->artisan('api-keys:check')->doesntExpectOutputToContain('would reset')->assertSuccessful();
+});
+
+it('names the sent warnings when only they share the default store', function (): void {
+    checkWithStores('production', 'file', null);
+    config(['api-keys.legacy.accept_until' => '2027-01-01T00:00:00Z']);
+    app()->instance(AttemptLimiterContract::class, new CacheAttemptLimiterService(Cache::store('dedicated')));
+
+    $this->artisan('api-keys:check')
+        ->expectsOutputToContain('would reset the sent legacy-format warnings: the file cache store shares')
         ->assertSuccessful();
 });

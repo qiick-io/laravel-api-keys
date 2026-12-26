@@ -167,7 +167,7 @@ echo match ($operation) {
             random: new FixedRandomSource('isolated-database-quota-test-fixture'),
         );
         $issued = $codec->issue();
-        $record = (new InMemoryApiKeyRecord(id: $key, keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
+        $record = (new InMemoryApiKeyRecord(publicId: $key, keyPrefix: $issued->keyPrefix, keyHash: $issued->keyHash, scopes: ['items:read']))
             ->withRateLimitPerMinute(1000)
             ->withRateLimitPerDay($maxAttempts);
         $authenticator = new ApiKeyAuthenticationService(

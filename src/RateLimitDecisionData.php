@@ -6,8 +6,9 @@ namespace Qiick\ApiKeys;
 
 /**
  * @api Per-key rate limit bucket. A null `maxAttempts` leaves the bucket
- * unlimited. `bucketKey` MUST be derived from the record id (and optionally
- * IP) — never from request body / user input.
+ * unlimited. `bucketKey` MUST be derived from the record's public id (and
+ * optionally IP) — never from request body / user input. An internal id can
+ * return after a database restore, and the new key would inherit the counters.
  */
 final readonly class RateLimitDecisionData
 {
@@ -23,6 +24,9 @@ final readonly class RateLimitDecisionData
 
     /** @internal The rolling monthly window. */
     public const string MONTH_BUCKET_SUFFIX = ':month';
+
+    /** @internal Counts who recorded a key's first use, so one racing request reports it. */
+    public const string FIRST_USE_BUCKET_SUFFIX = ':first-use';
 
     // Pest gives constant declarations no line coverage; ApiKeyAuthenticatorTest pins the windows.
     /** The per-minute window, and the default window of every attempt counter. */

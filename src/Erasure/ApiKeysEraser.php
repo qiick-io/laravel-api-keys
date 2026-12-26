@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
+use Qiick\ApiKeys\Contracts\ApiKeyLinkedTextErasureRepositoryContract;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
 use Qiick\ApiKeys\LegacyCutoffService;
 use RuntimeException;
@@ -27,7 +28,7 @@ final class ApiKeysEraser
 
     /**
      * @param  list<string>  $publicIds
-     * @param  list<string>  $identifiers
+     * @param  list<string>  $identifiers  Verified email addresses and recorded IPs for adapters that support linked-row redaction.
      *
      * @throws InvalidArgumentException
      * @throws OrganisationScopeUnsupportedException when the adapter cannot filter by organisation
@@ -50,10 +51,11 @@ final class ApiKeysEraser
         }
 
         $connection = $this->repository->connection();
+        $textIdentifiers = $this->repository instanceof ApiKeyLinkedTextErasureRepositoryContract ? $identifiers : [];
 
         try {
-            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $identifiers, $organisationId, $dryRun): ErasureReport {
-                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $identifiers, $dryRun, $organisationId);
+            return $connection->transaction(function () use ($connection, $userId, $userPublicId, $mode, $publicIds, $textIdentifiers, $organisationId, $dryRun): ErasureReport {
+                $result = $this->repository->eraseForUser($userId, $userPublicId, $mode, $publicIds, $textIdentifiers, $dryRun, $organisationId);
                 $keyIdsByPublicId = $result['keyIdsByPublicId'] + $this->repository->keyIdsFromSnapshot($userPublicId, $organisationId);
                 // In scoped runs only a scoped row or snapshot can prove cache ownership.
                 $cacheKeys = SubjectCacheService::byStore($keyIdsByPublicId, $organisationId === null ? $publicIds : []);

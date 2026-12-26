@@ -13,6 +13,26 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.10] - 2026-12-27
+
+### Changed
+
+- **Notices.** The default expiry and legacy-format mails print at most 80 characters of the key's name under the label `Key name (free text)`.
+
+### Fixed
+
+- **Origin wildcards.** The first wildcard lookup loads the public suffix list once per application container for reuse by later lookups.
+
+### Security
+
+- **Erasure contract.** An erasure adapter selects credentials by ownership, trusted key UUIDs and creator or revoker references. `ApiKeysEraser` passes `$identifiers` only to adapters that implement the new `ApiKeyLinkedTextErasureRepositoryContract`; other adapters receive an empty list.
+- `docs/security.md` asks products to limit the number of entries in `ip_allowlist` and `restrictions`. The reference schema explains that a missing resource `values` field denies the key and an empty list allows nothing for that entry.
+
+### Upgrade notes
+
+- Update your erasure adapter if you copied or followed the earlier reference, and pass only verified email addresses and system-recorded IP addresses as `$identifiers`. See [UPGRADING](UPGRADING.md#100-rc10).
+- The bundled Public Suffix List snapshot is unchanged.
+
 ## [1.0.0-rc.9] - 2026-12-26
 
 ### Added
@@ -836,7 +856,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.10...HEAD
+[1.0.0-rc.10]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.6...v1.0.0-rc.7

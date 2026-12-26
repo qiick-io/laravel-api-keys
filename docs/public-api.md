@@ -59,6 +59,7 @@ Internal on purpose: `RequestRestrictionsService`, `AppEnvironmentService`,
 
 - `ApiKeyErasureRepositoryContract` (interface)
 - `ApiKeyExportRepositoryContract` (interface)
+- `ApiKeyLinkedTextErasureRepositoryContract` (interface)
 - `ApiKeyRecordContract` (interface)
 - `ApiKeyRepositoryContract` (interface)
 - `AttemptLimiterContract` (interface)
@@ -182,6 +183,14 @@ scalars only. A row may carry its own `basis`, which overrides the store's;
 a mixed store takes `observed`, the conservative floor (fleet F37).
 Pass a lowercase organisation UUID to scope either operation to that row
 boundary. Pass null for a full subject operation.
+
+API key erasure selects rows by ownership, trusted key UUIDs, creator or
+revoker references. Pass verified email addresses and system-recorded IP
+addresses in `$identifiers`. The package validates its entries as non-empty
+strings and provides them to adapters implementing
+`ApiKeyLinkedTextErasureRepositoryContract`. The adapter uses them with trusted
+public UUIDs for whole-token redaction within linked rows. Existing adapters
+receive an empty list. See the [adapter responsibilities](reference-schema.md#personal-data-export-and-erasure).
 
 - `api_keys` (`observed`, rows override): for each credential the subject
   owns now, a `provided` row (what the person set: `name`, `description`,

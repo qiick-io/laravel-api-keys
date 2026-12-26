@@ -33,17 +33,24 @@ interface ApiKeyErasureRepositoryContract
      * Delete or anonymise owned credentials and scrub the subject's attribution
      * on other keys. Dry runs are read-only and predict the same counts.
      *
-     * Return the identifiers of live owned credentials before deletion or
-     * unlinking. Scrub matching free text even when the subject has no
-     * attribution link to the row. Do not emit model events or identifying
-     * diagnostics.
+     * Select rows only through ownership, trusted key UUIDs or creator and
+     * revoker references. Clear personal columns on owned keys kept as
+     * tombstones. On keys owned by someone else, clear matching creator and
+     * revoker references and the subject's own revocation note. Adapters that
+     * implement ApiKeyLinkedTextErasureRepositoryContract may also redact
+     * whole-token, case-insensitive matches of the subject's public UUIDs,
+     * verified emails and recorded IPs in the linked rows' text and metadata.
+     * Preserve other content. Return the identifiers of live owned
+     * credentials before deletion or unlinking. Do not emit model events or
+     * identifying diagnostics.
      * Apply the exact organisation filter to all owned and third-party rows
-     * before selecting or changing them. Null as a filter means full erasure.
+     * before selecting or changing them. Null includes linked rows across
+     * all organisations.
      * Anonymisation must revoke the key and clear its ceiling FK so Access can
      * later erase the ceiling principal.
      *
      * @param  list<string>  $publicIds  Trusted snapshot of principal and key UUIDs.
-     * @param  list<string>  $identifiers  Values to scrub from free text.
+     * @param  list<string>  $identifiers  Verified email addresses and recorded IP addresses. Ignore other non-empty strings. The eraser supplies an empty list to adapters that have yet to opt in.
      * @return array{deleted: int, anonymised: int, keyIdsByPublicId: array<string, int|string>}
      */
     public function eraseForUser(

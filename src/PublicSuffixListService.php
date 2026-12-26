@@ -20,11 +20,16 @@ namespace Qiick\ApiKeys;
  */
 final class PublicSuffixListService
 {
+    /** What the list file returns, kept for the life of the process. */
+    private static mixed $rules = null;
+
     public static function isPublicSuffix(string $domain): bool
     {
-        // A plain array file: opcache keeps it as an immutable array, so a call pays a lookup, not a parse.
+        // Loaded once per process: without opcache (Octane on Swoole or RoadRunner, `artisan serve`)
+        // every call parsed the whole list again, once per wildcard origin of a key, on each request.
+        // Equivalent mutant: loading the file again gives the same list, only slower.
         /** @var array<string, true> $rules normal rules, `*.parent` wildcards and `!exceptions` */
-        $rules = require __DIR__.'/../resources/public_suffix_list.php';
+        $rules = self::$rules ??= require __DIR__.'/../resources/public_suffix_list.php'; // @pest-mutate-ignore: CoalesceEqualToEqual
 
         $domain = strtolower($domain);
 

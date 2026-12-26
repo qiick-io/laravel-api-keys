@@ -50,6 +50,10 @@ with repeated request batches against Redis, MySQL and PostgreSQL.
   that the package refuses with 403 (scope, restrictions, perimeter or
   resources) or 401 (wrong binding) is charged to neither the key's quota nor
   the failed-attempt limit, and each one costs a lookup and the authorizer calls.
+- Limit how many entries a key may hold in `ip_allowlist` and in each list
+  of `restrictions` when the product saves them (a hundred is ample). The
+  package reads every entry on each request, and the allowlist before it
+  checks the secret.
 - Bind the product's authorization policy to the verified organisation UUID
   and apply the live credential perimeter to the protected queries.
 - Configure a shared atomic cache store that a cache clear does not empty, set the application timezone to UTC,

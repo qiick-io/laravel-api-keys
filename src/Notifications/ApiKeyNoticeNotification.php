@@ -15,6 +15,9 @@ use Qiick\ApiKeys\Contracts\ApiKeyRepositoryContract;
  */
 abstract class ApiKeyNoticeNotification extends Notification
 {
+    /** Enough to recognise a key; too short for a message to the administrators who also get the notice. */
+    private const int NAME_MAX_LENGTH = 80; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+
     public function __construct(public readonly string $apiKeyId) {}
 
     protected function record(): ?ApiKeyRecordContract
@@ -31,11 +34,12 @@ abstract class ApiKeyNoticeNotification extends Notification
             return $mail->line('Key ID: '.$this->apiKeyId);
         }
 
-        // The views render literal text. Keep a user-supplied name on one line.
-        $name = preg_replace('/\s+/u', ' ', $record->name()) ?? '';
+        // The views render literal text. Keep a user-supplied name on one short line,
+        // and say who wrote it: issuer and organisation recipients did not.
+        $name = mb_strimwidth(preg_replace('/\s+/u', ' ', $record->name()) ?? '', 0, self::NAME_MAX_LENGTH, '…', 'UTF-8');
 
         if ($name !== '') {
-            $mail->line('Name: '.$name);
+            $mail->line('Name given by the key owner: '.$name);
         }
 
         return $mail->line('Prefix: '.$record->keyPrefix());

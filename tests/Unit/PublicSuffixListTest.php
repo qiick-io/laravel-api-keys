@@ -3,11 +3,26 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\PublicSuffixListService;
+use Qiick\ApiKeys\RequestRestrictionsData;
 
 mutates(PublicSuffixListService::class);
 
+it('loads the suffix list only once for wildcard origin validation', function (): void {
+    $resolutions = 0;
+    app()->resolving(PublicSuffixListService::class, function () use (&$resolutions): void {
+        $resolutions++;
+    });
+
+    new RequestRestrictionsData(origins: ['https://example.com']);
+    expect($resolutions)->toBe(0);
+
+    new RequestRestrictionsData(origins: ['https://*.example.com', 'https://*.example.co.uk']);
+    new RequestRestrictionsData(origins: ['https://*.example.org']);
+    expect($resolutions)->toBe(1);
+});
+
 it('follows the Public Suffix List rules, private section included', function (string $domain, bool $isPublicSuffix): void {
-    expect(PublicSuffixListService::isPublicSuffix($domain))->toBe($isPublicSuffix);
+    expect(app(PublicSuffixListService::class)->isPublicSuffix($domain))->toBe($isPublicSuffix);
 })->with([
     'top-level domain' => ['com', true],
     'unlisted top-level label (implicit *)' => ['notatld', true],
@@ -28,9 +43,11 @@ it('follows the Public Suffix List rules, private section included', function (s
 
 it('keeps multi-label IDN rules whose UTF-8 bytes include 0x85', function (): void {
     // 公司.cn: "公" is e5 85 ac, and 0x85 is a line break to a byte-wise \R.
-    expect(PublicSuffixListService::isPublicSuffix('xn--55qx5d.cn'))->toBeTrue()
-        ->and(PublicSuffixListService::isPublicSuffix('xn--55qx5d.hk'))->toBeTrue()
-        ->and(PublicSuffixListService::isPublicSuffix('example.xn--55qx5d.cn'))->toBeFalse();
+    $suffixList = app(PublicSuffixListService::class);
+
+    expect($suffixList->isPublicSuffix('xn--55qx5d.cn'))->toBeTrue()
+        ->and($suffixList->isPublicSuffix('xn--55qx5d.hk'))->toBeTrue()
+        ->and($suffixList->isPublicSuffix('example.xn--55qx5d.cn'))->toBeFalse();
 });
 
 it('holds only ASCII rules in the bundled snapshot', function (): void {

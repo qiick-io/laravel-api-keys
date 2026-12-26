@@ -34,12 +34,12 @@ abstract class ApiKeyNoticeNotification extends Notification
             return $mail->line('Key ID: '.$this->apiKeyId);
         }
 
-        // The views render literal text. Keep a user-supplied name on one short line,
-        // and say who wrote it: issuer and organisation recipients did not.
+        // The views render literal text. Keep the name on one short line and identify
+        // it as free text because notices may reach recipients who did not choose it.
         $name = mb_strimwidth(preg_replace('/\s+/u', ' ', $record->name()) ?? '', 0, self::NAME_MAX_LENGTH, '…', 'UTF-8');
 
         if ($name !== '') {
-            $mail->line('Name given by the key owner: '.$name);
+            $mail->line('Key name (free text): '.$name);
         }
 
         return $mail->line('Prefix: '.$record->keyPrefix());

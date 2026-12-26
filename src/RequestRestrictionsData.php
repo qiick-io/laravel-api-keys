@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
+use Illuminate\Container\Container;
+
 /**
  * @api The `restrictions.request` section: methods, route names, origins, referrers.
  *
@@ -143,7 +145,7 @@ final readonly class RequestRestrictionsData
             return false;
         }
 
-        return ! PublicSuffixListService::isPublicSuffix($base);
+        return ! Container::getInstance()->make(PublicSuffixListService::class)->isPublicSuffix($base);
     }
 
     private static function isValidReferrerPattern(string $pattern): bool

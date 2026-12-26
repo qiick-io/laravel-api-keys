@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\ApiKeys;
 
+use Illuminate\Container\Attributes\Singleton;
+
 /**
  * @internal Blocks wildcard bases that are public suffixes or shared registration parents.
  *
@@ -18,27 +20,30 @@ namespace Qiick\ApiKeys;
  * the next refresh; the upgrade path is a scheduled refresh or
  * `jeremykendall/php-domain-parser`.
  */
-final class PublicSuffixListService
+#[Singleton]
+final readonly class PublicSuffixListService
 {
-    /** What the list file returns, kept for the life of the process. */
-    private static mixed $rules = null;
+    /** @var array<string, true> Normal rules, `*.parent` wildcards and `!exceptions`. */
+    private array $rules;
 
-    public static function isPublicSuffix(string $domain): bool
+    public function __construct()
     {
-        // Loaded once per process: without opcache (Octane on Swoole or RoadRunner, `artisan serve`)
-        // every call parsed the whole list again, once per wildcard origin of a key, on each request.
-        // Equivalent mutant: loading the file again gives the same list, only slower.
-        /** @var array<string, true> $rules normal rules, `*.parent` wildcards and `!exceptions` */
-        $rules = self::$rules ??= require __DIR__.'/../resources/public_suffix_list.php'; // @pest-mutate-ignore: CoalesceEqualToEqual
+        // The container constructs this service on the first wildcard lookup and reuses the immutable snapshot.
+        /** @var array<string, true> $rules */
+        $rules = require __DIR__.'/../resources/public_suffix_list.php';
+        $this->rules = $rules;
+    }
 
+    public function isPublicSuffix(string $domain): bool
+    {
         $domain = strtolower($domain);
 
-        if (isset($rules['!'.$domain])) {
+        if (isset($this->rules['!'.$domain])) {
             return false;
         }
 
         // A wildcard parent can have independently registered children.
-        if (isset($rules[$domain]) || isset($rules['*.'.$domain])) {
+        if (isset($this->rules[$domain]) || isset($this->rules['*.'.$domain])) {
             return true;
         }
 
@@ -51,6 +56,6 @@ final class PublicSuffixListService
 
         array_shift($labels);
 
-        return isset($rules['*.'.implode('.', $labels)]);
+        return isset($this->rules['*.'.implode('.', $labels)]);
     }
 }

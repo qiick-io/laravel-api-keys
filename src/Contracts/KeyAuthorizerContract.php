@@ -75,6 +75,8 @@ interface KeyAuthorizerContract
     /**
      * Product resource checks from {@see ResourceRestrictionsData} (BOLA).
      * The package never evaluates `restrictions.resources` itself.
+     * An entry lists the only values of its type the key may reach: an entry
+     * with no values allows none of that type. Never read it as "no restriction".
      */
     public function authorizeResources(
         ApiKeyRecordContract $record,

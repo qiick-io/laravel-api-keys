@@ -236,8 +236,8 @@ Products with different storage names can pass `table` and `publicIdColumn`.
   entry are objects; `methods`, `route_names`, `origins`, `referrers`,
   `resources` and `values` are lists; `v` is the integer `1`. Any other shape
   (`"request": []`, `"methods": {}` or `null`, `"v": "1"`) denies. Only the
-  `request` and `resources` sections may be `null` or absent; an absent list
-  field is empty (unrestricted).
+  `request` and `resources` sections may be `null` or absent. An absent list
+  within `request` leaves that dimension unrestricted.
 - `request` is generic HTTP; the package evaluates it (methods, route names,
   origins, referrers). A denial is `403 request_not_allowed`.
 - Origin patterns: exact origin, or `https://*.example.com` (optional port) on
@@ -247,6 +247,8 @@ Products with different storage names can pass `table` and `publicIdColumn`.
   parse time so `app.example.com.evil.com` cannot sneak through.
 - `resources[].type` is an opaque product string. The package validates the
   shape and hands a `ResourceRestrictionsData` value object to the product.
+- An absent `resources[].values` denies the key. An empty `values` list allows
+  nothing for that resource entry.
 - `mode` accepts only `allow` in version 1. Omitting it defaults to `allow`.
   An explicit null mode denies the key.
 - A product keeps **one** authoritative copy of each restriction: either this

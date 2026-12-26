@@ -15,7 +15,7 @@ mutates(ApiKeyExpiringNotification::class);
 mutates(ApiKeyLegacyFormatWarningNotification::class);
 mutates(ApiKeyNoticeNotification::class);
 
-function notifiedRecord(string $name = ''): InMemoryApiKeyRecord
+function notifiedRecord(string $name = '', ?int $ownerIdentifier = 1): InMemoryApiKeyRecord
 {
     $record = (new InMemoryApiKeyRecord(
         publicId: '018f0000-0000-7000-8000-0000000000a1',
@@ -24,6 +24,7 @@ function notifiedRecord(string $name = ''): InMemoryApiKeyRecord
         name: $name,
         description: 'Do not use this as a display name',
         scopes: ['items:read'],
+        ownerIdentifier: $ownerIdentifier,
     ))->withTokenVersion(0);
     app()->instance(ApiKeyRepositoryContract::class, new FakeApiKeyRepository([$record]));
 
@@ -57,7 +58,7 @@ it('sends the legacy-format warning by mail and to the database, with the cut-of
         ->and($mail->subject)->toBe('Legacy API key format ends soon')
         ->and($mail->introLines)->toBe([
             'An API key still uses a legacy token format.',
-            'Name: Legacy CI key',
+            'Key name (free text): Legacy CI key',
             'Prefix: tst_live_ABCDEFGH',
             'Legacy acceptance ends at: 2027-01-01T00:00:00+00:00',
             'Rotate the key before that instant so the grace window covers clients.',
@@ -70,17 +71,17 @@ it('sends the legacy-format warning by mail and to the database, with the cut-of
         ]);
 });
 
-it('names the key by its display name in the expiry mail, next to the prefix', function (): void {
-    $record = notifiedRecord('CI deploy key');
+it('labels the expiry mail display name as free text regardless of ownership', function (?int $ownerIdentifier): void {
+    $record = notifiedRecord('CI deploy key', ownerIdentifier: $ownerIdentifier);
     $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
 
     expect($mail->introLines)->toBe([
         'An API key is approaching its expiry.',
-        'Name: CI deploy key',
+        'Key name (free text): CI deploy key',
         'Prefix: tst_live_ABCDEFGH',
         'Expires at: 2027-01-01T00:00:00+00:00',
     ]);
-});
+})->with(['owner differs from issuer' => 2, 'ownerless key' => null]);
 
 it('leaves the name out of the expiry mail when the display name is empty or invalid UTF-8', function (string $name): void {
     $record = notifiedRecord($name);
@@ -98,10 +99,17 @@ it('shows the name as literal text, so it cannot add a link or a heading to the 
     $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
     $html = view($mail->view['html'], $mail->data())->render();
 
-    expect($mail->introLines[1])->toBe('Name: [Renew now](https://evil.example) # Urgent')
+    expect($mail->introLines[1])->toBe('Key name (free text): [Renew now](https://evil.example) # Urgent')
         ->and($html)->not->toContain('<a ')
         ->and($html)->not->toContain('<h1')
         ->and($html)->toContain('[Renew now](https://evil.example) # Urgent');
+});
+
+it('cuts a long name to limit the free text shown to recipients', function (): void {
+    $record = notifiedRecord(str_repeat('a', 79).' Your account is locked, sign in at https://evil.example');
+    $mail = (new ApiKeyExpiringNotification($record->publicId(), new DateTimeImmutable('2027-01-01T00:00:00+00:00')))->toMail(new stdClass);
+
+    expect($mail->introLines[1])->toBe('Key name (free text): '.str_repeat('a', 79).'…');
 });
 
 it('serialises an identifier and renders the name only after the notice is restored', function (string $notificationClass): void {
@@ -112,7 +120,7 @@ it('serialises an identifier and renders the name only after the notice is resto
 
     expect($payload)->toContain($record->publicId())
         ->not->toContain(InMemoryApiKeyRecord::class, 'test-digest-not-in-payload', 'Display name')
-        ->and($restored->toMail(new stdClass)->introLines)->toContain('Name: Display name');
+        ->and($restored->toMail(new stdClass)->introLines)->toContain('Key name (free text): Display name');
 
     app()->instance(ApiKeyRepositoryContract::class, new FakeApiKeyRepository);
 
@@ -128,6 +136,6 @@ it('renders name punctuation literally in each MIME part', function (): void {
     $html = $mail->view ? view($mail->view['html'], $data)->render() : (string) $markdown->render($mail->markdown, $data);
     $text = $mail->view ? view($mail->view['text'], $data)->render() : (string) $markdown->renderText($mail->markdown, $data);
 
-    expect($text)->toContain('Name: ci-deploy (prod) v1.2 <b> & ops')
-        ->and($html)->toContain('Name: ci-deploy (prod) v1.2 &lt;b&gt; &amp; ops');
+    expect($text)->toContain('Key name (free text): ci-deploy (prod) v1.2 <b> & ops')
+        ->and($html)->toContain('Key name (free text): ci-deploy (prod) v1.2 &lt;b&gt; &amp; ops');
 });

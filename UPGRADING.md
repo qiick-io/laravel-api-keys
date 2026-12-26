@@ -1,6 +1,10 @@
 # Upgrading
 
-## Unreleased
+## 1.0.0-rc.9
+
+From `1.0.0-rc.8`, run `composer update qiick/laravel-api-keys`. There are no
+schema, export or contract changes. The bundled Public Suffix List snapshot is
+unchanged.
 
 **Quota windows start again once.** The counters of each key are now named after
 its public ID instead of its internal ID, so a key never inherits the quota of an
@@ -15,6 +19,26 @@ count more `cache:<store>` entries than before.
 
 If your `KeyAuthorizerContract::rateLimit()` returns its own bucket keys, name
 them after `publicId()` too.
+
+**Run Laravel's scheduler if the quotas are in a database store.** The package now
+schedules `api-keys:prune-quotas` hourly on one server. It deletes the expired
+quota and failed-attempt rows, which otherwise stay in the table. The first run
+deletes every row that has expired so far;
+`php artisan api-keys:prune-quotas --dry-run` counts them first. If the quotas
+share the application's cache table, its expired rows go too. To schedule the
+command yourself, set `quotas.schedule` to `false` in `config/api-keys.php`. A
+config published earlier needs no change: it uses the default, `true`. Other
+stores need nothing, because the command does nothing there.
+
+- `config:clear`, `config:cache`, `optimize:clear` and `optimize` run when the
+  cached config holds a value that this release refuses, so you no longer delete
+  `bootstrap/cache/config.php` by hand. `config:cache` still refuses to store
+  such a value.
+- `api-keys:check` no longer fails because `CACHE_STORE` is `null` when the quotas
+  have their own store. It prints a warning when the default store cannot be built.
+- Throttle your API routes in the product as well. A request with a valid key that
+  the package refuses counts towards neither the key's quota nor the
+  failed-attempt limit ([deployment checklist](docs/security.md#deployment-checklist)).
 
 ## 1.0.0-rc.8
 

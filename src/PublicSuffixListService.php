@@ -21,10 +21,10 @@ use Illuminate\Container\Attributes\Singleton;
  * `jeremykendall/php-domain-parser`.
  */
 #[Singleton]
-final readonly class PublicSuffixListService
+final class PublicSuffixListService
 {
     /** @var array<string, true> Normal rules, `*.parent` wildcards and `!exceptions`. */
-    private array $rules;
+    private readonly array $rules;
 
     public function __construct()
     {

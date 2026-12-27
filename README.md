@@ -326,8 +326,10 @@ ApiKey::create([
 
 `Contracts\CompromisedKeyRevokerContract` is the seam for automatic revocation when a
 key is reported exposed (a secret-scanning partner callback, a manual report).
-The package ships no scanner adapter (dated decision in `docs/decisions`): the
-product verifies the scanner's request, then revokes and announces it:
+The package ships no scanner adapter (dated decision in `docs/decisions`).
+The product verifies the scanner's request, then revokes and announces it.
+Recording `exposed_at` blocks both the current secret and any secret still in
+rotation grace, even before revocation completes.
 
 ```php
 final class RevokeExposedKey implements CompromisedKeyRevokerContract
@@ -427,7 +429,7 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
 4. `hash_equals` against the current digest or a previous digest still in grace
    (dummy compare when no candidate remains; row `hash_algorithm`) →
 5. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
-6. Revoked / expired / unknown `token_version` →
+6. Revoked / marked exposed / expired / unknown `token_version` →
 7. Exact organisation and valid credential binding, then actor
    (`KeyAuthorizerContract::authorizeActor`); the credential being valid,
    a full failed-attempt bucket still answers `429` →

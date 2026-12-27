@@ -618,6 +618,33 @@ it('denies revoked and expired keys after a successful match (A3b)', function ()
         ->toThrow(ApiKeyRejectionException::class);
 });
 
+it('refuses a matched secret while the key is marked exposed', function (bool $isPrevious): void {
+    $codec = makeCodec();
+    $previous = $codec->issue();
+    $current = $codec->reissueForPrefix($previous->keyPrefix);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00Z');
+    $record = (new InMemoryApiKeyRecord(
+        id: '42',
+        keyPrefix: $current->keyPrefix,
+        keyHash: $current->keyHash,
+        scopes: ['items:read'],
+    ))->withPrevious($previous->keyHash, $now->modify('+1 hour'))
+        ->withExposedAt($now->modify('-2 hours'))
+        ->withLastRotatedAt($now->modify('-1 hour'));
+    $failures = new FakeAttemptLimiter;
+    ['auth' => $auth, 'repository' => $repository] = authenticator([
+        'record' => $record,
+        'clock' => new FixedClock($now),
+        'failedLimiter' => new FailedAttemptLimiterService($failures),
+        'defaultRate' => 0,
+    ]);
+
+    expect(fn () => $auth->authenticate($isPrevious ? $previous->plainText : $current->plainText, keyContext()))
+        ->toThrow(ApiKeyRejectionException::class, 'The API key is not valid.')
+        ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(1)
+        ->and($repository->recordedUsages)->toBe([]);
+})->with(['current' => false, 'previous in grace' => true]);
+
 it('denies when the actor authorizer refuses (401 invalid_token)', function (): void {
     $fixture = authenticator([
         'authorizer' => (new FakeKeyAuthorizer)->denyActor('owner inactive'),

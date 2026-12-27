@@ -208,7 +208,7 @@ final class ApiKeyAuthenticationService
     }
 
     /**
-     * Kind, revocation, expiry, token version and actor. An unknown
+     * Kind, revocation, exposure, expiry, token version and actor. An unknown
      * hash_algorithm is refused inside TokenCodecService::match(), in one place.
      *
      * @throws ApiKeyRejectionException
@@ -222,6 +222,10 @@ final class ApiKeyAuthenticationService
 
         if ($matched->revokedAt() !== null) {
             throw ApiKeyRejectionException::invalidToken('The API key has been revoked.');
+        }
+
+        if ($matched->exposedAt() !== null) {
+            throw ApiKeyRejectionException::invalidToken();
         }
 
         if ($matched->expiresAt() !== null && $now >= $matched->expiresAt()) {

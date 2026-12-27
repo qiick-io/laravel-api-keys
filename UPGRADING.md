@@ -319,6 +319,11 @@ and rollback before changing ownership, uniqueness or column types.
   algorithm. Persist every rotation field under
   a row lock, including the previous prefix, hash and expiry. Treat grant rows
   as `oauth_grant`, with their client UUID, and refuse them on the API-key path.
+- **Exposed keys stop authenticating as soon as `exposed_at` is set.** This
+  closes the gap before revocation completes and covers secrets still in grace.
+  Issue a replacement key, or rotate an unrevoked key with zero grace and clear
+  the exposure marker in the same write as the new secret and empty grace fields.
+  Keep the exposure history in the product's audit log.
 - Implement `ApiKeyRecordContract` and `ApiKeyRepositoryContract` around the product's model.
   Match current and unexpired previous prefixes and return raw stored JSON
   from the three `raw*()` accessors. Keep nullable SQL columns distinct from

@@ -275,6 +275,22 @@ it('F10: rotates an Externa ek_ row with previous_key_prefix grace across format
         ->and($rotation->lastRotatedAt->format(DateTimeInterface::ATOM))->toBe($now->format(DateTimeInterface::ATOM));
 });
 
+it('clears all grace fields when rotating an exposed legacy key', function (): void {
+    $codec = rotationCodec([RegexLegacyTokenMatcher::externaEkStyle(new DateTimeImmutable('2099-01-01T00:00:00Z'))]);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00Z');
+    $record = (new InMemoryApiKeyRecord(
+        keyPrefix: 'ek_ABCDEFGHI',
+        keyHash: hash('sha256', 'ek_ABCDEFGHI'.str_repeat('y', 31)),
+    ))->withExposedAt($now);
+
+    $rotation = (new RotationService)->rotate($record, $codec, new FixedClock($now), graceHours: 24);
+
+    expect($rotation->previousKeyHash)->toBeNull()
+        ->and($rotation->previousKeyValidUntil)->toBeNull()
+        ->and($rotation->previousKeyPrefix)->toBeNull()
+        ->and($codec->isCanonicalKeyPrefix($rotation->newKeyPrefix))->toBeTrue();
+});
+
 it('refuses to rotate a legacy prefix once the matcher cut-off has passed', function (): void {
     $acceptUntil = new DateTimeImmutable('2020-01-01T00:00:00Z');
     $matcher = new RecordingLegacyTokenMatcher('ek_ABCDEFGHI', $acceptUntil);

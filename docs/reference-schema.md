@@ -355,8 +355,12 @@ The product's export orchestrator resolves `Qiick\ApiKeys\Export\ApiKeysExporter
 and calls `export($userId, $userPublicId, $publicIds, $organisationId)` with the same trusted
 snapshot it gives the eraser. Bind `ApiKeyExportRepositoryContract` to the
 product adapter: `exportForUser()` returns, in one consistent read, the keys
-the subject owns now (`owned`) and other owners' keys the subject created or
-revoked (`attributed`), read-only. The exporter keeps only the documented
+the subject owns now (`owned`) and keys outside that ownership which the subject
+created or revoked (`attributed`), read-only. Include `owner_principal_id` on
+principal-based rows, including when its value is null. A null value permits
+only an attributed reference backed by a creator or revoker match. Adapters
+using a direct owner column verify ownership and omit `owner_principal_id`.
+The exporter keeps only the documented
 columns (see `docs/public-api.md`), so token hashes, claim tokens, internal IDs
 and product columns never leave. Observed owned rows include the
 organisation and ceiling identifiers. For one organisation, filter both

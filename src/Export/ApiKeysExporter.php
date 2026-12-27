@@ -84,7 +84,7 @@ final class ApiKeysExporter
                 throw new RuntimeException('API key export rows need their public_id column.');
             }
 
-            // A key reassigned after the snapshot belongs to its current owner: the subject sees a reference at most.
+            // A key without current subject ownership can appear only as an attributed reference.
             if (! $this->isOwnedBySubject($credential, [$userPublicId, ...$publicIds])) {
                 $attributedCredentials[] = $credential;
 
@@ -145,17 +145,21 @@ final class ApiKeysExporter
 
     /**
      * Ownership is the row's current owner principal, never the snapshot's
-     * key UUIDs. A product without principals leaves the column out or null,
-     * and its repository's match stands.
+     * key UUIDs. An adapter that uses direct ownership omits the principal
+     * column so its ownership check stands.
      *
      * @param  array<string, mixed>  $credential
      * @param  list<string>  $subjectPublicIds
      */
     private function isOwnedBySubject(#[\SensitiveParameter] array $credential, #[\SensitiveParameter] array $subjectPublicIds): bool
     {
-        $ownerPrincipalId = $credential['owner_principal_id'] ?? null;
+        if (! array_key_exists('owner_principal_id', $credential)) {
+            return true;
+        }
 
-        return ! is_string($ownerPrincipalId) || in_array(strtolower($ownerPrincipalId), array_map(strtolower(...), $subjectPublicIds), true);
+        $ownerPrincipalId = $credential['owner_principal_id'];
+
+        return is_string($ownerPrincipalId) && in_array(strtolower($ownerPrincipalId), array_map(strtolower(...), $subjectPublicIds), true);
     }
 
     private function isSubject(mixed $storedUserId, string $userId): bool

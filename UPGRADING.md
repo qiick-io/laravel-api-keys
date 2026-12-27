@@ -338,6 +338,10 @@ and rollback before changing ownership, uniqueness or column types.
   `401 invalid_token` with a Bearer error challenge and failed-attempt accounting.
   Update callers that return a separate IP error for these denials and keep
   their failed-attempt limit checks enabled.
+- **Missing or invalid client IPs share a failed-attempt bucket.** The configured
+  limit applies even when the client address is unavailable. Requests sharing
+  that bucket receive `429` while it is full. Verify trusted proxy configuration
+  on deployment so the application receives the client address.
 - `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` remains a deployment setting for usage
   write frequency. Leave the default `true` for timely `last_used_ip` updates.
   With `false`, the usage interval applies even when the IP changes. A host

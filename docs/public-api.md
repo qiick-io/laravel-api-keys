@@ -241,8 +241,9 @@ documents each one.
 - `legacy.warn_days_before`
 - `legacy.warning_notification`
 
-`failed_attempts_per_minute` accepts 1–600 failed attempts per IP per minute
-and defaults to 20. `default_rate_limit_per_minute` accepts 1–6,000 requests
+`failed_attempts_per_minute` accepts 1–600 failed attempts per address bucket
+per minute and defaults to 20. Missing or invalid client addresses share a
+single fallback bucket at this same limit. `default_rate_limit_per_minute` accepts 1–6,000 requests
 per key per minute and defaults to 60. The package validates the configured
 values and their environment variables at boot and in `api-keys:check`.
 Direct construction of `FailedAttemptLimiterService` also requires a per-IP

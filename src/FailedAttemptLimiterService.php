@@ -12,8 +12,8 @@ use Qiick\ApiKeys\Contracts\AttemptLimiterContract;
  * Buckets IPv4 by full address (/32) and IPv6 by /64. IPv4-mapped IPv6
  * (::ffff:a.b.c.d) is expanded via {@see IpAllowlistService::expandMapped} before
  * bucketing so dual-stack clients share the IPv4 bucket (not a single `v6:::`).
- * A null/empty/unparseable client IP does **not** share a bucket (that would
- * lock out everyone behind a misconfigured proxy): the limit is skipped.
+ * Null, empty and unparseable client IPs share one fallback bucket so every
+ * failed guess is counted without making a cache key from an invalid address.
  *
  * `maxPerMinute` accepts 1–600 per client IP and defaults to 20. See the
  * README for NAT and shared-egress lockout risk.
@@ -26,6 +26,8 @@ final class FailedAttemptLimiterService
 {
     /** @internal Shared with deployment configuration validation. */
     public const int MAX_ATTEMPTS_PER_MINUTE = 600;
+
+    private const string UNRESOLVED_CLIENT_BUCKET_KEY = 'api-keys:v1:failures:unknown';
 
     /**
      * @throws \InvalidArgumentException when the per-IP limit is outside the deployment range
@@ -103,7 +105,7 @@ final class FailedAttemptLimiterService
         $binary = $this->packedClientIp($clientIp);
 
         if ($binary === null) {
-            return [];
+            return [self::UNRESOLVED_CLIENT_BUCKET_KEY => $this->maxPerMinute];
         }
 
         $limitsByBucketKey = [$this->bucketKeyFor($binary) => $this->maxPerMinute];
@@ -118,11 +120,11 @@ final class FailedAttemptLimiterService
     /**
      * @internal Exposed for tests.
      */
-    public function bucketKey(?string $clientIp): ?string
+    public function bucketKey(?string $clientIp): string
     {
         $binary = $this->packedClientIp($clientIp);
 
-        return $binary === null ? null : $this->bucketKeyFor($binary);
+        return $binary === null ? self::UNRESOLVED_CLIENT_BUCKET_KEY : $this->bucketKeyFor($binary);
     }
 
     private function packedClientIp(?string $clientIp): ?string

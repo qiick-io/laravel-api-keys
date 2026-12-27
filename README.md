@@ -477,7 +477,10 @@ $auth = new ApiKeyAuthenticationService(
 `product_prefix`, a `token_version` other than 1 or 2, or an `environment` other
 than `live`/`test` fails the deploy check.
 
-Pass `KeyContextData::ip` from `ClientIpService::from($request)` only after `TrustProxies` is correct.
+Pass `KeyContextData::ip` from `ClientIpService::from($request)` after configuring
+[Laravel's trusted proxies](https://laravel.com/docs/13.x/requests#configuring-trusted-proxies).
+Requests with missing or invalid client addresses share one failure bucket and
+receive `429` when it fills. Valid addresses have their own buckets.
 Clients behind CGNAT / shared office egress share one IPv4 bucket — tune `maxPerMinute`
 up only if false lockouts outweigh credential-stuffing risk.
 

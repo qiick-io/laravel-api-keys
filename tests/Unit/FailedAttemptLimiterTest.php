@@ -78,16 +78,22 @@ it('unwraps IPv4-mapped IPv6 into the matching IPv4 bucket', function (): void {
         ->and($inner->hitsFor('api-keys:v1:failures:v6:::'))->toBe(0);
 });
 
-it('keeps unresolved client IPs out of any shared failure bucket', function (?string $clientIp): void {
+it('applies one shared failure limit to unresolved client IPs', function (?string $clientIp): void {
     $inner = new FakeAttemptLimiter;
-    $limiter = new FailedAttemptLimiterService($inner, maxPerMinute: 1);
+    $limiter = new FailedAttemptLimiterService($inner, maxPerMinute: 2, maxPerMinutePerIpv6Slash48: 1);
+    $bucket = 'api-keys:v1:failures:unknown';
 
-    expect($limiter->bucketKey($clientIp))->toBeNull()
-        ->and($limiter->countFailure($clientIp))->toBeTrue()
+    expect($limiter->bucketKey($clientIp))->toBe($bucket)
+        ->and($limiter->isBlocked($clientIp))->toBeFalse()
         ->and($limiter->countFailure($clientIp))->toBeTrue()
         ->and($limiter->isBlocked($clientIp))->toBeFalse()
-        ->and($limiter->availableIn($clientIp))->toBe(0)
-        ->and($inner->hitsFor('api-keys:v1:failures:'))->toBe(0);
+        ->and($limiter->countFailure(null))->toBeTrue()
+        ->and($limiter->isBlocked($clientIp))->toBeTrue()
+        ->and($limiter->countFailure($clientIp))->toBeFalse()
+        ->and($limiter->availableIn($clientIp))->toBe(60)
+        ->and($limiter->isBlocked('203.0.113.10'))->toBeFalse()
+        ->and($limiter->isBlocked('2001:db8::10'))->toBeFalse()
+        ->and($inner->hitsFor($bucket))->toBe(3);
 })->with([
     'null' => null,
     'empty' => '',

@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\ApiKeys\Contracts\ApiKeyErasureRepositoryContract;
 use Qiick\ApiKeys\Erasure\ApiKeysEraser;
+use Qiick\ApiKeys\Erasure\SubjectCacheService;
 use Qiick\ApiKeys\Events\SubjectErasedEvent;
 use Qiick\ApiKeys\Tests\Support\ErasureTestCase;
 use Qiick\ApiKeys\Tests\Support\ReferenceErasureRepository;
@@ -85,9 +86,15 @@ it('uses the default attempt store when none is configured and counts cache valu
     $fixture->seed($subject, null);
     $marker = 'api-keys:v1:legacy-format-warning:'.$subject->publicIds[1].':'.ErasureTestCase::LEGACY_CUTOFF;
     $store->shouldReceive('forget')->with($marker)->once()->passthru();
+    DB::table('api_keys')->where('public_id', $subject->publicIds[1])->update([
+        'owner_principal_id' => $subject->userPublicId,
+        'expiry_notice_claimed_at' => now(),
+        'last_used_at' => now(),
+        'revocation_reason' => 'manual',
+    ]);
 
     $eraser = app(ApiKeysEraser::class);
-    $report = $eraser->erase(...$subject->arguments('anonymise'));
+    $report = $eraser->erase($subject->userId, $subject->userPublicId, 'anonymise');
 
     expect($report->stores)->toBe([
         'api_keys' => ['deleted' => 0, 'anonymised' => 1, 'kept' => 0, 'reason' => null],
@@ -95,51 +102,182 @@ it('uses the default attempt store when none is configured and counts cache valu
     ])->and($store->all())->toBe([]);
 
     $tombstone = DB::table('api_keys')->sole();
-    expect($tombstone->credential_kind)->toBe('api_key')->and($tombstone->oauth_client_id)->toBeNull();
+    expect($tombstone->credential_kind)->toBe('api_key')
+        ->and($tombstone->oauth_client_id)->toBeNull()
+        ->and($tombstone->key_prefix)->toHaveLength(32)
+        ->and($tombstone->previous_key_valid_until)->toBeNull()
+        ->and($tombstone->expiry_notice_claimed_at)->toBeNull()
+        ->and($tombstone->last_used_at)->toBeNull()
+        ->and($tombstone->revocation_reason)->toBe('owner');
 });
 
-it('scrubs the subject from third-party free text without an attribution match', function (string $mode): void {
+it('preserves third-party text and clears only matching attribution', function (string $mode, ?string $attributionColumn): void {
     $fixture = require __DIR__.'/fixture.php';
     $subject = $fixture->makePerson();
     $other = $fixture->makePerson();
     $fixture->seed($other, null);
-    [$email, $username, $displayName] = $subject->identifiers;
     $key = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
+    $displayName = 'Reporting service';
     $key->update([
-        'name' => "Proxy for {$displayName}",
-        'description' => 'Contact '.strtoupper($email),
+        'name' => $displayName,
+        'description' => 'Monthly report export',
         'metadata' => json_encode([
-            'labels' => ["owner {$username}", 'keep this'],
-            $email => ['notify' => true],
+            'labels' => ['reporting'],
+            'notifications' => ['enabled' => true],
         ], JSON_THROW_ON_ERROR),
-        'revocation_note' => "{$displayName} left",
+        'revocation_note' => 'Credential retired',
     ]);
-    $before = $key->first();
-    $eraser = app(ApiKeysEraser::class);
 
-    $preview = $eraser->erase(...$subject->arguments($mode, isDryRun: true));
-    expect($key->first())->toEqual($before);
-    $report = $eraser->erase(...$subject->arguments($mode));
+    if ($attributionColumn !== null) {
+        $key->update([$attributionColumn => $subject->userId]);
+    }
 
-    expect($preview->stores['api_keys'])->toBe($report->stores['api_keys'])
-        ->and($report->stores['api_keys'])->toBe(['deleted' => 0, 'anonymised' => 1, 'kept' => 0, 'reason' => null]);
-    $scrubbed = $key->first();
-    expect($scrubbed->name)->toBe('Proxy for [erased]')
-        ->and($scrubbed->description)->toBe('Contact [erased]')
-        ->and(json_decode($scrubbed->metadata, true, flags: JSON_THROW_ON_ERROR))->toBe(['labels' => ['owner [erased]', 'keep this']])
-        ->and($scrubbed->revocation_note)->toBe('[erased] left')
-        ->and($scrubbed->owner_principal_id)->toBe($before->owner_principal_id)
-        ->and($scrubbed->key_hash)->toBe($before->key_hash)
-        ->and($scrubbed->created_by)->toBe($before->created_by)
-        ->and($eraser->erase(...$subject->arguments($mode))->changed())->toBe(0);
-})->with(['delete', 'anonymise']);
+    $before = $key->sole();
+    $repository = new ReferenceErasureRepository;
+    $erase = fn (bool $isDryRun) => $repository->connection()->transaction(fn () => $repository->eraseForUser(
+        $subject->userId,
+        $subject->userPublicId,
+        $mode,
+        $subject->publicIds,
+        identifiers: [$displayName],
+        isDryRun: $isDryRun,
+    ));
+
+    $preview = $erase(true);
+    expect($key->sole())->toEqual($before);
+
+    if ($attributionColumn !== null) {
+        $before->{$attributionColumn} = null;
+    }
+
+    if ($attributionColumn === 'revoked_by') {
+        $before->revocation_note = null;
+    }
+
+    expect($erase(false))->toBe($preview)
+        ->and($preview)->toBe(['deleted' => 0, 'anonymised' => $attributionColumn === null ? 0 : 1, 'keyIdsByPublicId' => []])
+        ->and($key->sole())->toEqual($before)
+        ->and($erase(false)['anonymised'])->toBe(0);
+})->with(['delete', 'anonymise'])->with(['unlinked' => [null], 'creator' => ['created_by'], 'revoker' => ['revoked_by']]);
+
+it('passes an empty identifier list to a legacy adapter', function (): void {
+    $repository = Mockery::mock(ApiKeyErasureRepositoryContract::class);
+    $userPublicId = (string) Str::uuid();
+    $publicIds = [(string) Str::uuid()];
+    $repository->allows('connection')->andReturn(DB::connection());
+    $repository->expects('eraseForUser')
+        ->with('subject', $userPublicId, 'delete', $publicIds, [], true, null)
+        ->andReturn(['deleted' => 0, 'anonymised' => 0, 'keyIdsByPublicId' => []]);
+    $repository->expects('keyIdsFromSnapshot')->with($userPublicId, null)->andReturn([]);
+
+    (new ApiKeysEraser($repository))->erase(
+        'subject',
+        $userPublicId,
+        'delete',
+        $publicIds,
+        ['person@example.test', '192.0.2.1', 'Display Name', 'username'],
+        dryRun: true,
+    );
+});
+
+it('lists each cache entry once when the row, its internal ID and the snapshot name the same key', function (): void {
+    $keyPublicId = (string) Str::uuid();
+
+    foreach (SubjectCacheService::byStore([$keyPublicId => $keyPublicId], [$keyPublicId]) as $keys) {
+        expect($keys)->toHaveCount(10)->toBe(array_values(array_unique($keys)));
+    }
+});
+
+it('selects a credential by its trusted key UUID independently of the current owner', function (): void {
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $owner = $fixture->makePerson();
+    $fixture->seed($owner, null);
+    $keyPublicId = $owner->publicIds[1];
+    $key = DB::table('api_keys')->where('public_id', $keyPublicId);
+
+    $report = app(ApiKeysEraser::class)->erase($subject->userId, $subject->userPublicId, 'delete', [$keyPublicId]);
+
+    expect($report->stores['api_keys']['deleted'])->toBe(1)
+        ->and($key->exists())->toBeFalse();
+});
+
+it('redacts whole verified identifiers only on keys linked to the subject', function (): void {
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $other = $fixture->makePerson();
+    $unlinkedOwner = $fixture->makePerson();
+    $fixture->seed($other, null);
+    $fixture->seed($unlinkedOwner, null);
+    $email = 'report~team@example.test';
+    $ip = '192.0.2.1';
+    $ipv6 = '2001:DB8::5';
+    $principalUuid = $subject->publicIds[0];
+    $keyUuid = $subject->publicIds[1];
+    $name = 'Quarterly reporting';
+    $accent = "\u{0301}";
+    $partialEmails = ["Cafe{$accent}{$email}", "{$email}{$accent}"];
+    $partialUuids = ["copy-{$principalUuid}", "{$keyUuid}-copy", "Cafe{$accent}{$keyUuid}", "{$keyUuid}{$accent}"];
+    $metadata = [
+        'labels' => ['Owner '.$principalUuid, ['key' => $keyUuid, 'subject' => $subject->userPublicId, 'name' => $name, 'count' => 3]],
+        'references' => ["/users/{$principalUuid}", "user={$keyUuid}", "'{$keyUuid}'", "{{$keyUuid}}", "#{$keyUuid}", "users.{$principalUuid}.archive"],
+        'partial_emails' => $partialEmails,
+        'partial_uuids' => $partialUuids,
+        $email => 'Verified contact',
+        'groups' => (object) [0 => 'reporting'],
+        'ratio' => 2.0,
+    ];
+    $text = [
+        'name' => $name.' '.strtoupper($email),
+        'description' => "ip={$ip}, {$ipv6}. Keep 192.0.2.10, ::ffff:{$ip}, 2001:DB8::50, x{$email}, {$email}.local, and copy-{$principalUuid}.",
+        'revocation_note' => "Backfill contact:{$email}",
+        'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+    ];
+    $linkedKey = DB::table('api_keys')->where('public_id', $other->publicIds[1]);
+    $unlinkedKey = DB::table('api_keys')->where('public_id', $unlinkedOwner->publicIds[1]);
+    $linkedKey->update($text + ['created_by' => $subject->userId]);
+    $unlinkedKey->update($text);
+    $before = $unlinkedKey->sole();
+    $erase = fn (bool $dryRun) => app(ApiKeysEraser::class)->erase(
+        $subject->userId,
+        $subject->userPublicId,
+        'anonymise',
+        $subject->publicIds,
+        [$email, $ip, strtolower($ipv6), $name],
+        dryRun: $dryRun,
+    );
+
+    $linkedBefore = $linkedKey->sole();
+    $preview = $erase(true);
+    expect($linkedKey->sole())->toEqual($linkedBefore);
+
+    expect($erase(false)->stores)->toBe($preview->stores)
+        ->and($preview->stores['api_keys']['anonymised'])->toBe(1)
+        ->and($unlinkedKey->sole())->toEqual($before);
+    $redacted = $linkedKey->sole();
+    $redactedMetadata = json_decode($redacted->metadata, true, flags: JSON_THROW_ON_ERROR);
+    expect($redacted->name)->toBe($name.' *')
+        ->and($redacted->description)->toBe("ip=*, *. Keep 192.0.2.10, ::ffff:{$ip}, 2001:DB8::50, x{$email}, {$email}.local, and copy-{$principalUuid}.")
+        ->and($redacted->revocation_note)->toBe('Backfill contact:*')
+        ->and($redacted->created_by)->toBeNull()
+        ->and($redactedMetadata)->toEqual([
+            'labels' => ['Owner *', ['key' => '*', 'subject' => '*', 'name' => $name, 'count' => 3]],
+            'references' => ['/users/*', 'user=*', "'*'", '{*}', '#*', 'users.*.archive'],
+            'partial_emails' => $partialEmails,
+            'partial_uuids' => $partialUuids,
+            'groups' => ['reporting'],
+            'ratio' => 2.0,
+        ])
+        ->and($redactedMetadata['ratio'])->toBe(2.0)
+        ->and($erase(false)->changed())->toBe(0);
+});
 
 it('finds warning markers by snapshot UUID even after the credential row has gone', function (): void {
     $keyPublicId = (string) Str::uuid();
     $marker = 'api-keys:v1:legacy-format-warning:'.$keyPublicId.':'.ErasureTestCase::LEGACY_CUTOFF;
     Cache::forever($marker, 'sent');
 
-    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [$keyPublicId]);
+    $report = app(ApiKeysEraser::class)->erase('42', (string) Str::uuid(), 'delete', [$keyPublicId]);
 
     expect($report->changed())->toBe(1)->and(Cache::has($marker))->toBeFalse();
 });
@@ -157,7 +295,7 @@ it('erases only the selected boundary and unlinks its ceiling before principal c
     $fixture->seed($outside, null);
     $owned = DB::table('api_keys')->where('organisation_id', $organisationId)->where('owner_principal_id', $subject->publicIds[0]);
     $outsideKey = DB::table('api_keys')->where('public_id', $outside->publicIds[1]);
-    $outsideKey->update(['created_by' => $subject->userId, 'description' => $subject->identifiers[0]]);
+    $outsideKey->update(['revoked_by' => $subject->userId, 'description' => $subject->identifiers[0]]);
     $thirdPartyKey = DB::table('api_keys')->where('public_id', $thirdParty->publicIds[1]);
     $thirdPartyKey->update(['created_by' => $subject->userId]);
 
@@ -227,7 +365,7 @@ it('refuses malformed organisation IDs before touching stored data', function (s
 it('reports both stores when there is no data and legacy warnings are disabled', function (): void {
     config()->set('api-keys.legacy.accept_until', null);
 
-    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete');
+    $report = app(ApiKeysEraser::class)->erase('42', (string) Str::uuid(), 'delete');
 
     expect(array_keys($report->stores))->toBe(['api_keys', 'cache:'.config('api-keys.cache_store'), 'cache:array'])
         ->and($report->changed())->toBe(0);
@@ -318,7 +456,7 @@ it('also erases the permanent beta-prefix warning marker', function (): void {
     Cache::forever($betaMarker, 'sent');
     Cache::forever($marker, 'sent');
 
-    $report = app(ApiKeysEraser::class)->erase('erasure-user', (string) Str::uuid(), 'delete', [strtoupper($keyPublicId)]);
+    $report = app(ApiKeysEraser::class)->erase('42', (string) Str::uuid(), 'delete', [strtoupper($keyPublicId)]);
 
     expect($report->changed())->toBe(2)
         ->and(Cache::has($betaMarker))->toBeFalse()

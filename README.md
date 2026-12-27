@@ -388,8 +388,10 @@ To renew a key, pass the new expiry as `newExpiresAt`. Persist the expiry and
 reset its notices with the secret in the same row update. Preserve the existing
 notice state when the expiry is unchanged.
 
-Pass zero grace hours when a credential is compromised so the displaced
-secret stops working as soon as the rotation commits.
+`RotationService` forces zero grace for a key marked exposed. Keep the marker
+set during rotation, then clear it in the same write as the returned digest and
+the three null grace fields. If the compromise has not been recorded on the
+key, pass zero grace hours explicitly.
 
 ## IP allowlist
 

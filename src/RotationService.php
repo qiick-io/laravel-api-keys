@@ -12,19 +12,18 @@ use Qiick\ApiKeys\Enums\CredentialKindEnum;
 /**
  * @api Issues a new secret for an existing key_prefix and optional grace window.
  *
- * Invalid, negative, or above-max grace hours become 0 (no previous secret). A
- * row whose current secret cannot verify ({@see TokenCodecService::isVerifiableCurrentDigest}:
- * unsupported token version or hash algorithm, or a digest that does not fit the
- * algorithm) also rotates with no grace. A
- * second rotation replaces the previous grace secret — only the secret displaced
- * by the latest rotate stays valid until `previousKeyValidUntil`.
+ * Invalid, negative, or above-max grace hours become 0 (no previous secret).
+ * Exposed rows and rows whose current secret cannot verify
+ * ({@see TokenCodecService::isVerifiableCurrentDigest}) rotate with no grace.
+ * A rotation with grace keeps only the secret it displaced, until
+ * `previousKeyValidUntil`.
  *
  * Refuses revoked or expired keys, a new expiry that has already passed, and
  * `oauth_grant` rows. Validates `key_prefix`
  * against the codec’s canonical shape (or an accepting legacy matcher at `$now`).
  * A legacy prefix is migrated to a **fresh canonical** token (`issue()`). With
- * `$graceHours` > 0 the old prefix is kept as `previous_key_prefix` so the legacy
- * plaintext keeps working through the normal grace window (the maintainer, 2026-11-22).
+ * grace the old prefix is kept as `previous_key_prefix` so the legacy plaintext
+ * keeps working through that window.
  *
  * **Product obligation:** call `rotate` inside a DB transaction with
  * `lockForUpdate` on the key row, then write every returned field **unconditionally**
@@ -88,8 +87,8 @@ final class RotationService
         $canonical = $codec->isCanonicalKeyPrefix($keyPrefix);
         $issued = $canonical ? $codec->reissueForPrefix($keyPrefix) : $codec->issue();
 
-        // An unverifiable current secret is refused today; never revive it in the grace slot.
-        if ($graceHours <= 0 || ! TokenCodecService::isVerifiableCurrentDigest($record->keyHash(), $record->hashAlgorithm(), $record->tokenVersion())) {
+        // Clearing the exposure marker must leave the displaced secret unusable.
+        if ($graceHours <= 0 || $record->exposedAt() !== null || ! TokenCodecService::isVerifiableCurrentDigest($record->keyHash(), $record->hashAlgorithm(), $record->tokenVersion())) {
             return new RotationData(
                 newPlainText: $issued->plainText,
                 newKeyPrefix: $issued->keyPrefix,

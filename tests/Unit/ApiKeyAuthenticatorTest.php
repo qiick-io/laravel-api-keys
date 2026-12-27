@@ -28,6 +28,7 @@ use Qiick\ApiKeys\Http\KeyContextService;
 use Qiick\ApiKeys\IpAllowlistService;
 use Qiick\ApiKeys\KeyContextData;
 use Qiick\ApiKeys\RateLimitDecisionData;
+use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\ScopeData;
 use Qiick\ApiKeys\ScopeSetData;
 use Qiick\ApiKeys\Testing\ArrayScopeVocabulary;
@@ -644,6 +645,36 @@ it('refuses a matched secret while the key is marked exposed', function (bool $i
         ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(1)
         ->and($repository->recordedUsages)->toBe([]);
 })->with(['current' => false, 'previous in grace' => true]);
+
+it('keeps displaced secrets unusable when rotating an exposed key and clearing its marker', function (): void {
+    $codec = makeCodec();
+    $previous = $codec->issue();
+    $exposed = $codec->reissueForPrefix($previous->keyPrefix);
+    $now = new DateTimeImmutable('2026-01-15T12:00:00Z');
+    $clock = new FixedClock($now);
+    $record = (new InMemoryApiKeyRecord(
+        id: '42',
+        keyPrefix: $exposed->keyPrefix,
+        keyHash: $exposed->keyHash,
+        scopes: ['items:read'],
+    ))->withPrevious($previous->keyHash, $now->modify('+1 hour'))
+        ->withExposedAt($now->modify('-1 minute'));
+
+    $rotation = (new RotationService)->rotate($record, $codec, $clock, graceHours: 24);
+    $rotated = $record->withKeyHash($rotation->newKeyHash)
+        ->withPrevious($rotation->previousKeyHash, $rotation->previousKeyValidUntil, $rotation->previousKeyPrefix)
+        ->withExposedAt(null);
+    ['auth' => $auth] = authenticator(['record' => $rotated, 'clock' => $clock, 'defaultRate' => 0]);
+
+    expect($auth->authenticate($rotation->newPlainText, keyContext())->usedPreviousSecret)->toBeFalse()
+        ->and(fn () => $auth->authenticate($exposed->plainText, keyContext()))
+        ->toThrow(ApiKeyRejectionException::class, 'The API key is not valid.')
+        ->and(fn () => $auth->authenticate($previous->plainText, keyContext()))
+        ->toThrow(ApiKeyRejectionException::class, 'The API key is not valid.')
+        ->and($rotation->previousKeyHash)->toBeNull()
+        ->and($rotation->previousKeyValidUntil)->toBeNull()
+        ->and($rotation->previousKeyPrefix)->toBeNull();
+});
 
 it('denies when the actor authorizer refuses (401 invalid_token)', function (): void {
     $fixture = authenticator([

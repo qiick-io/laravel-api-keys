@@ -236,8 +236,8 @@ Products with different storage names can pass `table` and `publicIdColumn`.
   entry are objects; `methods`, `route_names`, `origins`, `referrers`,
   `resources` and `values` are lists; `v` is the integer `1`. Any other shape
   (`"request": []`, `"methods": {}` or `null`, `"v": "1"`) denies. Only the
-  `request` and `resources` sections may be `null` or absent; an absent list
-  field is empty (unrestricted).
+  `request` and `resources` sections may be `null` or absent. An absent list
+  within `request` leaves that dimension unrestricted.
 - `request` is generic HTTP; the package evaluates it (methods, route names,
   origins, referrers). A denial is `403 request_not_allowed`.
 - Origin patterns: exact origin, or `https://*.example.com` (optional port) on
@@ -247,6 +247,8 @@ Products with different storage names can pass `table` and `publicIdColumn`.
   parse time so `app.example.com.evil.com` cannot sneak through.
 - `resources[].type` is an opaque product string. The package validates the
   shape and hands a `ResourceRestrictionsData` value object to the product.
+- An absent `resources[].values` denies the key. An empty `values` list allows
+  nothing for that resource entry.
 - `mode` accepts only `allow` in version 1. Omitting it defaults to `allow`.
   An explicit null mode denies the key.
 - A product keeps **one** authoritative copy of each restriction: either this
@@ -287,8 +289,8 @@ persistence adapter. The existing authentication repository binding is unchanged
 The eraser uses the adapter's connection and joins an open transaction as a
 savepoint. Pass a lowercase organisation UUID to scope the run, or null
 for full subject erasure across boundaries. The adapter filters everything
-through the stored `organisation_id`, including third-party attribution
-and free-text scrubs. The filter remains valid after removal of the parent.
+through the stored `organisation_id`, including third-party attribution.
+The filter remains valid after removal of the parent.
 Adapters without a discriminator throw `OrganisationScopeUnsupportedException`
 before writing.
 [Fleet erasure standard](https://github.com/qiick-io/app-ui/blob/v0.15.0/standards/rules/erasure.md)
@@ -313,11 +315,20 @@ The adapter and orchestrator have these responsibilities.
   step can erase the ceiling principal, and preserve the organisation on
   the inert row. Scrub user attribution, usage IP and agent,
   claim data, names, notes, metadata, restrictions, and any other personal
-  values. In both modes preserve other owners' keys while unlinking
-  `created_by` and `revoked_by` references. Scrub the supplied identifiers from
-  names, descriptions, metadata and revocation notes even on keys where the
-  subject has no attribution link.
+  values. In both modes preserve other owners' keys while unlinking matching
+  `created_by` and `revoked_by` references. Clear the revocation note when
+  clearing its matching `revoked_by` reference. Select rows through these
+  structured links and trusted key UUIDs. A null organisation includes
+  linked rows across all boundaries.
   The user row belongs to the product's later access step.
+- Use `ApiKeyLinkedTextErasureRepositoryContract` to receive the fleet
+  eraser's `$identifiers` list. Keep only email addresses and IP literals in
+  that list. Products supply verified emails and recorded IPs. Within linked
+  rows, redact whole-token, case-insensitive matches of these values and the
+  public UUIDs from the subject and snapshot. Preserve other text, including
+  names and usernames. Apply redaction to names, descriptions, retained
+  notes, and metadata. Remove metadata entries whose property names contain
+  a whole-token match.
 - Suppress model events and identifying diagnostics such as query bindings.
   Return accurate row counts, including attribution-only updates, with the same
   counts on a read-only preview. Handle product columns, notification copies,

@@ -1,5 +1,39 @@
 # Upgrading
 
+## 1.0.0-rc.10
+
+From `1.0.0-rc.9`, run `composer update qiick/laravel-api-keys`. There are no
+schema or export changes. The bundled Public Suffix List snapshot is unchanged.
+The erasure contract changes, so complete the steps below before you run an
+erasure with this release.
+
+**Update the orchestrator.** Pass only the account's verified email addresses and
+the IP addresses your system recorded in the `$identifiers` argument of
+`ApiKeysEraser::erase()`. Remove usernames, display names and unverified email
+addresses from that list.
+
+**Update the erasure adapter** if you copied or followed the earlier reference
+adapter, contract or reference schema:
+
+1. Select rows only by ownership, trusted key UUIDs and matching `created_by` or
+   `revoked_by` references. Remove the scan for rows with matching text, and the
+   text and metadata rules that use names, usernames or substring matches.
+2. On another owner's key, clear the matching creator and revoker references. Clear
+   the revocation note together with a matching `revoked_by`.
+3. Apply the requested organisation filter to every query.
+4. Within the selected rows, redact only whole, case-insensitive matches of the
+   verified email addresses, the recorded IP addresses and the trusted public UUIDs.
+5. Implement `ApiKeyLinkedTextErasureRepositoryContract` instead of
+   `ApiKeyErasureRepositoryContract` once the adapter follows these rules. The
+   method signatures are the same.
+
+Until an adapter implements the new contract, `ApiKeysEraser` passes it an empty
+`$identifiers` list, so it redacts no email or IP address from text. See the
+[updated reference schema](docs/reference-schema.md#personal-data-export-and-erasure).
+
+The default notice mails now label the key's name `Key name (free text)` and cut
+it at 80 characters. Update any test that matches the old `Name:` line.
+
 ## 1.0.0-rc.9
 
 From `1.0.0-rc.8`, run `composer update qiick/laravel-api-keys`. There are no

@@ -1800,15 +1800,15 @@ it('gives back the hits it took on earlier windows when a later window refuses',
         ->and($limiter->hitsFor('day-bucket'))->toBe(1);
 });
 
-it('answers rate_limited, never the real outcome, once the failed-attempt bucket is full', function (): void {
+it('answers rate_limited, never the real outcome, once the failed-attempt bucket is full', function (?string $clientIp, string $bucket): void {
     $failures = new FakeAttemptLimiter;
     $fixture = authenticator([
         'failedLimiter' => new FailedAttemptLimiterService($failures, maxPerMinute: 2),
         'defaultRate' => 0,
     ]);
-    $outcome = function (string $token) use ($fixture): string {
+    $outcome = function (string $token) use ($fixture, $clientIp): string {
         try {
-            $fixture['auth']->authenticate($token, keyContext('203.0.113.10'));
+            $fixture['auth']->authenticate($token, keyContext($clientIp));
 
             return 'authenticated';
         } catch (ApiKeyRejectionException $rejection) {
@@ -1822,8 +1822,11 @@ it('answers rate_limited, never the real outcome, once the failed-attempt bucket
         ->and($outcome('bad-3'))->toBe('too_many_requests')
         // A correct key is not revealed while the bucket is full.
         ->and($outcome($fixture['token']))->toBe('too_many_requests')
-        ->and($failures->hitsFor('api-keys:v1:failures:v4:203.0.113.10'))->toBe(2);
-});
+        ->and($failures->hitsFor($bucket))->toBe(2);
+})->with([
+    'known address' => ['203.0.113.10', 'api-keys:v1:failures:v4:203.0.113.10'],
+    'unresolved address' => [null, 'api-keys:v1:failures:unknown'],
+]);
 
 it('refuses a rate-limit window shorter than one second', function (int $decaySeconds): void {
     expect(fn () => new RateLimitDecisionData('bucket', 10, $decaySeconds))

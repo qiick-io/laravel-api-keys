@@ -359,6 +359,10 @@ and rollback before changing ownership, uniqueness or column types.
   cleanup and retry, including cache cleanup after commit and product conformance
   C17. The [erasure contract](docs/reference-schema.md#personal-data-export-and-erasure)
   lists the row fields and compatibility stores the adapter must cover.
+- **An export row with a null `owner_principal_id` is unowned.** This prevents
+  a historical key association from disclosing the key's current usage data.
+  Principal-based adapters include the stored column, including null. Adapters
+  using direct ownership verify the current owner and omit the principal column.
 
 ### Adopter-specific changes
 

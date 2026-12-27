@@ -277,6 +277,33 @@ it('treats a row the repository calls owned but another principal owns as a refe
     ])->and(array_column($rows, 'last_used_ip'))->toBe(['198.51.100.9', '198.51.100.10', '198.51.100.11']);
 });
 
+it('exports usage only when the adapter can establish current ownership', function (): void {
+    $userId = '42';
+    $userPublicId = '0195d7a4-6bd6-7000-8000-000000000001';
+    $directlyOwnedKey = '0195d7a4-6bd6-7000-8000-00000000000a';
+    $unownedKey = '0195d7a4-6bd6-7000-8000-00000000000b';
+    $createdKey = '0195d7a4-6bd6-7000-8000-00000000000c';
+    $malformedOwnerKey = '0195d7a4-6bd6-7000-8000-00000000000d';
+    $repository = Mockery::mock(ApiKeyExportRepositoryContract::class);
+    $repository->expects('exportForUser')->with($userId, $userPublicId, [$unownedKey], null)->andReturn([
+        'owned' => [
+            ['public_id' => $directlyOwnedKey, 'last_used_ip' => '198.51.100.1'],
+            ['public_id' => $unownedKey, 'owner_principal_id' => null, 'last_used_ip' => '198.51.100.2'],
+            ['public_id' => $createdKey, 'owner_principal_id' => null, 'created_by' => $userId, 'last_used_ip' => '198.51.100.3', 'last_used_user_agent' => 'Example client'],
+            ['public_id' => $malformedOwnerKey, 'owner_principal_id' => 42, 'last_used_ip' => '198.51.100.4'],
+        ],
+        'attributed' => [],
+    ]);
+
+    $rows = (new ApiKeysExporter($repository))->export($userId, $userPublicId, [$unownedKey])['api_keys']['rows'];
+
+    expect(array_column($rows, 'public_id'))->toBe([$directlyOwnedKey, $directlyOwnedKey, $createdKey])
+        ->and($rows[1])->toMatchArray(['is_owner' => true, 'last_used_ip' => '198.51.100.1'])
+        ->and($rows[2])->toMatchArray(['basis' => 'observed', 'is_owner' => false, 'is_creator' => true])
+        ->not->toHaveKey('last_used_ip')
+        ->not->toHaveKey('last_used_user_agent');
+});
+
 it('X9: refuses invalid input without echoing it', function (array $arguments, string $exception, string $message): void {
     expect(fn () => app(ApiKeysExporter::class)->export(...$arguments))->toThrow($exception, $message);
 })->with([

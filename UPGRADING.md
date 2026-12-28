@@ -1,5 +1,33 @@
 # Upgrading
 
+## 1.0.0-rc.11
+
+From `1.0.0-rc.10`, run `composer update qiick/laravel-api-keys`. There are no
+schema or contract signature changes. The bundled Public Suffix List snapshot is
+unchanged. Three security fixes change behaviour; check each before you deploy.
+
+**Exposed keys stop authenticating when `exposed_at` is set.** The key is refused
+as `401 invalid_token`, also for a secret still in rotation grace, before
+revocation completes. `RotationService::rotate()` now uses zero grace for an
+exposed key, whatever grace you pass. To keep the credential, rotate it while the
+marker is still set and clear `exposed_at` in the same write as the new digest
+and the three null grace fields. Otherwise issue a replacement key. Keep the
+exposure history in your audit log.
+
+**Export rows with a null `owner_principal_id` are no longer owned.**
+`ApiKeysExporter` treats a row as owned only when `owner_principal_id` matches
+one of the subject's IDs; a null value makes it an attributed reference at most.
+Principal-based adapters must include the stored column, including null.
+Adapters with a direct owner column verify ownership themselves and omit
+`owner_principal_id`, as before. See the
+[export contract](docs/reference-schema.md#export-gdpr-art-15--20).
+
+**Missing or invalid client addresses share one failed-attempt bucket.** Until
+now the limit was skipped for them. They now count against one shared bucket at
+`failed_attempts_per_minute` and receive `429` while it is full. Configure
+Laravel's trusted proxies so `ClientIpService::from()` returns the client address,
+or every client behind a misconfigured proxy shares that bucket.
+
 ## 1.0.0-rc.10
 
 From `1.0.0-rc.9`, run `composer update qiick/laravel-api-keys`. There are no

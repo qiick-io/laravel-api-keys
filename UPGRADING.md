@@ -1,5 +1,33 @@
 # Upgrading
 
+## 1.0.0-rc.11
+
+From `1.0.0-rc.10`, run `composer update qiick/laravel-api-keys`. There are no
+schema or contract signature changes. The bundled Public Suffix List snapshot is
+unchanged. Three security fixes change behaviour; check each before you deploy.
+
+**Exposed keys stop authenticating when `exposed_at` is set.** The key is refused
+as `401 invalid_token`, also for a secret still in rotation grace, before
+revocation completes. `RotationService::rotate()` now uses zero grace for an
+exposed key, whatever grace you pass. To keep the credential, rotate it while the
+marker is still set and clear `exposed_at` in the same write as the new digest
+and the three null grace fields. Otherwise issue a replacement key. Keep the
+exposure history in your audit log.
+
+**Export rows with a null `owner_principal_id` are no longer owned.**
+`ApiKeysExporter` treats a row as owned only when `owner_principal_id` matches
+one of the subject's IDs; a null value makes it an attributed reference at most.
+Principal-based adapters must include the stored column, including null.
+Adapters with a direct owner column verify ownership themselves and omit
+`owner_principal_id`, as before. See the
+[export contract](docs/reference-schema.md#export-gdpr-art-15--20).
+
+**Missing or invalid client addresses share one failed-attempt bucket.** Until
+now the limit was skipped for them. They now count against one shared bucket at
+`failed_attempts_per_minute` and receive `429` while it is full. Configure
+Laravel's trusted proxies so `ClientIpService::from()` returns the client address,
+or every client behind a misconfigured proxy shares that bucket.
+
 ## 1.0.0-rc.10
 
 From `1.0.0-rc.9`, run `composer update qiick/laravel-api-keys`. There are no
@@ -319,6 +347,14 @@ and rollback before changing ownership, uniqueness or column types.
   algorithm. Persist every rotation field under
   a row lock, including the previous prefix, hash and expiry. Treat grant rows
   as `oauth_grant`, with their client UUID, and refuse them on the API-key path.
+- **Exposed keys stop authenticating as soon as `exposed_at` is set.** This
+  closes the gap before revocation completes and covers secrets still in grace.
+  `RotationService::rotate()` always uses zero grace for an exposed key, even
+  when the configured grace is longer, so the displaced secret stays unusable
+  when the marker is cleared. Issue a replacement key, or rotate an unrevoked
+  key while its exposure marker is still set and clear the marker in the same
+  write as the new digest and the three null fields returned for the grace slot.
+  Keep the exposure history in the product's audit log.
 - Implement `ApiKeyRecordContract` and `ApiKeyRepositoryContract` around the product's model.
   Match current and unexpired previous prefixes and return raw stored JSON
   from the three `raw*()` accessors. Keep nullable SQL columns distinct from
@@ -338,6 +374,10 @@ and rollback before changing ownership, uniqueness or column types.
   `401 invalid_token` with a Bearer error challenge and failed-attempt accounting.
   Update callers that return a separate IP error for these denials and keep
   their failed-attempt limit checks enabled.
+- **Missing or invalid client IPs share a failed-attempt bucket.** The configured
+  limit applies even when the client address is unavailable. Requests sharing
+  that bucket receive `429` while it is full. Verify trusted proxy configuration
+  on deployment so the application receives the client address.
 - `API_KEYS_USAGE_BYPASS_ON_IP_CHANGE` remains a deployment setting for usage
   write frequency. Leave the default `true` for timely `last_used_ip` updates.
   With `false`, the usage interval applies even when the IP changes. A host
@@ -355,6 +395,10 @@ and rollback before changing ownership, uniqueness or column types.
   cleanup and retry, including cache cleanup after commit and product conformance
   C17. The [erasure contract](docs/reference-schema.md#personal-data-export-and-erasure)
   lists the row fields and compatibility stores the adapter must cover.
+- **An export row with a null `owner_principal_id` is unowned.** This prevents
+  a historical key association from disclosing the key's current usage data.
+  Principal-based adapters include the stored column, including null. Adapters
+  using direct ownership verify the current owner and omit the principal column.
 
 ### Adopter-specific changes
 

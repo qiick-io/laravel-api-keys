@@ -13,6 +13,20 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.11] - 2026-12-28
+
+### Security
+
+- **Exposed keys.** A key with `exposed_at` set is refused as `401 invalid_token`, including a secret still in rotation grace, before revocation completes. `RotationService::rotate()` uses zero grace for an exposed key, so clearing the marker leaves the displaced secret unusable (#218).
+- **Export ownership.** When an export row includes `owner_principal_id`, `ApiKeysExporter` treats it as owned only if the value matches one of the subject's IDs. A null value makes the row an attributed reference at most. Rows without the column keep the adapter's direct ownership check (#219).
+- **Failed-attempt limit.** Requests with a missing, empty or invalid client address share one fallback bucket at the configured limit instead of skipping the limit, and receive `429` while it is full (#220).
+
+### Upgrade notes
+
+- Check your export adapter, trusted proxy configuration and exposure handling. See [UPGRADING](UPGRADING.md#100-rc11).
+- There are no schema or contract signature changes.
+- The bundled Public Suffix List snapshot is unchanged.
+
 ## [1.0.0-rc.10] - 2026-12-27
 
 ### Changed
@@ -856,7 +870,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.10...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.11...HEAD
+[1.0.0-rc.11]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.7...v1.0.0-rc.8

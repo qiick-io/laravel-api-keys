@@ -326,8 +326,10 @@ ApiKey::create([
 
 `Contracts\CompromisedKeyRevokerContract` is the seam for automatic revocation when a
 key is reported exposed (a secret-scanning partner callback, a manual report).
-The package ships no scanner adapter (dated decision in `docs/decisions`): the
-product verifies the scanner's request, then revokes and announces it:
+The package ships no scanner adapter (dated decision in `docs/decisions`).
+The product verifies the scanner's request, then revokes and announces it.
+Recording `exposed_at` blocks both the current secret and any secret still in
+rotation grace, even before revocation completes.
 
 ```php
 final class RevokeExposedKey implements CompromisedKeyRevokerContract
@@ -386,8 +388,10 @@ To renew a key, pass the new expiry as `newExpiresAt`. Persist the expiry and
 reset its notices with the secret in the same row update. Preserve the existing
 notice state when the expiry is unchanged.
 
-Pass zero grace hours when a credential is compromised so the displaced
-secret stops working as soon as the rotation commits.
+`RotationService` forces zero grace for a key marked exposed. Keep the marker
+set during rotation, then clear it in the same write as the returned digest and
+the three null grace fields. If the compromise has not been recorded on the
+key, pass zero grace hours explicitly.
 
 ## IP allowlist
 
@@ -427,7 +431,7 @@ Extract the bearer first (`BearerTokenService`: no trim; case-insensitive
 4. `hash_equals` against the current digest or a previous digest still in grace
    (dummy compare when no candidate remains; row `hash_algorithm`) →
 5. Refuse `credential_kind = oauth_grant` as `401 invalid_token` →
-6. Revoked / expired / unknown `token_version` →
+6. Revoked / marked exposed / expired / unknown `token_version` →
 7. Exact organisation and valid credential binding, then actor
    (`KeyAuthorizerContract::authorizeActor`); the credential being valid,
    a full failed-attempt bucket still answers `429` →
@@ -473,7 +477,10 @@ $auth = new ApiKeyAuthenticationService(
 `product_prefix`, a `token_version` other than 1 or 2, or an `environment` other
 than `live`/`test` fails the deploy check.
 
-Pass `KeyContextData::ip` from `ClientIpService::from($request)` only after `TrustProxies` is correct.
+Pass `KeyContextData::ip` from `ClientIpService::from($request)` after configuring
+[Laravel's trusted proxies](https://laravel.com/docs/13.x/requests#configuring-trusted-proxies).
+Requests with missing or invalid client addresses share one failure bucket and
+receive `429` when it fills. Valid addresses have their own buckets.
 Clients behind CGNAT / shared office egress share one IPv4 bucket — tune `maxPerMinute`
 up only if false lockouts outweigh credential-stuffing risk.
 

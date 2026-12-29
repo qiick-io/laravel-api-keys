@@ -11,3 +11,9 @@ path = "resources/public_suffix_list.php"
 precedence = "override"
 SPDX-FileCopyrightText = "Mozilla and Public Suffix List contributors"
 SPDX-License-Identifier = "MPL-2.0"
+
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = "Contributor Covenant contributors"
+SPDX-License-Identifier = "CC-BY-4.0"

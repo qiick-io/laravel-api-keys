@@ -53,8 +53,9 @@ The README shows the repository's OpenSSF Scorecard results. The maintainer regi
   `standards / standards`, the existing name for the shared standards job.
   The fleet uses `app-ui-drift / standards`. Keep the existing required
   name until the maintainer can coordinate the workflow and protection
-  updates. The fleet settings audit also flags admin enforcement and
-  repository-wide SHA pin enforcement. Every current workflow reference
+  updates. GitHub reports `sha_pinning_required=true` for the repository.
+  Both branches still require the `standards / standards` check and have
+  admin enforcement disabled. Every current workflow reference
   passes the conventions SHA check. The maintainer owns the settings changes.
 
 ## Changes to this document

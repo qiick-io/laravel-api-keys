@@ -136,7 +136,17 @@ $table->foreignUuid('ceiling_principal_id')->nullable()->index()
 ```
 
 Resolve the exact request boundary on the server and pass it in
-`KeyContextData`. Both its constructor and `KeyContextService::fromRequest()`
+`KeyContextData`. When the route names an organisation, use its verified UUID
+and reject keys bound to another organisation. When an organisation-scoped route
+has no organisation parameter, resolve the boundary from the matching key's
+stored `organisation_id`. A token prefix lookup identifies a candidate only.
+Pass the candidate's stored lowercase UUID to the authenticator and use that
+boundary for protected queries only after the full bearer token and live
+credential perimeter checks succeed. If the route accepts an organisation
+header, treat it only as an assertion of the stored binding and refuse a
+mismatch. Refuse an organisation-scoped request if the key has no usable binding.
+
+Both the `KeyContextData` constructor and `KeyContextService::fromRequest()`
 require a perimeter by default, including for installation scope. Set
 `isPerimeterRequired: false` only for an installation route outside Access.
 The authenticator checks the binding before consulting the product authorizer.

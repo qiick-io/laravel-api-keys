@@ -81,9 +81,11 @@ $this->app->bind(KeyAuthorizerContract::class, ProductApiKeyPolicy::class);
 $this->app->bind(ScopeVocabularyContract::class, ProductScopeVocabularyService::class);
 ```
 
-In the product's authentication middleware, resolve the organisation by its
-immutable UUID from verified route context. For an organisation route with an
-Access-backed credential, leave the perimeter requirement enabled.
+In the product's authentication middleware, resolve the organisation from the
+verified route context. If an organisation-scoped route has no organisation
+parameter, use the stored credential binding as described in the
+[credential perimeter contract](docs/reference-schema.md#credential-perimeter).
+Keep the perimeter requirement enabled for organisation-scoped routes.
 
 ```php
 $context = KeyContextService::fromRequest($request, organisationId: $organisationId);

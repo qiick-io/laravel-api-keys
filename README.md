@@ -81,9 +81,10 @@ $this->app->bind(KeyAuthorizerContract::class, ProductApiKeyPolicy::class);
 $this->app->bind(ScopeVocabularyContract::class, ProductScopeVocabularyService::class);
 ```
 
-In the product's authentication middleware, resolve the organisation from the
-verified route context. If an organisation-scoped route has no organisation
-parameter, use the stored credential binding as described in the
+In the product's authentication middleware, resolve the organisation by its
+immutable lowercase UUID from verified route context. If an organisation-scoped
+route has no organisation parameter, derive the UUID from the stored credential
+binding and authenticate lookup misses as described in the
 [credential perimeter contract](docs/reference-schema.md#credential-perimeter).
 Keep the perimeter requirement enabled for organisation-scoped routes.
 
@@ -95,12 +96,19 @@ $result = $authenticator->authenticate(
     $context,
     $requiredScope,
 );
+
+$authenticatedOrganisationId = $result->record->organisationId();
+if ($authenticatedOrganisationId === null || $authenticatedOrganisationId !== $organisationId) {
+    throw ApiKeyRejectionException::invalidCredentialBinding();
+}
 ```
 
 Here `$authenticator` and `$bearerTokenService` are the injected
 `ApiKeyAuthenticationService` and `BearerTokenService`. Render
 `ApiKeyRejectionException` using the [error format](docs/error-codes.md).
-Apply the live credential perimeter to the protected queries.
+Apply the live credential perimeter to the protected queries within the verified
+organisation UUID. An installation key with a null `organisation_id` cannot
+authorize any organisation-scoped query, even if authentication succeeds.
 Issue a test credential with the [issuance recipe](#max-key-lifetime) and
 verify that a request with its bearer token reaches the protected route and
 that a request without credentials receives HTTP 401.

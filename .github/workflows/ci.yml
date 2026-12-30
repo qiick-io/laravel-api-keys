@@ -508,13 +508,13 @@ jobs:
   # Pinned by commit like every action (1.0 checklist item 7); keep it on the
   # ref qiick-standards.json "ref" names.
   standards:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@94a9bb9d3948f8f07d472854e0a58002745d18cd # app-ui develop after #503
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
     with:
       standards: true
       registry: false
 
   reuse:
-    uses: qiick-io/app-ui/.github/workflows/reuse.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
 
   nightly-failure:
     needs: [tests, sqlite, databases, mutation-gate, standards]

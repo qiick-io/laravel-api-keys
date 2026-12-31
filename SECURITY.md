@@ -8,6 +8,8 @@
 | Latest `1.0.0` release candidate | Fixed in the next pre-release (not a supported line) | none |
 | `0.x` (`0.1.0`, `0.2.0` and the betas), superseded candidates, `develop` | No: upgrade to the latest tagged release | ended |
 
+> **Maintainer note.** When a new major ships, add a row for the previous one with "Yes, security fixes only" and its end date (YYYY-MM-DD).
+
 One major line supports several Laravel versions for as long as that is easy:
 today Laravel 12 and 13. Laravel 14 is added in a minor release when it ships.
 When keeping the oldest Laravel version becomes a burden, a new major version
@@ -38,9 +40,9 @@ are treated as critical.
 A fix ships free of charge as a separate security release: a patch on every
 supported line, never bundled with new features, with a `Security` entry in
 the changelog. During the 1.0 prerelease period, fixes ship in a new release
-candidate. Every fix is published in a GitHub security advisory with a CVE ID,
-requested from GitHub before the advisory is published, so the GitHub Advisory
-Database, Dependabot and `composer audit` tell operators. Watch this
+candidate. Every fix is published in a GitHub security advisory, so the GitHub
+Advisory Database, Dependabot and `composer audit` tell operators. CVE IDs are
+added to the advisory once GitHub assigns them. Watch this
 repository's releases and security advisories to hear of a fix the day it
 ships.
 

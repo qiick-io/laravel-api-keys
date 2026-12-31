@@ -92,7 +92,9 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
   least one. The package accepts a default of 1–6,000 requests per minute.
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
-  `reconsent`, `system`, `client`, `expired`, `security`: a superset of
+  `reconsent`, `system`, `client`, `expired`, `security`,
+  `signed_out_everywhere`, `two_factor_reset`, `two_factor_disabled`,
+  `sessions_revoked`, `admin_grant`: a superset of
   mcp-oauth's `RevocationReasonEnum`, because grant rows carry its values
   (`tests/Unit/RevocationReasonSupersetTest.php`).
 
@@ -135,8 +137,33 @@ $table->foreignUuid('ceiling_principal_id')->nullable()->index()
     ->constrained('principals')->restrictOnDelete();
 ```
 
-Resolve the exact request boundary on the server and pass it in
-`KeyContextData`. Both its constructor and `KeyContextService::fromRequest()`
+When a route names an organisation, use its verified immutable lowercase UUID
+in `KeyContextData`. On an organisation-scoped route without that parameter,
+derive the provisional UUID from the matching key's stored `organisation_id`.
+Run the product's route throttle before this lookup. Use
+`TokenCodecService::prefixOf()` with the current time, then `findCandidatesByPrefix()`
+on the key repository. Select the unique row whose current or unexpired grace
+digest passes `TokenCodecService::match()`. A shared legacy prefix such as `ek_`
+can return several rows, so selecting a row requires a digest match.
+
+Send every candidate lookup outcome through `ApiKeyAuthenticationService::authenticate()`
+with the presented bearer token. Supply the derived UUID in `KeyContextData`,
+or `null` when the lookup yields no organisation UUID. A presented token that
+matches no credential gets the package's generic `401 invalid_token` and counts
+toward failed attempts when the limiter applies. Render the authenticator's
+rejections through the product's standard mapping, including on lookup misses.
+
+After authentication succeeds, require `$result->record->organisationId()` to
+be non-null and equal to the exact UUID used for protected queries. An
+installation key with a stored `organisation_id` of `NULL` can authenticate with
+a valid ceiling, so reject it explicitly on every organisation-scoped route.
+The `null` authentication input only indicates that no boundary was resolved.
+Require a verified UUID before any organisation-scoped query. If the route
+accepts an organisation header, treat it only as an assertion of that UUID.
+Use the generic `ApiKeyRejectionException::invalidCredentialBinding()` rejection
+for a missing or mismatched binding or a mismatched header after authentication.
+
+Both the `KeyContextData` constructor and `KeyContextService::fromRequest()`
 require a perimeter by default, including for installation scope. Set
 `isPerimeterRequired: false` only for an installation route outside Access.
 The authenticator checks the binding before consulting the product authorizer.
@@ -146,7 +173,8 @@ decision, including keys without legacy resource restrictions. Invalid
 bindings return the generic `401 invalid_token` without charging a failed
 guess when the secret matched. A live perimeter denial returns
 `403 request_not_allowed`.
-Prefixes and current digests are globally unique, including across tenants.
+The reference schema makes stored current prefixes and digests globally unique,
+including across tenants.
 
 The product authorizer passes the verified actor, delegation state and
 audiences, the key's stored boundary and ceiling, and `isCredential: true`

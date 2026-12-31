@@ -1,5 +1,15 @@
 # Upgrading
 
+## 1.0.0-rc.12
+
+From `1.0.0-rc.11`, run `composer update qiick/laravel-api-keys`. There are no
+schema or contract signature changes.
+
+- **`ApiKeyRevocationReasonEnum` gains `signed_out_everywhere`,
+  `two_factor_reset`, `two_factor_disabled`, `sessions_revoked` and
+  `admin_grant`.** An exhaustive `match` over the enum needs arms (or a
+  default) for the five new cases.
+
 ## 1.0.0-rc.11
 
 From `1.0.0-rc.10`, run `composer update qiick/laravel-api-keys`. There are no

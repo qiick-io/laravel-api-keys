@@ -40,11 +40,9 @@ are treated as critical.
 A fix ships free of charge as a separate security release: a patch on every
 supported line, never bundled with new features, with a `Security` entry in
 the changelog. During the 1.0 prerelease period, fixes ship in a new release
-candidate. Every fix is published in a GitHub security advisory with a CVE ID,
-requested from GitHub before the advisory is published, so the GitHub Advisory
-Database, Dependabot and `composer audit` tell operators. The three advisories
-published during the release candidates have no CVE ID yet: CVE IDs are
-requested for them and added once assigned. Watch this
+candidate. Every fix is published in a GitHub security advisory, so the GitHub
+Advisory Database, Dependabot and `composer audit` tell operators. CVE IDs are
+added to the advisory once GitHub assigns them. Watch this
 repository's releases and security advisories to hear of a fix the day it
 ships.
 

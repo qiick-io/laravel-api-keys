@@ -302,6 +302,8 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
+     * @internal Public only for the package's own commands.
+     *
      * Fails fast on settings that would otherwise be read wrong at runtime.
      * Runs at boot, except in {@see isReplacingCachedConfiguration()}, and from `api-keys:check`. The cache store behind the
      * attempt limiter is deliberately not resolved here: a store that cannot
@@ -397,6 +399,8 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
+     * @internal Public only for the package's own commands.
+     *
      * A whole-number setting that boot already validated against the same minimum.
      *
      * @throws \InvalidArgumentException when it was changed to something else after boot
@@ -491,7 +495,11 @@ final class ApiKeysServiceProvider extends ServiceProvider
         return $days;
     }
 
-    /** @return list<ExpiryRecipientEnum> */
+    /**
+     * @internal Public only for the package's own commands.
+     *
+     * @return list<ExpiryRecipientEnum>
+     */
     public function configuredExpiryRecipients(): array
     {
         $recipients = $this->config($this->app)->get('api-keys.expiry.recipients');
@@ -636,6 +644,8 @@ final class ApiKeysServiceProvider extends ServiceProvider
     }
 
     /**
+     * @internal Public only for the package's own commands.
+     *
      * A switch boot already validated: a boolean, or the `1` / `0` an
      * environment variable gives.
      *

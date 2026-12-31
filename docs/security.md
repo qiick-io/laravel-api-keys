@@ -64,6 +64,11 @@ with repeated request batches against Redis, MySQL and PostgreSQL.
 - Redact authorization headers, bearer token DTOs and digest columns from
   logs and error reporting. Revoke exposed credentials or replace their
   secrets with zero grace.
+- Revoke a person's own API keys in the same operation as their OAuth grants
+  when the person is deactivated, and on account recovery with the reason
+  `security`. A revoked row is refused whatever the secret, and reactivation
+  never restores it. Organisation and service keys the person does not own
+  stay valid.
 
 ## Cryptographic inventory
 

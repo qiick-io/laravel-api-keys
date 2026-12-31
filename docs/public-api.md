@@ -13,8 +13,12 @@ minimum deprecation window, replacement notices and the major-release boundary.
 
 ## Classes, interfaces and enums
 
-Public means the class name, its public methods and constructor, and for enums
-the case names and backing values (backing values are wire or storage values).
+Public means the class name, its public methods and constructor, its public
+constants and readonly properties, and for enums the case names and backing
+values (backing values are wire or storage values). A public method marked
+`@internal` is not part of it: `ApiKeysServiceProvider::nestedDefaults()`,
+`validateConfiguration()`, `wholeNumberSetting()`, `booleanSetting()` and
+`configuredExpiryRecipients()` are public only for the package's own commands.
 Internal on purpose: `RequestRestrictionsService`, `AppEnvironmentService`,
 `RandomBytesService`, `PublicSuffixListService` and `EnsuresTestingEnvironmentTrait`.
 `ApiKeyUsageService` and `TokenMatchEnum` stay public because public signatures use them

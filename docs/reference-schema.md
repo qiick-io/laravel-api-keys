@@ -92,7 +92,9 @@ and attribution indexes explicit so PostgreSQL and SQLite use them too.
   least one. The package accepts a default of 1–6,000 requests per minute.
 - **`credential_kind`:** `api_key`, `oauth_grant`.
 - **`revocation_reason`:** `user`, `admin`, `owner`, `exposure`, `policy`, `reuse`,
-  `reconsent`, `system`, `client`, `expired`, `security`: a superset of
+  `reconsent`, `system`, `client`, `expired`, `security`,
+  `signed_out_everywhere`, `two_factor_reset`, `two_factor_disabled`,
+  `sessions_revoked`, `admin_grant`: a superset of
   mcp-oauth's `RevocationReasonEnum`, because grant rows carry its values
   (`tests/Unit/RevocationReasonSupersetTest.php`).
 

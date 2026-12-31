@@ -13,6 +13,28 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.12] - 2026-12-31
+
+### Added
+
+- **Revocation reasons.** `ApiKeyRevocationReasonEnum` gains `signed_out_everywhere`, `two_factor_reset`, `two_factor_disabled`, `sessions_revoked` and `admin_grant`, so it again covers every mcp-oauth reason and `ApiKeyRecordContract::revocationReason()` reads them instead of returning null. A `match` over the enum needs arms (or a default) for them (#227).
+
+### Changed
+
+- **Project governance.** The governance and contribution guides document maintainer responsibilities and private reporting. The code of conduct includes the full Contributor Covenant 2.1 (#224).
+- **Public API.** `ApiKeysServiceProvider::validateConfiguration()`, `wholeNumberSetting()`, `booleanSetting()` and `configuredExpiryRecipients()` are marked `@internal`; `docs/public-api.md` now names public constants and readonly properties as part of the public API (#227).
+- **Docs.** `SECURITY.md` says CVE IDs are added to the advisory once GitHub assigns them, and the deployment checklist in `docs/security.md` asks products to revoke a person's own keys on deactivation (`admin`, or `system` when no person acts) and on account recovery (`security`) (#227).
+- **Standards sync.** Pinned app-ui to `191068cc` (visible agent markers, app-ui #526). HTML maintainer notes in `SECURITY.md` and `CODE_OF_CONDUCT.md` are plain text for Instituta (#225).
+
+### Security
+
+- **Organisation binding.** Document how product middleware resolves the stored API key organisation on routes without an organisation parameter and applies the live credential perimeter (#226).
+
+### Upgrade notes
+
+- An exhaustive `match` over `ApiKeyRevocationReasonEnum` needs arms for the five new cases. See [UPGRADING](UPGRADING.md#100-rc12).
+- There are no schema or contract signature changes.
+
 ## [1.0.0-rc.11] - 2026-12-28
 
 ### Security
@@ -870,7 +892,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.11...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.12...HEAD
+[1.0.0-rc.12]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.8...v1.0.0-rc.9

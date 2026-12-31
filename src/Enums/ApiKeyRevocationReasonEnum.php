@@ -32,4 +32,19 @@ enum ApiKeyRevocationReasonEnum: string
 
     /** An automatic revocation for a security reason other than reuse or exposure. */
     case Security = 'security';
+
+    /** The person signed out of every session. */
+    case SignedOutEverywhere = 'signed_out_everywhere';
+
+    /** An operator reset the person's two-factor authentication. */
+    case TwoFactorReset = 'two_factor_reset';
+
+    /** The person turned two-factor authentication off. */
+    case TwoFactorDisabled = 'two_factor_disabled';
+
+    /** The person's sessions were revoked. */
+    case SessionsRevoked = 'sessions_revoked';
+
+    /** An administrator revoked the grant. */
+    case AdminGrant = 'admin_grant';
 }

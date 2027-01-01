@@ -15,19 +15,28 @@ use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
  * Expiry-notice claim uses a per-key monotonic CAS version so a stale
  * observed version cannot win after another writer advanced the row
  * (mirrors `UPDATE … WHERE …` affected-row semantics).
+ *
+ * @phpstan-type RepositoryState \stdClass&object{
+ *     records: list<ApiKeyRecordContract>,
+ *     recordedUsages: list<array{record: ApiKeyRecordContract, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}>,
+ *     expiryNotifications: list<array{record: ApiKeyRecordContract, notifiedAt: \DateTimeImmutable}>,
+ *     claimTokens: array<string, string>,
+ *     claimTokensUsed: list<string>,
+ * }
  */
 final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 {
     use EnsuresTestingEnvironmentTrait;
 
-    /** @var list<ApiKeyRecordContract> */
-    private array $records;
+    private const array HISTORY_PROPERTIES = ['recordedUsages', 'expiryNotifications', 'claimTokensUsed'];
+
+    private \SensitiveParameterValue $wrappedState;
 
     /** @var list<array{record: ApiKeyRecordContract, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}> */
-    public array $recordedUsages = [];
+    public array $recordedUsages;
 
     /** @var list<array{record: ApiKeyRecordContract, notifiedAt: \DateTimeImmutable}> */
-    public array $expiryNotifications = [];
+    public array $expiryNotifications;
 
     /**
      * Monotonic CAS token per public id (claim / mark / release).
@@ -37,31 +46,107 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     private array $casVersions = [];
 
     /**
-     * The token of the live expiry-notice claim per public id
-     * (`expiry_notice_claim_token`).
-     *
-     * @var array<string, string>
-     */
-    private array $claimTokens = [];
-
-    /**
      * Every token passed to a claim, in call order.
      *
      * @var list<string>
      */
-    public array $claimTokensUsed = [];
+    public array $claimTokensUsed;
 
     private ?\DateTimeImmutable $now;
 
     /**
      * @param  list<ApiKeyRecordContract>  $records
      */
-    public function __construct(array $records = [], ?\DateTimeImmutable $now = null)
+    public function __construct(#[\SensitiveParameter] array $records = [], ?\DateTimeImmutable $now = null)
     {
         self::ensureTestingEnvironment();
 
-        $this->records = $records;
+        // History remains mutable by callers, but exporters must not walk its records or claim tokens.
+        unset($this->recordedUsages, $this->expiryNotifications, $this->claimTokensUsed);
+        $this->wrappedState = new \SensitiveParameterValue((object) [
+            'records' => $records,
+            'recordedUsages' => [],
+            'expiryNotifications' => [],
+            'claimTokens' => [],
+            'claimTokensUsed' => [],
+        ]);
         $this->now = $now;
+    }
+
+    /**
+     * @internal
+     *
+     * @return array<array-key, mixed>
+     */
+    public function &__get(#[\SensitiveParameter] string $name): array
+    {
+        $this->assertIsHistoryProperty($name);
+        $state = $this->state();
+
+        return $state->{$name};
+    }
+
+    /** @internal */
+    public function __set(#[\SensitiveParameter] string $name, #[\SensitiveParameter] mixed $value): void
+    {
+        $this->assertIsHistoryProperty($name);
+
+        if (! is_array($value)) {
+            throw new \TypeError('Fake API key repository history must be an array.');
+        }
+
+        $this->state()->{$name} = $value;
+    }
+
+    /** @internal */
+    public function __isset(string $name): bool
+    {
+        return in_array($name, self::HISTORY_PROPERTIES, true) && isset($this->state()->{$name});
+    }
+
+    /** @internal */
+    public function __unset(#[\SensitiveParameter] string $name): void
+    {
+        $this->assertIsHistoryProperty($name);
+        unset($this->state()->{$name});
+    }
+
+    public function __clone(): void
+    {
+        $this->wrappedState = new \SensitiveParameterValue(clone $this->state());
+    }
+
+    /** @return array{casVersions: array<string, int>, now: \DateTimeImmutable|null} */
+    public function __serialize(): array
+    {
+        return ['casVersions' => $this->casVersions, 'now' => $this->now];
+    }
+
+    /** @param  array<string, mixed>  $data */
+    public function __unserialize(#[\SensitiveParameter] array $data): void
+    {
+        throw new \LogicException('FakeApiKeyRepository must not be unserialized; records and claims are omitted.');
+    }
+
+    /** @phpstan-assert 'recordedUsages'|'expiryNotifications'|'claimTokensUsed' $name */
+    private function assertIsHistoryProperty(#[\SensitiveParameter] string $name): void
+    {
+        if (! in_array($name, self::HISTORY_PROPERTIES, true)) {
+            throw new \Error('Unknown fake API key repository history property.');
+        }
+    }
+
+    /**
+     * Keep record references and the live expiry-notice claim for each public ID opaque.
+     *
+     * @return RepositoryState
+     */
+    private function state(): \stdClass
+    {
+        /** @var RepositoryState $state */
+        $state = $this->wrappedState->getValue();
+
+        return $state;
     }
 
     /**
@@ -72,7 +157,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         $matches = [];
         $now = $this->now ?? new \DateTimeImmutable('now');
 
-        foreach ($this->records as $record) {
+        foreach ($this->state()->records as $record) {
             if ($record->keyPrefix() === $keyPrefix) {
                 $matches[] = $record;
 
@@ -93,7 +178,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 
     public function findByPublicId(string $publicId): ?ApiKeyRecordContract
     {
-        foreach ($this->records as $record) {
+        foreach ($this->state()->records as $record) {
             if ($record->publicId() === $publicId) {
                 return $record;
             }
@@ -103,7 +188,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     public function recordUsage(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         ?string $ip,
         ?string $userAgent,
         \DateTimeImmutable $usedAt,
@@ -120,7 +205,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     {
         $matches = [];
 
-        foreach ($this->records as $record) {
+        foreach ($this->state()->records as $record) {
             if ($record->credentialKind() !== CredentialKindEnum::ApiKey) {
                 continue;
             }
@@ -145,8 +230,11 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         return $matches;
     }
 
-    public function markExpiryNotified(ApiKeyRecordContract $record, \DateTimeImmutable $notifiedAt, string $claimToken): bool
-    {
+    public function markExpiryNotified(
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
+        \DateTimeImmutable $notifiedAt,
+        #[\SensitiveParameter] string $claimToken,
+    ): bool {
         $publicId = $record->publicId();
         $current = $this->findByPublicId($publicId) ?? $record;
 
@@ -155,7 +243,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         }
 
         $this->casVersions[$publicId] = ($this->casVersions[$publicId] ?? 0) + 1;
-        unset($this->claimTokens[$publicId]);
+        unset($this->state()->claimTokens[$publicId]);
         $this->expiryNotifications[] = [
             'record' => $current,
             'notifiedAt' => $notifiedAt,
@@ -172,10 +260,10 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     public function claimExpiryNotice(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         \DateTimeImmutable $now,
         int $leaseSeconds,
-        string $claimToken,
+        #[\SensitiveParameter] string $claimToken,
     ): bool {
         return $this->claimExpiryNoticeWithObservedVersion(
             $record,
@@ -198,11 +286,11 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
      * Attempt a claim that already observed `$observedVersion` (stale CAS probe).
      */
     public function claimExpiryNoticeWithObservedVersion(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         \DateTimeImmutable $now,
         int $leaseSeconds,
         int $observedVersion,
-        string $claimToken,
+        #[\SensitiveParameter] string $claimToken,
     ): bool {
         $publicId = $record->publicId();
         $current = $this->findByPublicId($publicId) ?? $record;
@@ -226,15 +314,17 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
 
         // Only a record the fake can stamp holds a claim, as only a stored row can in SQL.
         if ($current instanceof InMemoryApiKeyRecord) {
-            $this->claimTokens[$publicId] = $claimToken;
+            $this->state()->claimTokens[$publicId] = $claimToken;
             $this->replaceRecord($publicId, $current->withExpiryNoticeClaimedAt($now));
         }
 
         return true;
     }
 
-    public function releaseExpiryNotice(ApiKeyRecordContract $record, string $claimToken): void
-    {
+    public function releaseExpiryNotice(
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
+        #[\SensitiveParameter] string $claimToken,
+    ): void {
         $publicId = $record->publicId();
         $current = $this->findByPublicId($publicId) ?? $record;
 
@@ -243,7 +333,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         }
 
         $this->casVersions[$publicId] = ($this->casVersions[$publicId] ?? 0) + 1;
-        unset($this->claimTokens[$publicId]);
+        unset($this->state()->claimTokens[$publicId]);
 
         if ($current instanceof InMemoryApiKeyRecord) {
             $this->replaceRecord($publicId, $current->withExpiryNoticeClaimedAt(null));
@@ -254,18 +344,23 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
      * Like {@see ExpiryNoticeClaimSqlService::markNotified()} and `release()`: the row is
      * unsent, still holds this claim's token, and still has the selected expiry.
      */
-    private function holdsClaim(ApiKeyRecordContract $current, ApiKeyRecordContract $selected, string $claimToken): bool
-    {
+    private function holdsClaim(
+        #[\SensitiveParameter] ApiKeyRecordContract $current,
+        #[\SensitiveParameter] ApiKeyRecordContract $selected,
+        #[\SensitiveParameter] string $claimToken,
+    ): bool {
         return $current->expiryNotifiedAt() === null
-            && ($this->claimTokens[$current->publicId()] ?? null) === $claimToken
+            && ($this->state()->claimTokens[$current->publicId()] ?? null) === $claimToken
             && $this->isSameExpiry($current, $selected);
     }
 
     /**
      * Within {@see ExpiryNoticeClaimSqlService::expiryWindow()}, as the SQL matches it.
      */
-    private function isSameExpiry(ApiKeyRecordContract $current, ApiKeyRecordContract $selected): bool
-    {
+    private function isSameExpiry(
+        #[\SensitiveParameter] ApiKeyRecordContract $current,
+        #[\SensitiveParameter] ApiKeyRecordContract $selected,
+    ): bool {
         $currentExpiry = $current->expiresAt();
         $selectedExpiry = $selected->expiresAt();
 
@@ -282,7 +377,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     {
         $matches = [];
 
-        foreach ($this->records as $record) {
+        foreach ($this->state()->records as $record) {
             if ($record->credentialKind() !== CredentialKindEnum::ApiKey) {
                 continue;
             }
@@ -304,9 +399,9 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     /**
      * @param  list<ApiKeyRecordContract>  $records
      */
-    public function setRecords(array $records): void
+    public function setRecords(#[\SensitiveParameter] array $records): void
     {
-        $this->records = $records;
+        $this->state()->records = $records;
     }
 
     public function withNow(\DateTimeImmutable $now): self
@@ -317,11 +412,11 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
         return $clone;
     }
 
-    private function replaceRecord(string $publicId, InMemoryApiKeyRecord $updated): void
+    private function replaceRecord(string $publicId, #[\SensitiveParameter] InMemoryApiKeyRecord $updated): void
     {
-        foreach ($this->records as $index => $existing) {
+        foreach ($this->state()->records as $index => $existing) {
             if ($existing->publicId() === $publicId) {
-                $this->records[$index] = $updated;
+                $this->state()->records[$index] = $updated;
             }
         }
     }

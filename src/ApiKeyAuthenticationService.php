@@ -196,7 +196,7 @@ final class ApiKeyAuthenticationService
     }
 
     /** A malformed allowlist excludes this candidate while retaining the stored-data diagnostic. */
-    private function allowsClientIp(ApiKeyRecordContract $candidate, ?string $clientIp): bool
+    private function allowsClientIp(#[\SensitiveParameter] ApiKeyRecordContract $candidate, ?string $clientIp): bool
     {
         try {
             $allowlist = $this->decodedStoredJson($candidate, 'ip_allowlist', $candidate->rawIpAllowlist(), ApiKeyRejectionException::invalidToken(...), isList: true);
@@ -213,7 +213,7 @@ final class ApiKeyAuthenticationService
      *
      * @throws ApiKeyRejectionException
      */
-    private function assertCredentialUsable(ApiKeyRecordContract $matched, KeyContextData $context, \DateTimeImmutable $now): void
+    private function assertCredentialUsable(#[\SensitiveParameter] ApiKeyRecordContract $matched, KeyContextData $context, \DateTimeImmutable $now): void
     {
         // An oauth_grant row stands for an OAuth grant: it has no bearer secret a client may present.
         if ($matched->credentialKind() === CredentialKindEnum::OauthGrant) {
@@ -258,7 +258,7 @@ final class ApiKeyAuthenticationService
      *
      * @throws ApiKeyRejectionException
      */
-    private function assertRequestAllowed(ApiKeyRecordContract $matched, KeyContextData $context): KeyRestrictionsData
+    private function assertRequestAllowed(#[\SensitiveParameter] ApiKeyRecordContract $matched, KeyContextData $context): KeyRestrictionsData
     {
         $restrictions = KeyRestrictionsData::parse(
             $this->decodedStoredJson($matched, 'restrictions', $matched->rawRestrictions(), ApiKeyRejectionException::requestNotAllowed(...), isList: false),
@@ -281,7 +281,7 @@ final class ApiKeyAuthenticationService
      *
      * @throws ApiKeyRejectionException
      */
-    private function resolveGrantedScopes(ApiKeyRecordContract $matched, KeyContextData $context, ?ScopeData $requiredScope): ScopeSetData
+    private function resolveGrantedScopes(#[\SensitiveParameter] ApiKeyRecordContract $matched, KeyContextData $context, ?ScopeData $requiredScope): ScopeSetData
     {
         $storedScopes = ScopeSetData::parseStoredExpanded(
             $this->decodedStoredJson($matched, 'scopes', $matched->rawScopes(), fn (): ApiKeyRejectionException => ApiKeyRejectionException::noUsableScopes($requiredScope?->value()), isList: true),
@@ -325,7 +325,7 @@ final class ApiKeyAuthenticationService
      * unbound key. Verify the stored binding before the product authorizer
      * can use it in queries.
      */
-    private function hasUsableCredentialBinding(ApiKeyRecordContract $record, KeyContextData $context): bool
+    private function hasUsableCredentialBinding(#[\SensitiveParameter] ApiKeyRecordContract $record, KeyContextData $context): bool
     {
         $organisationId = $record->organisationId();
         $ceilingPrincipalId = $record->ceilingPrincipalId();
@@ -344,7 +344,7 @@ final class ApiKeyAuthenticationService
     /**
      * @throws ApiKeyRejectionException
      */
-    private function assertResourcesAllowed(ApiKeyRecordContract $matched, ResourceRestrictionsData $resources, KeyContextData $context): void
+    private function assertResourcesAllowed(#[\SensitiveParameter] ApiKeyRecordContract $matched, ResourceRestrictionsData $resources, KeyContextData $context): void
     {
         if ($resources->isEmpty()) {
             return;
@@ -361,7 +361,7 @@ final class ApiKeyAuthenticationService
         }
     }
 
-    private function recordUsageWhenDue(ApiKeyRecordContract $matched, KeyContextData $context, \DateTimeImmutable $now): void
+    private function recordUsageWhenDue(#[\SensitiveParameter] ApiKeyRecordContract $matched, KeyContextData $context, \DateTimeImmutable $now): void
     {
         $wasFirstUse = $matched->lastUsedAt() === null;
 
@@ -415,7 +415,7 @@ final class ApiKeyAuthenticationService
      * offer (writes imply reads) before collapsing.
      */
     private function narrowToOwnerCeiling(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         ScopeSetData $storedScopes,
         KeyContextData $context,
     ): ScopeSetData {
@@ -429,7 +429,7 @@ final class ApiKeyAuthenticationService
     }
 
     private function recordUsageQuietly(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         ?string $ip,
         ?string $userAgent,
         \DateTimeImmutable $usedAt,
@@ -452,7 +452,7 @@ final class ApiKeyAuthenticationService
      * Requests that race on a new key all read it as never used. The atomic
      * counter lets one of them report the first use.
      */
-    private function winsFirstUse(ApiKeyRecordContract $record): bool
+    private function winsFirstUse(#[\SensitiveParameter] ApiKeyRecordContract $record): bool
     {
         $bucket = RateLimitDecisionData::API_KEY_BUCKET_PREFIX.$record->publicId().RateLimitDecisionData::FIRST_USE_BUCKET_SUFFIX;
 
@@ -491,7 +491,7 @@ final class ApiKeyAuthenticationService
      *
      * @throws ApiKeyRejectionException when the stored string is not valid JSON, or not a list where one is required
      */
-    private function decodedStoredJson(ApiKeyRecordContract $record, string $column, mixed $stored, callable $denial, bool $isList): mixed
+    private function decodedStoredJson(#[\SensitiveParameter] ApiKeyRecordContract $record, string $column, mixed $stored, callable $denial, bool $isList): mixed
     {
         if (! is_string($stored)) {
             return $stored;
@@ -549,7 +549,7 @@ final class ApiKeyAuthenticationService
     /**
      * @throws ApiKeyRejectionException
      */
-    private function enforceRateLimits(ApiKeyRecordContract $record, KeyContextData $context): void
+    private function enforceRateLimits(#[\SensitiveParameter] ApiKeyRecordContract $record, KeyContextData $context): void
     {
         $minute = $record->rateLimitPerMinute();
         $day = $record->rateLimitPerDay();

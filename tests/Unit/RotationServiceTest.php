@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Qiick\ApiKeys\ConfigLifetimePolicy;
+use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
+use Qiick\ApiKeys\Enums\CredentialKindEnum;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Enums\TokenMatchEnum;
 use Qiick\ApiKeys\RotationData;
@@ -39,6 +41,42 @@ function rotationRecord(TokenCodecService $codec, ?DateTimeImmutable $now = null
         scopes: ['items:read'],
     );
 }
+
+it('redacts the credential record in rotation and grace digest trace frames', function (): void {
+    $codec = rotationCodec();
+    $issued = $codec->issue();
+    $clock = new FixedClock(new DateTimeImmutable('2026-01-15T12:00:00+00:00'));
+    $record = Mockery::mock(ApiKeyRecordContract::class);
+    $record->allows([
+        'credentialKind' => CredentialKindEnum::ApiKey,
+        'revokedAt' => null,
+        'expiresAt' => null,
+        'exposedAt' => null,
+        'keyPrefix' => $issued->keyPrefix,
+        'hashAlgorithm' => $issued->hashAlgorithm,
+        'tokenVersion' => $issued->tokenVersion,
+    ]);
+    $record->expects('keyHash')->twice()->andReturnUsing(
+        fn (): string => $issued->keyHash,
+        static fn () => throw new RuntimeException('Grace digest read failed.'),
+    );
+    $priorSetting = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => (new RotationService)->rotate($record, $codec, $clock, 24))
+            ->toThrow(function (RuntimeException $exception) use ($record): void {
+                expect($exception->getMessage())->toBe('Grace digest read failed.');
+
+                foreach (['graceDigest', 'rotate'] as $method) {
+                    $frame = array_find($exception->getTrace(), fn (array $frame): bool => $frame['function'] === $method);
+                    expect($frame['args'][0])->toBeInstanceOf(SensitiveParameterValue::class)
+                        ->and($frame['args'][0]->getValue())->toBe($record);
+                }
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $priorSetting);
+    }
+});
 
 it('returns the expiry and instructs the product to reset notices only on renewal', function (int $graceHours): void {
     $codec = rotationCodec();

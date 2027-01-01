@@ -1981,6 +1981,32 @@ it('denies and reports a stored JSON column that does not decode', function (str
     'scopes' => ['scopes', 'insufficient_scope'],
 ]);
 
+it('redacts the credential record in reported authentication trace frames', function (): void {
+    $record = authenticator()['record']->withScopes('{"broken');
+    $reported = [];
+    $fixture = authenticator([
+        'record' => $record,
+        'exceptionReporter' => function (Throwable $exception) use (&$reported): void {
+            $reported[] = $exception;
+        },
+    ]);
+    $priorSetting = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $fixture['auth']->authenticate($fixture['token'], keyContext()))
+            ->toThrow(ApiKeyRejectionException::class);
+        expect($reported)->toHaveCount(1);
+
+        foreach (['decodedStoredJson', 'resolveGrantedScopes'] as $method) {
+            $frame = array_find($reported[0]->getTrace(), fn (array $frame): bool => $frame['function'] === $method);
+            expect($frame['args'][0])->toBeInstanceOf(SensitiveParameterValue::class)
+                ->and($frame['args'][0]->getValue())->toBe($record);
+        }
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $priorSetting);
+    }
+});
+
 it('treats an empty stored string as JSON that does not decode', function (string $column): void {
     [$outcome, $reported] = authenticateWithStoredColumn($column, '');
 

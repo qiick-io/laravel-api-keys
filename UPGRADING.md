@@ -1,5 +1,13 @@
 # Upgrading
 
+## Unreleased
+
+`serialize()` and `unserialize()` now throw `LogicException` for
+`AuthenticationResultData`, `InMemoryApiKeyRecord` and `FakeApiKeyRepository`.
+Pass a public key ID to queued jobs or caches and load the record where needed.
+`json_encode()` omits the host record from authentication results and the
+public history arrays from fake repositories.
+
 ## 1.0.0-rc.12
 
 From `1.0.0-rc.11`, run `composer update qiick/laravel-api-keys`. There are no

@@ -1,3 +1,3 @@
 ### Security
 
-- Keep issued and rotated secrets, key digests, and expiry-notice claim tokens out of package diagnostics and serialization. Read token fields and authenticated records through their existing properties. Serialized authentication results and test doubles omit the sensitive state and cannot be restored.
+- Redact host records in authentication and rotation stack frames. Native PHP serialization now refuses authentication results and API key record and repository test doubles. Their native debug and JSON output omit credential state.

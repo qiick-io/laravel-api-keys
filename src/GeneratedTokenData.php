@@ -7,46 +7,19 @@ namespace Qiick\ApiKeys;
 /**
  * @api Plaintext returned once; never stored; redacted in debug / JSON / serialize.
  *
- * @property-read string $plainText
- * @property-read string $keyHash
+ * Note: `(array) $token` and `var_export($token)` still expose public properties
+ * (PHP has no hook for those). Prefer `__debugInfo` / `json_encode` / `serialize`,
+ * or never pass a GeneratedTokenData into loggers that cast to array.
  */
 final readonly class GeneratedTokenData implements \JsonSerializable
 {
-    private \SensitiveParameterValue $plainText;
-
-    private \SensitiveParameterValue $keyHash;
-
     public function __construct(
-        #[\SensitiveParameter] string $plainText,
+        #[\SensitiveParameter] public string $plainText,
         public string $keyPrefix,
-        #[\SensitiveParameter] string $keyHash,
+        #[\SensitiveParameter] public string $keyHash,
         public int $tokenVersion = TokenCodecService::DEFAULT_TOKEN_VERSION,
         public string $hashAlgorithm = TokenCodecService::DEFAULT_HASH_ALGORITHM,
-    ) {
-        $this->plainText = new \SensitiveParameterValue($plainText);
-        $this->keyHash = new \SensitiveParameterValue($keyHash);
-    }
-
-    /** @internal */
-    public function __get(#[\SensitiveParameter] string $name): string
-    {
-        $secret = match ($name) {
-            'plainText' => $this->plainText,
-            'keyHash' => $this->keyHash,
-            default => throw new \Error('Unknown token property.'),
-        };
-
-        /** @var string $value */
-        $value = $secret->getValue();
-
-        return $value;
-    }
-
-    /** @internal */
-    public function __isset(string $name): bool
-    {
-        return $name === 'plainText' || $name === 'keyHash';
-    }
+    ) {}
 
     /**
      * @return array{keyPrefix: string, keyHash: string, tokenVersion: int, hashAlgorithm: string, plainText: string}
@@ -81,7 +54,7 @@ final readonly class GeneratedTokenData implements \JsonSerializable
     /**
      * @param  array{keyPrefix?: string, keyHash?: string, tokenVersion?: int, hashAlgorithm?: string, plainText?: string}  $data
      */
-    public function __unserialize(#[\SensitiveParameter] array $data): void
+    public function __unserialize(array $data): void
     {
         throw new \LogicException('GeneratedTokenData must not be unserialized; plaintext is single-use.');
     }

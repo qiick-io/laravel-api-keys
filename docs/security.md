@@ -64,6 +64,8 @@ with repeated request batches against Redis, MySQL and PostgreSQL.
 - Redact authorization headers, bearer token DTOs and digest columns from
   logs and error reporting. Revoke exposed credentials or replace their
   secrets with zero grace.
+- Omit expiry-notice claim bindings from the product's SQL logging and query
+  exception reports. Use the public key ID for logging.
 - Revoke a person's own API keys in the same operation as their OAuth grants.
   When the person is deactivated, use the reason `admin` with `revoked_by` set
   to the administrator, or `system` when no person acts (directory sync or a

@@ -18,25 +18,20 @@ use Qiick\ApiKeys\ExpiryNoticeClaimSqlService;
  *
  * @phpstan-type RepositoryState \stdClass&object{
  *     records: list<ApiKeyRecordContract>,
- *     recordedUsages: list<array{record: ApiKeyRecordContract, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}>,
- *     expiryNotifications: list<array{record: ApiKeyRecordContract, notifiedAt: \DateTimeImmutable}>,
  *     claimTokens: array<string, string>,
- *     claimTokensUsed: list<string>,
  * }
  */
-final class FakeApiKeyRepository implements ApiKeyRepositoryContract
+final class FakeApiKeyRepository implements \JsonSerializable, ApiKeyRepositoryContract
 {
     use EnsuresTestingEnvironmentTrait;
-
-    private const array HISTORY_PROPERTIES = ['recordedUsages', 'expiryNotifications', 'claimTokensUsed'];
 
     private \SensitiveParameterValue $wrappedState;
 
     /** @var list<array{record: ApiKeyRecordContract, ip: ?string, userAgent: ?string, usedAt: \DateTimeImmutable}> */
-    public array $recordedUsages;
+    public array $recordedUsages = [];
 
     /** @var list<array{record: ApiKeyRecordContract, notifiedAt: \DateTimeImmutable}> */
-    public array $expiryNotifications;
+    public array $expiryNotifications = [];
 
     /**
      * Monotonic CAS token per public id (claim / mark / release).
@@ -50,7 +45,7 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
      *
      * @var list<string>
      */
-    public array $claimTokensUsed;
+    public array $claimTokensUsed = [];
 
     private ?\DateTimeImmutable $now;
 
@@ -61,54 +56,11 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     {
         self::ensureTestingEnvironment();
 
-        // History remains mutable by callers, but exporters must not walk its records or claim tokens.
-        unset($this->recordedUsages, $this->expiryNotifications, $this->claimTokensUsed);
         $this->wrappedState = new \SensitiveParameterValue((object) [
             'records' => $records,
-            'recordedUsages' => [],
-            'expiryNotifications' => [],
             'claimTokens' => [],
-            'claimTokensUsed' => [],
         ]);
         $this->now = $now;
-    }
-
-    /**
-     * @internal
-     *
-     * @return array<array-key, mixed>
-     */
-    public function &__get(#[\SensitiveParameter] string $name): array
-    {
-        $this->assertIsHistoryProperty($name);
-        $state = $this->state();
-
-        return $state->{$name};
-    }
-
-    /** @internal */
-    public function __set(#[\SensitiveParameter] string $name, #[\SensitiveParameter] mixed $value): void
-    {
-        $this->assertIsHistoryProperty($name);
-
-        if (! is_array($value)) {
-            throw new \TypeError('Fake API key repository history must be an array.');
-        }
-
-        $this->state()->{$name} = $value;
-    }
-
-    /** @internal */
-    public function __isset(string $name): bool
-    {
-        return in_array($name, self::HISTORY_PROPERTIES, true) && isset($this->state()->{$name});
-    }
-
-    /** @internal */
-    public function __unset(#[\SensitiveParameter] string $name): void
-    {
-        $this->assertIsHistoryProperty($name);
-        unset($this->state()->{$name});
     }
 
     public function __clone(): void
@@ -117,23 +69,27 @@ final class FakeApiKeyRepository implements ApiKeyRepositoryContract
     }
 
     /** @return array{casVersions: array<string, int>, now: \DateTimeImmutable|null} */
-    public function __serialize(): array
+    public function __debugInfo(): array
     {
         return ['casVersions' => $this->casVersions, 'now' => $this->now];
     }
 
-    /** @param  array<string, mixed>  $data */
-    public function __unserialize(#[\SensitiveParameter] array $data): void
+    /** @return array{casVersions: array<string, int>, now: \DateTimeImmutable|null} */
+    public function jsonSerialize(): array
     {
-        throw new \LogicException('FakeApiKeyRepository must not be unserialized; records and claims are omitted.');
+        return $this->__debugInfo();
     }
 
-    /** @phpstan-assert 'recordedUsages'|'expiryNotifications'|'claimTokensUsed' $name */
-    private function assertIsHistoryProperty(#[\SensitiveParameter] string $name): void
+    /** @throws \LogicException The repository contains key records and claim tokens. */
+    public function __serialize(): never
     {
-        if (! in_array($name, self::HISTORY_PROPERTIES, true)) {
-            throw new \Error('Unknown fake API key repository history property.');
-        }
+        throw new \LogicException('FakeApiKeyRepository must not be serialized.');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    public function __unserialize(#[\SensitiveParameter] array $data): never
+    {
+        throw new \LogicException('FakeApiKeyRepository must not be unserialized.');
     }
 
     /**

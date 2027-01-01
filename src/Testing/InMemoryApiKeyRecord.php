@@ -78,16 +78,16 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         return ['publicId' => $this->publicId, 'keyPrefix' => $this->keyPrefix];
     }
 
-    /** @return array{publicId: string, keyPrefix: string} */
-    public function __serialize(): array
+    /** @throws \LogicException The record contains credential digests. */
+    public function __serialize(): never
     {
-        return $this->__debugInfo();
+        throw new \LogicException('InMemoryApiKeyRecord must not be serialized.');
     }
 
     /** @param  array<string, mixed>  $data */
-    public function __unserialize(#[\SensitiveParameter] array $data): void
+    public function __unserialize(#[\SensitiveParameter] array $data): never
     {
-        throw new \LogicException('InMemoryApiKeyRecord must not be unserialized; its digests are omitted.');
+        throw new \LogicException('InMemoryApiKeyRecord must not be unserialized.');
     }
 
     public function id(): string|int

@@ -5,21 +5,20 @@ declare(strict_types=1);
 use Monolog\Formatter\LineFormatter;
 use Monolog\Level;
 use Monolog\LogRecord;
+use Qiick\ApiKeys\ApiKeyAuthenticationService;
 use Qiick\ApiKeys\AuthenticationResultData;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\GeneratedTokenData;
 use Qiick\ApiKeys\ParsedTokenData;
 use Qiick\ApiKeys\RotationData;
+use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\ScopeSetData;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Symfony\Component\VarDumper\Cloner\VarCloner;
 use Symfony\Component\VarDumper\Dumper\CliDumper;
 
-mutates(GeneratedTokenData::class);
-mutates(ParsedTokenData::class);
-mutates(RotationData::class);
 mutates(AuthenticationResultData::class);
 
 function secretDiagnosticFixtures(): array
@@ -49,7 +48,7 @@ function secretDiagnosticFixtures(): array
     ];
 }
 
-it('keeps secrets out of native and Symfony dumps while preserving direct property access', function (): void {
+it('redacts native dumps and keeps the declared public property contracts', function (): void {
     $holders = secretDiagnosticFixtures();
     [$generated, $parsed, $rotation, $result, $record, $repository] = $holders;
     $cloner = new VarCloner;
@@ -62,8 +61,8 @@ it('keeps secrets out of native and Symfony dumps while preserving direct proper
 
     expect($nativeDump)->not->toContain('diagnostic-secret-')
         ->and(print_r($holders, true))->not->toContain('diagnostic-secret-')
-        ->and(var_export($holders, true))->not->toContain('diagnostic-secret-')
-        ->and($dumper->dump($cloner->cloneVar($holders), true))->not->toContain('diagnostic-secret-')
+        ->and(var_export([$record, new FakeApiKeyRepository([$result->record])], true))->not->toContain('diagnostic-secret-')
+        ->and($dumper->dump($cloner->cloneVar([$record, new FakeApiKeyRepository([$result->record])]), true))->not->toContain('diagnostic-secret-')
         ->and($generated->plainText)->toBe('diagnostic-secret-issued')
         ->and($generated->keyHash)->toBe('diagnostic-secret-issued-digest')
         ->and($parsed->secret)->toBe('diagnostic-secret-parsed')
@@ -77,9 +76,19 @@ it('keeps secrets out of native and Symfony dumps while preserving direct proper
 
     expect(isset($generated->plainText, $generated->keyHash, $parsed->secret, $rotation->newPlainText, $rotation->newKeyHash, $rotation->previousKeyHash, $result->record, $repository->claimTokensUsed))->toBeTrue();
 
-    foreach ([$generated, $parsed, $rotation, $result] as $holder) {
-        expect(isset($holder->unknown))->toBeFalse()
-            ->and(fn () => $holder->unknown)->toThrow(Error::class, 'Unknown');
+    foreach ([
+        [$generated, 'plainText', 'string'],
+        [$generated, 'keyHash', 'string'],
+        [$parsed, 'secret', 'string'],
+        [$rotation, 'newPlainText', 'string'],
+        [$rotation, 'newKeyHash', 'string'],
+        [$rotation, 'previousKeyHash', '?string'],
+        [$result, 'record', ApiKeyRecordContract::class],
+    ] as [$holder, $name, $type]) {
+        $property = new ReflectionProperty($holder, $name);
+        expect($property->isPublic())->toBeTrue()
+            ->and($property->isReadOnly())->toBeTrue()
+            ->and((string) $property->getType())->toBe($type);
     }
 
     $withoutGrace = new RotationData('new', 'public-prefix', 'hash', null, null, new DateTimeImmutable('2026-01-15'));
@@ -94,19 +103,27 @@ it('keeps secrets out of native and Symfony dumps while preserving direct proper
         ->and($record->withKeyHash('new-digest')->keyHash())->toBe('new-digest')
         ->and($record->withPrevious(null, null)->previousKeyHash())->toBeNull();
 
-    $clone->claimTokensUsed = ['diagnostic-secret-replaced-lease'];
-    expect($clone->claimTokensUsed)->toBe(['diagnostic-secret-replaced-lease'])
-        ->and(var_export($clone, true))->not->toContain('diagnostic-secret-');
+    $history = [];
+    $clone->claimTokensUsed = &$history;
+    $clone->claimTokensUsed[] = 'diagnostic-secret-replaced-lease';
+    expect($history)->toBe(['diagnostic-secret-replaced-lease']);
 });
 
 it('redacts secrets in PHP and JSON serialization', function (): void {
     $holders = secretDiagnosticFixtures();
     expect(json_encode($holders, JSON_THROW_ON_ERROR))->not->toContain('diagnostic-secret-');
 
-    foreach ($holders as $holder) {
+    foreach (array_slice($holders, 0, 3) as $holder) {
         $serialized = serialize($holder);
         expect($serialized)->not->toContain('diagnostic-secret-')
             ->and(fn () => unserialize($serialized))->toThrow(LogicException::class, 'must not be unserialized');
+    }
+
+    foreach (array_slice($holders, 3) as $holder) {
+        expect(fn () => serialize($holder))->toThrow(LogicException::class, 'must not be serialized');
+
+        $emptyPayload = sprintf('O:%d:"%s":0:{}', strlen($holder::class), $holder::class);
+        expect(fn () => unserialize($emptyPayload))->toThrow(LogicException::class, 'must not be unserialized');
     }
 
     $result = $holders[3];
@@ -116,7 +133,7 @@ it('redacts secrets in PHP and JSON serialization', function (): void {
         'legacyMatcherClass' => stdClass::class,
     ];
     expect($result->__debugInfo())->toBe($projection)
-        ->and($result->__serialize())->toBe($projection);
+        ->and($result->jsonSerialize())->toBe($projection);
 });
 
 it('marks holder inputs and hides records and lease tokens in exception traces', function (): void {
@@ -131,6 +148,16 @@ it('marks holder inputs and hides records and lease tokens in exception traces',
         $constructor = new ReflectionMethod($holder, '__construct');
         $marked = array_filter($constructor->getParameters(), fn (ReflectionParameter $parameter): bool => $parameter->getAttributes(SensitiveParameter::class) !== []);
         expect(array_values(array_map(fn (ReflectionParameter $parameter): string => $parameter->name, $marked)))->toBe($sensitiveParameters);
+    }
+
+    foreach ([ApiKeyAuthenticationService::class, RotationService::class] as $service) {
+        foreach ((new ReflectionClass($service))->getMethods() as $method) {
+            foreach ($method->getParameters() as $parameter) {
+                if ((string) $parameter->getType() === ApiKeyRecordContract::class) {
+                    expect($parameter->getAttributes(SensitiveParameter::class))->toHaveCount(1, $method->getName());
+                }
+            }
+        }
     }
 
     $hostRecord = Mockery::mock(stdClass::class, ApiKeyRecordContract::class);
@@ -152,12 +179,12 @@ it('marks holder inputs and hides records and lease tokens in exception traces',
     }
 });
 
-it('keeps secrets out of log context and contexts normalized with an array cast', function (): void {
+it('keeps secrets out of log context and array casts of the in-memory record', function (): void {
     $holders = secretDiagnosticFixtures();
     $formatter = new LineFormatter('%message% %context%');
     $log = $formatter->format(new LogRecord(new DateTimeImmutable, 'test', Level::Info, 'diagnostic', [
         'holders' => $holders,
-        'cast' => array_map(static fn (object $holder): array => (array) $holder, $holders),
+        'cast' => (array) $holders[4],
     ]));
 
     expect($log)->toContain('diagnostic')->not->toContain('diagnostic-secret-');

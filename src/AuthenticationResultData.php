@@ -12,44 +12,18 @@ use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
  * When `$legacyMatcherClass` is non-null the presented token matched a legacy
  * matcher — products should dispatch {@see Events\ApiKeyLegacyTokenUsedEvent} only then
  * (never on format/hash miss).
- *
- * @property-read ApiKeyRecordContract $record
  */
-final readonly class AuthenticationResultData
+final readonly class AuthenticationResultData implements \JsonSerializable
 {
-    private \SensitiveParameterValue $record;
-
     /**
      * @param  class-string|null  $legacyMatcherClass
      */
     public function __construct(
-        #[\SensitiveParameter] ApiKeyRecordContract $record,
+        #[\SensitiveParameter] public ApiKeyRecordContract $record,
         public ScopeSetData $grantedScopes,
         public bool $usedPreviousSecret,
         public ?string $legacyMatcherClass = null,
-    ) {
-        // Host records can expose digests through their own diagnostic methods.
-        $this->record = new \SensitiveParameterValue($record);
-    }
-
-    /** @internal */
-    public function __get(#[\SensitiveParameter] string $name): ApiKeyRecordContract
-    {
-        if ($name !== 'record') {
-            throw new \Error('Unknown authentication result property.');
-        }
-
-        /** @var ApiKeyRecordContract $record */
-        $record = $this->record->getValue();
-
-        return $record;
-    }
-
-    /** @internal */
-    public function __isset(string $name): bool
-    {
-        return $name === 'record';
-    }
+    ) {}
 
     /** @return array{grantedScopes: ScopeSetData, usedPreviousSecret: bool, legacyMatcherClass: class-string|null} */
     public function __debugInfo(): array
@@ -62,14 +36,20 @@ final readonly class AuthenticationResultData
     }
 
     /** @return array{grantedScopes: ScopeSetData, usedPreviousSecret: bool, legacyMatcherClass: class-string|null} */
-    public function __serialize(): array
+    public function jsonSerialize(): array
     {
         return $this->__debugInfo();
     }
 
-    /** @param array<string, mixed> $data */
-    public function __unserialize(#[\SensitiveParameter] array $data): void
+    /** @throws \LogicException The result contains a host credential record. */
+    public function __serialize(): never
     {
-        throw new \LogicException('AuthenticationResultData must not be unserialized; the record is omitted.');
+        throw new \LogicException('AuthenticationResultData must not be serialized.');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    public function __unserialize(#[\SensitiveParameter] array $data): never
+    {
+        throw new \LogicException('AuthenticationResultData must not be unserialized.');
     }
 }

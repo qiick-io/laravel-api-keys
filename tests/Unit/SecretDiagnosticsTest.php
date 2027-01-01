@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Foundation\Console\CliDumper as LaravelCliDumper;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Level;
 use Monolog\LogRecord;
@@ -18,6 +19,7 @@ use Qiick\ApiKeys\ScopeSetData;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\VarDumper\Cloner\AbstractCloner;
 use Symfony\Component\VarDumper\Cloner\VarCloner;
 use Symfony\Component\VarDumper\Dumper\CliDumper;
 use Symfony\Component\VarDumper\VarDumper;
@@ -114,26 +116,72 @@ it('redacts native dumps and keeps the declared public property contracts', func
 });
 
 it('redacts every credential holder in Laravel dump output', function (): void {
-    $handler = VarDumper::setHandler(null);
-    VarDumper::setHandler($handler);
-    expect($handler)->toBeInstanceOf(Closure::class);
-
-    // Capture output from Laravel's own handler, which cloned the defaults before package registration.
-    $dumper = (new ReflectionFunction($handler))->getClosureUsedVariables()['dumper'];
-    $outputProperty = new ReflectionProperty($dumper, 'output');
-    $originalOutput = $outputProperty->getValue($dumper);
-    $output = new BufferedOutput;
-    $outputProperty->setValue($dumper, $output);
+    $holders = [
+        ...secretDiagnosticFixtures(),
+        new InMemoryApiKeyRecord(metadata: ['note' => 'diagnostic-secret-private-metadata']),
+    ];
+    $originalCasters = AbstractCloner::$defaultCasters;
+    $originalHandler = VarDumper::setHandler(null);
 
     try {
-        dump(secretDiagnosticFixtures());
-    } finally {
-        $outputProperty->setValue($dumper, $originalOutput);
-    }
+        // Build Laravel's handler before registration, even if another test already installed the casters.
+        foreach ($holders as $holder) {
+            unset(AbstractCloner::$defaultCasters[$holder::class]);
+        }
 
-    $rendered = $output->fetch();
-    expect(str_contains($rendered, 'diagnostic-secret-'))->toBeFalse()
-        ->and($rendered)->toContain('[REDACTED]', 'public-prefix');
+        LaravelCliDumper::register($this->app->basePath(), $this->app['config']->get('view.compiled'));
+        $handler = VarDumper::setHandler(null);
+        VarDumper::setHandler($handler);
+        expect($handler)->toBeInstanceOf(Closure::class);
+        ['cloner' => $laravelCloner, 'dumper' => $dumper] = (new ReflectionFunction($handler))->getClosureUsedVariables();
+        $output = new BufferedOutput;
+        (new ReflectionProperty($dumper, 'output'))->setValue($dumper, $output);
+
+        (new ApiKeysServiceProvider($this->app))->register();
+
+        $freshCloner = new VarCloner;
+
+        foreach ($holders as $holder) {
+            dump($holder);
+            $cloned = $freshCloner->cloneVar($holder);
+            $expectedProperties = array_keys($holder->__debugInfo());
+            expect(array_keys($laravelCloner->cloneVar($holder)->getValue()))
+                ->toEqualCanonicalizing($expectedProperties, $holder::class)
+                ->and(array_keys($cloned->getValue()))->toEqualCanonicalizing($expectedProperties, $holder::class)
+                ->and(str_contains($dumper->dump($cloned, true), 'diagnostic-secret-'))->toBeFalse($holder::class);
+        }
+
+        $rendered = $output->fetch();
+        expect(str_contains($rendered, 'diagnostic-secret-'))->toBeFalse()
+            ->and($rendered)->toContain('[REDACTED]', 'public-prefix');
+    } finally {
+        AbstractCloner::$defaultCasters = $originalCasters;
+        VarDumper::setHandler($originalHandler);
+    }
+});
+
+it('preserves an invokable application dump handler when registering casters', function (): void {
+    $handler = new class
+    {
+        public ?string $received = null;
+
+        public function __invoke(string $value): void
+        {
+            $this->received = $value;
+        }
+    };
+    $originalCasters = AbstractCloner::$defaultCasters;
+    $originalHandler = VarDumper::setHandler($handler);
+
+    try {
+        (new ApiKeysServiceProvider($this->app))->register();
+
+        dump('application dump handler');
+        expect($handler->received)->toBe('application dump handler');
+    } finally {
+        AbstractCloner::$defaultCasters = $originalCasters;
+        VarDumper::setHandler($originalHandler);
+    }
 });
 
 it('redacts secrets in PHP and JSON serialization', function (): void {

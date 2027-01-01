@@ -54,7 +54,7 @@ final readonly class GeneratedTokenData implements \JsonSerializable
     /**
      * @param  array{keyPrefix?: string, keyHash?: string, tokenVersion?: int, hashAlgorithm?: string, plainText?: string}  $data
      */
-    public function __unserialize(array $data): void
+    public function __unserialize(#[\SensitiveParameter] array $data): void
     {
         throw new \LogicException('GeneratedTokenData must not be unserialized; plaintext is single-use.');
     }

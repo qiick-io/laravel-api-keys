@@ -10,16 +10,20 @@ use Qiick\ApiKeys\AuthenticationResultData;
 use Qiick\ApiKeys\Contracts\ApiKeyRecordContract;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\GeneratedTokenData;
+use Qiick\ApiKeys\Laravel\ApiKeysServiceProvider;
 use Qiick\ApiKeys\ParsedTokenData;
 use Qiick\ApiKeys\RotationData;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\ScopeSetData;
 use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
 use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\VarDumper\Cloner\VarCloner;
 use Symfony\Component\VarDumper\Dumper\CliDumper;
+use Symfony\Component\VarDumper\VarDumper;
 
 mutates(AuthenticationResultData::class);
+mutates(ApiKeysServiceProvider::class);
 
 function secretDiagnosticFixtures(): array
 {
@@ -62,7 +66,7 @@ it('redacts native dumps and keeps the declared public property contracts', func
     expect($nativeDump)->not->toContain('diagnostic-secret-')
         ->and(print_r($holders, true))->not->toContain('diagnostic-secret-')
         ->and(var_export([$record, new FakeApiKeyRepository([$result->record])], true))->not->toContain('diagnostic-secret-')
-        ->and($dumper->dump($cloner->cloneVar([$record, new FakeApiKeyRepository([$result->record])]), true))->not->toContain('diagnostic-secret-')
+        ->and(str_contains($dumper->dump($cloner->cloneVar($holders), true), 'diagnostic-secret-'))->toBeFalse()
         ->and($generated->plainText)->toBe('diagnostic-secret-issued')
         ->and($generated->keyHash)->toBe('diagnostic-secret-issued-digest')
         ->and($parsed->secret)->toBe('diagnostic-secret-parsed')
@@ -109,6 +113,29 @@ it('redacts native dumps and keeps the declared public property contracts', func
     expect($history)->toBe(['diagnostic-secret-replaced-lease']);
 });
 
+it('redacts every credential holder in Laravel dump output', function (): void {
+    $handler = VarDumper::setHandler(null);
+    VarDumper::setHandler($handler);
+    expect($handler)->toBeInstanceOf(Closure::class);
+
+    // Capture output from Laravel's own handler, which cloned the defaults before package registration.
+    $dumper = (new ReflectionFunction($handler))->getClosureUsedVariables()['dumper'];
+    $outputProperty = new ReflectionProperty($dumper, 'output');
+    $originalOutput = $outputProperty->getValue($dumper);
+    $output = new BufferedOutput;
+    $outputProperty->setValue($dumper, $output);
+
+    try {
+        dump(secretDiagnosticFixtures());
+    } finally {
+        $outputProperty->setValue($dumper, $originalOutput);
+    }
+
+    $rendered = $output->fetch();
+    expect(str_contains($rendered, 'diagnostic-secret-'))->toBeFalse()
+        ->and($rendered)->toContain('[REDACTED]', 'public-prefix');
+});
+
 it('redacts secrets in PHP and JSON serialization', function (): void {
     $holders = secretDiagnosticFixtures();
     expect(json_encode($holders, JSON_THROW_ON_ERROR))->not->toContain('diagnostic-secret-');
@@ -149,6 +176,8 @@ it('marks holder inputs and hides records and lease tokens in exception traces',
         $marked = array_filter($constructor->getParameters(), fn (ReflectionParameter $parameter): bool => $parameter->getAttributes(SensitiveParameter::class) !== []);
         expect(array_values(array_map(fn (ReflectionParameter $parameter): string => $parameter->name, $marked)))->toBe($sensitiveParameters);
     }
+
+    expect((new ReflectionParameter([GeneratedTokenData::class, '__unserialize'], 'data'))->getAttributes(SensitiveParameter::class))->toHaveCount(1);
 
     foreach ([ApiKeyAuthenticationService::class, RotationService::class] as $service) {
         foreach ((new ReflectionClass($service))->getMethods() as $method) {

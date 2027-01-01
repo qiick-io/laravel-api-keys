@@ -22,6 +22,12 @@ use Qiick\Standards\Erasure\Support\ErasurePerson;
  */
 return new class implements ErasureFixture
 {
+    /** Keep fixture user IDs distinct and long enough for the E7 leak scan. */
+    private int $nextUserId = 100_000_000;
+
+    /** Keep key IDs distinct across all seeds and long enough for the export leak check. */
+    private int $nextKeyId = 101_000_000;
+
     public function packageName(): string
     {
         return 'qiick/laravel-api-keys';
@@ -70,7 +76,7 @@ return new class implements ErasureFixture
 
     public function makePerson(): ErasurePerson
     {
-        $userId = random_int(100_000_000, 999_999_999);
+        $userId = $this->nextUserId++;
         DB::table('users')->insert(['id' => $userId]);
 
         return ErasurePerson::fresh((string) $userId);
@@ -82,7 +88,7 @@ return new class implements ErasureFixture
         // while the first key retains the snapshot UUID and cache identities.
         $isAdditionalKey = DB::table('api_keys')->where('public_id', $person->publicIds[1])->exists();
         DB::table('api_keys')->insert([
-            ...($isAdditionalKey ? [] : ['id' => $this->keyId($person)]),
+            'id' => $this->nextKeyId++,
             'public_id' => $isAdditionalKey ? (string) Str::uuid() : $person->publicIds[1],
             'name' => $person->identifiers[2],
             'description' => $person->identifiers[0],
@@ -165,11 +171,6 @@ return new class implements ErasureFixture
         $base = 'api-keys:v1:key:'.$person->publicIds[1];
 
         return [$base, $base.':day', $base.':month', $base.':first-use'];
-    }
-
-    private function keyId(ErasurePerson $person): int
-    {
-        return (int) $person->userId + 1_000_000;
     }
 
     private function warningKey(ErasurePerson $person): string

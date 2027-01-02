@@ -15,6 +15,10 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
 {
     use EnsuresTestingEnvironmentTrait;
 
+    private \SensitiveParameterValue $keyHash;
+
+    private \SensitiveParameterValue $previousKeyHash;
+
     /**
      * @param  list<string>|mixed  $scopes
      * @param  list<string>|null|mixed  $ipAllowlist
@@ -25,11 +29,11 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         private string|int $id = 'key-1',
         private string $publicId = '00000000-0000-7000-8000-000000000001',
         private string $keyPrefix = 'tst_test_abcdefgh',
-        private string $keyHash = '',
+        #[\SensitiveParameter] string $keyHash = '',
         private int $tokenVersion = 1,
         private string $hashAlgorithm = 'sha256',
         private ?string $previousKeyPrefix = null,
-        private ?string $previousKeyHash = null,
+        #[\SensitiveParameter] ?string $previousKeyHash = null,
         private ?\DateTimeImmutable $previousKeyValidUntil = null,
         private CredentialKindEnum $credentialKind = CredentialKindEnum::ApiKey,
         private ?string $oauthClientId = null,
@@ -64,6 +68,26 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         private string $name = '',
     ) {
         self::ensureTestingEnvironment();
+        $this->keyHash = new \SensitiveParameterValue($keyHash);
+        $this->previousKeyHash = new \SensitiveParameterValue($previousKeyHash);
+    }
+
+    /** @return array{publicId: string, keyPrefix: string} */
+    public function __debugInfo(): array
+    {
+        return ['publicId' => $this->publicId, 'keyPrefix' => $this->keyPrefix];
+    }
+
+    /** @throws \LogicException The record contains credential digests. */
+    public function __serialize(): never
+    {
+        throw new \LogicException('InMemoryApiKeyRecord must not be serialized.');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    public function __unserialize(#[\SensitiveParameter] array $data): never
+    {
+        throw new \LogicException('InMemoryApiKeyRecord must not be unserialized.');
     }
 
     public function id(): string|int
@@ -83,7 +107,10 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
 
     public function keyHash(): string
     {
-        return $this->keyHash;
+        /** @var string $keyHash */
+        $keyHash = $this->keyHash->getValue();
+
+        return $keyHash;
     }
 
     public function tokenVersion(): int
@@ -103,7 +130,10 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
 
     public function previousKeyHash(): ?string
     {
-        return $this->previousKeyHash;
+        /** @var string|null $previousKeyHash */
+        $previousKeyHash = $this->previousKeyHash->getValue();
+
+        return $previousKeyHash;
     }
 
     public function previousKeyValidUntil(): ?\DateTimeImmutable
@@ -268,10 +298,10 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
         return $this->lastUsedUserAgent;
     }
 
-    public function withKeyHash(string $keyHash): self
+    public function withKeyHash(#[\SensitiveParameter] string $keyHash): self
     {
         $clone = clone $this;
-        $clone->keyHash = $keyHash;
+        $clone->keyHash = new \SensitiveParameterValue($keyHash);
 
         return $clone;
     }
@@ -301,12 +331,12 @@ final class InMemoryApiKeyRecord implements ApiKeyRecordContract
     }
 
     public function withPrevious(
-        ?string $previousKeyHash,
+        #[\SensitiveParameter] ?string $previousKeyHash,
         ?\DateTimeImmutable $previousKeyValidUntil,
         ?string $previousKeyPrefix = null,
     ): self {
         $clone = clone $this;
-        $clone->previousKeyHash = $previousKeyHash;
+        $clone->previousKeyHash = new \SensitiveParameterValue($previousKeyHash);
         $clone->previousKeyValidUntil = $previousKeyValidUntil;
         $clone->previousKeyPrefix = $previousKeyPrefix;
 

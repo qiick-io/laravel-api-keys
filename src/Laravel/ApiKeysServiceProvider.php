@@ -15,6 +15,7 @@ use Illuminate\Support\Env;
 use Illuminate\Support\ServiceProvider;
 use Qiick\ApiKeys\ApiKeyAuthenticationService;
 use Qiick\ApiKeys\AppEnvironmentService;
+use Qiick\ApiKeys\AuthenticationResultData;
 use Qiick\ApiKeys\CacheAttemptLimiterService;
 use Qiick\ApiKeys\CacheLegacyFormatWarningGateService;
 use Qiick\ApiKeys\ConfigLifetimePolicy;
@@ -32,15 +33,22 @@ use Qiick\ApiKeys\Enums\ExpiryRecipientEnum;
 use Qiick\ApiKeys\Enums\TokenEnvironmentEnum;
 use Qiick\ApiKeys\Exceptions\ApiKeyRejectionException;
 use Qiick\ApiKeys\FailedAttemptLimiterService;
+use Qiick\ApiKeys\GeneratedTokenData;
 use Qiick\ApiKeys\LegacyCutoffService;
 use Qiick\ApiKeys\NoticeDeliveryStatusService;
 use Qiick\ApiKeys\Notifications\ApiKeyExpiringNotification;
 use Qiick\ApiKeys\Notifications\ApiKeyLegacyFormatWarningNotification;
+use Qiick\ApiKeys\ParsedTokenData;
 use Qiick\ApiKeys\RandomBytesService;
+use Qiick\ApiKeys\RotationData;
 use Qiick\ApiKeys\RotationService;
 use Qiick\ApiKeys\SystemClockService;
+use Qiick\ApiKeys\Testing\FakeApiKeyRepository;
+use Qiick\ApiKeys\Testing\InMemoryApiKeyRecord;
 use Qiick\ApiKeys\TokenCodecService;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\VarDumper\Cloner\AbstractCloner;
+use Symfony\Component\VarDumper\VarDumper;
 
 /**
  * @api Registers the package in a Laravel app. Auto-discovered through
@@ -91,6 +99,7 @@ final class ApiKeysServiceProvider extends ServiceProvider
 
     public function register(): void
     {
+        $this->registerDiagnosticCasters();
         $this->mergeConfigFrom(__DIR__.'/../../config/api-keys.php', 'api-keys');
         $this->fillMissingNestedDefaults();
 
@@ -102,6 +111,39 @@ final class ApiKeysServiceProvider extends ServiceProvider
         $this->registerAuthenticator();
         $this->registerRejectionSettings();
         $this->app->scoped(NoticeDeliveryStatusService::class);
+    }
+
+    /**
+     * Replace the raw property dump with the same safe projection as native debug output.
+     * The casters capture no application or request state.
+     */
+    private function registerDiagnosticCasters(): void
+    {
+        if (! class_exists(AbstractCloner::class)) {
+            return;
+        }
+
+        $casters = array_fill_keys([
+            AuthenticationResultData::class,
+            GeneratedTokenData::class,
+            ParsedTokenData::class,
+            RotationData::class,
+            FakeApiKeyRepository::class,
+            InMemoryApiKeyRecord::class,
+        ], static fn (AuthenticationResultData|GeneratedTokenData|ParsedTokenData|RotationData|FakeApiKeyRepository|InMemoryApiKeyRecord $holder): array => $holder->__debugInfo());
+        AbstractCloner::$defaultCasters = array_replace(AbstractCloner::$defaultCasters, $casters);
+
+        // Laravel's foundation provider already built a cloner from the old defaults.
+        // Add the casters to that cloner while preserving the configured dump handler.
+        $handler = VarDumper::setHandler(null);
+        VarDumper::setHandler($handler);
+        $cloner = $handler instanceof \Closure
+            ? (new \ReflectionFunction($handler))->getClosureUsedVariables()['cloner'] ?? null
+            : null;
+
+        if ($cloner instanceof AbstractCloner) {
+            $cloner->addCasters($casters);
+        }
     }
 
     /**

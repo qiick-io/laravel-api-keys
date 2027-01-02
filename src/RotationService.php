@@ -43,7 +43,7 @@ final class RotationService
      * @param  int  $graceHours  Prefer values from {@see normalizeGraceHours}
      */
     public function rotate(
-        ApiKeyRecordContract $record,
+        #[\SensitiveParameter] ApiKeyRecordContract $record,
         TokenCodecService $codec,
         ClockContract $clock,
         int $graceHours,
@@ -123,7 +123,7 @@ final class RotationService
      * Rotation is a write. Promote a bare imported SHA-256 digest to its
      * tagged form before storing it in the grace slot.
      */
-    private function graceDigest(ApiKeyRecordContract $record): string
+    private function graceDigest(#[\SensitiveParameter] ApiKeyRecordContract $record): string
     {
         $digest = $record->keyHash();
 

@@ -13,6 +13,18 @@ were added; see UPGRADING.md.
 
 ## [Unreleased]
 
+## [1.0.0-rc.13] - 2027-01-02
+
+### Security
+
+- **Secrets in diagnostics.** Redact host records in authentication and rotation stack frames. Native PHP serialization now refuses authentication results and API key record and repository test doubles. Their native debug and JSON output omit credential state (#231).
+- **Dump casters.** Redact credential state in Laravel's `dump()` and in Symfony VarDumper's default cloners after package registration (#231).
+
+### Upgrade notes
+
+- `serialize()` and `unserialize()` throw `LogicException` for `AuthenticationResultData`, `InMemoryApiKeyRecord` and `FakeApiKeyRepository`, and `json_encode()` of an authentication result or fake repository has a new shape. See [UPGRADING](UPGRADING.md#100-rc13).
+- There are no schema or contract signature changes.
+
 ## [1.0.0-rc.12] - 2026-12-31
 
 ### Added
@@ -892,7 +904,8 @@ First pre-release. The API may still change before 1.0.0; see UPGRADING.md.
   (PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable) with `composer validate
   --strict`, `composer audit`, and SHA-pinned Actions.
 
-[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.12...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.13...HEAD
+[1.0.0-rc.13]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-api-keys/compare/v1.0.0-rc.9...v1.0.0-rc.10

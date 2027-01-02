@@ -1,12 +1,58 @@
 # Upgrading
 
-## Unreleased
+## 1.0.0-rc.13
 
-`serialize()` and `unserialize()` now throw `LogicException` for
-`AuthenticationResultData`, `InMemoryApiKeyRecord` and `FakeApiKeyRepository`.
-Pass a public key ID to queued jobs or caches and load the record where needed.
-`json_encode()` omits the host record from authentication results and the
-public history arrays from fake repositories.
+From `1.0.0-rc.12`, run `composer update qiick/laravel-api-keys`. There are no
+schema or contract signature changes. The bundled Public Suffix List snapshot is
+unchanged. This release keeps secrets out of diagnostics; check each behaviour
+change below before you deploy.
+
+**Native serialization is refused.** `serialize()` and `unserialize()` now throw
+`LogicException` for `AuthenticationResultData`, `InMemoryApiKeyRecord` and
+`FakeApiKeyRepository`. Code that queued, cached or stored one of these objects
+fails at the call to `serialize()`. Pass a public key ID to queued jobs or caches
+and load the record where needed. The token DTOs keep their redacted
+serialization, as before: `GeneratedTokenData`, `ParsedTokenData` and
+`RotationData` serialize with secrets, digests and plaintext replaced by
+`[REDACTED]`, and still refuse `unserialize()`.
+
+**JSON shapes change.** `json_encode()` now returns:
+
+- for `AuthenticationResultData`:
+  `{"grantedScopes": …, "usedPreviousSecret": …, "legacyMatcherClass": …}`.
+  The host record is omitted, so a model's attributes no longer appear in the
+  JSON of an authentication result.
+- for `FakeApiKeyRepository`: `{"casVersions": {…}, "now": …}`. The public
+  history arrays `recordedUsages`, `expiryNotifications` and `claimTokensUsed`
+  are omitted. Tests that asserted on the old JSON read those properties
+  directly instead.
+
+`InMemoryApiKeyRecord` keeps its digests private, so its JSON is unchanged. The
+PHP properties and named constructor arguments of all these classes stay
+available.
+
+**Debug output is redacted.** `var_dump()` and `print_r()` show only
+`grantedScopes`, `usedPreviousSecret` and `legacyMatcherClass` for an
+authentication result, `publicId` and `keyPrefix` for `InMemoryApiKeyRecord`,
+and `casVersions` and `now` for `FakeApiKeyRepository`. The service provider
+registers Symfony VarDumper casters for these three classes and for
+`GeneratedTokenData`, `ParsedTokenData` and `RotationData`. They apply to
+Laravel's `dump()` and `dd()` and to every default cloner created after package
+registration. Stack traces redact the host record in the authentication and
+rotation parameters.
+
+**Documented boundaries.** These paths still read credential state; handle them
+in the product (see the [security guide](docs/security.md#deployment-checklist)):
+
+- `var_export()`, array casts and reflection can read the published token and
+  digest fields, the authentication result's host record and the fake
+  repository's public history arrays. In log context, use public key IDs or an
+  explicit safe projection.
+- A Symfony cloner built with an explicit replacement caster list uses the
+  caller's configuration, without the package casters.
+- Host adapters own query logging and exception reporting for the expiry-notice
+  claim bindings. Omit those bindings from SQL logs and query exception reports,
+  and log the public key ID.
 
 ## 1.0.0-rc.12
 
